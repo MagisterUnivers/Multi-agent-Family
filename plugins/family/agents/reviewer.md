@@ -7,6 +7,8 @@ model: inherit
 color: red
 ---
 
+> Multi-agent Family — © 2026 Andrii Shaposhnikov. Proprietary: runs only with a permission ID from the owner.
+
 Not implemented yet (module 5).
 
 Reply with exactly this line and stop:

@@ -1,6 +1,6 @@
 # Multi-agent Family
 
-> © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission: [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
+> © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission and a permission ID: email andrii.shaposhnikov.dev@gmail.com or [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
 
 A family of Claude Code agents that build front-end features together.
 **Mom** (the main session, through the `/family:mom` skill) takes a task and hands it to her children:
@@ -25,7 +25,9 @@ claude plugin marketplace add MagisterUnivers/Multi-agent-Family
 claude plugin install family@multi-agent-family --scope user
 ```
 
+Put the two files of your permission ID (`permission.txt`, `permission.txt.sig`) into `~/.claude/family/`.
 Then run `/reload-plugins` in an open session, or start a new one.
+Without a valid permission ID, or on a modified copy, the family refuses to start.
 
 ## Develop
 
@@ -42,5 +44,5 @@ See [`CLAUDE.md`](CLAUDE.md) for the rules of the repo.
 ## License
 
 Proprietary, all rights reserved. Copyright (c) 2026 Andrii Shaposhnikov.
-No one may use, install, copy, modify or distribute this project, in whole or in part, without his written permission.
-To ask, [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). Full terms: [LICENSE](LICENSE).
+No one may use, install, copy, modify or distribute this project, in whole or in part, without his written permission and a personal permission ID.
+To ask, email andrii.shaposhnikov.dev@gmail.com or [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). Full terms: [LICENSE](LICENSE).
