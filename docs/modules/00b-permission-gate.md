@@ -2,7 +2,7 @@
 
 > © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission and a permission ID: email andrii.shaposhnikov.dev@gmail.com or [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
 
-Status: **built; signed and installed for the owner; in-session hook check pending** · Branch: `chore/license` (PR #3, review "Part 1")
+Status: **built, signed, checked in a live session** · Branch: `chore/license` (PR #3, review "Part 1")
 
 ## Goal
 
@@ -105,11 +105,13 @@ docs/modules/00b-permission-gate.md             this file
 
 ## Done when
 
-- [ ] the issue form assigns `MagisterUnivers`; LICENSE and README give the email and the form
-- [ ] gate unit tests: valid permission passes; missing file, foreign signature, edited permission, expired, revoked each fail; one changed, added or removed plugin file fails and is listed; `owner` scope skips integrity
-- [ ] in a real session without a permission: `/family:mom` stops with the request instructions, and spawning `family:planner` directly is denied
-- [ ] with a `use` permission on a signed copy: the family runs and the task records the permission ID
-- [ ] after editing one agent file of that copy: the family refuses and names the file
+- [x] the issue form assigns `MagisterUnivers`; LICENSE and README give the email and the form
+- [x] gate unit tests (17): valid permission passes; missing file, foreign signature, edited permission, expired, revoked each fail; one changed, added or removed plugin file fails and is listed; `owner` scope skips integrity
+- [x] in a live session after `/reload-plugins`: with the owner permission `family:planner` spawns; with the permission moved away the `PreToolUse` hook denies it and shows how to ask
+- [ ] `/family:mom` without a permission stops with the request instructions
+- [x] with a `use` permission on a signed copy, issued with the real family key: the gate and the hook let the family run
+- [ ] each task records the permission ID (module 1)
+- [x] after editing one agent file of that copy: the gate and the hook refuse and name `agents/reviewer.md`
 
 ## Answers from review
 
