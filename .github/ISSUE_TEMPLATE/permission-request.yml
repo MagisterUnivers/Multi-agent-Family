@@ -1,0 +1,56 @@
+# Copyright (c) 2026 Andrii Shaposhnikov (MagisterUnivers). All rights reserved.
+# Use requires his written permission; see LICENSE.
+name: Permission request
+description: Ask to use, install, copy or adapt any part of Multi-agent Family.
+title: "Permission request: <who> — <what>"
+labels: ["permission-request"]
+assignees: ["MagisterUnivers"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Multi-agent Family is proprietary: © 2026 Andrii Shaposhnikov, all rights reserved.
+        Nothing in this repository may be used, installed, copied or adapted without his written permission.
+        Describe what you need below. You may go ahead only after a written yes in this issue, on the terms given there.
+  - type: input
+    id: who
+    attributes:
+      label: Who you are
+      description: Your name, and the company or team if the request is on their behalf.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What you want to use
+      description: The whole plugin, specific agents, skills, templates, scripts, or the approach itself.
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How and where you will use it
+      description: Personal or commercial, internal or public, which projects, whether you will change it or share it further.
+    validations:
+      required: true
+  - type: input
+    id: machine
+    attributes:
+      label: Machine ID
+      description: |
+        A permission works only on the machines it lists. Install the plugin and run /family:mom: its "blocked" message ends with your machine ID.
+        Or run: python3 <plugin folder>/security/gate.py machine-id. Several machines: separate the IDs with commas.
+    validations:
+      required: true
+  - type: input
+    id: contact
+    attributes:
+      label: How to reach you
+      description: Optional, if not through this issue.
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Terms
+      options:
+        - label: I understand that I may not use any part of the project until the owner answers yes in this issue.
+          required: true

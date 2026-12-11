@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Andrii Shaposhnikov (MagisterUnivers). All rights reserved.
+# Safety net: secrets and personal files of the permission gate never belong in the repo.
+# They live outside it: ~/.family-owner/ (owner) and ~/.claude/family/ (each grantee).
+permission.txt
+permission.txt.sig
+signing_key
+signing_key.pub
+registry.tsv
+.family-owner/
+# Working state the family creates in a project.
+.family/
+# Local clutter.
+.DS_Store
+__pycache__/
+*.pyc

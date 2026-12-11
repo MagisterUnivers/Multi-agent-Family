@@ -1,5 +1,7 @@
 # Multi-agent Family — module roadmap
 
+> © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission and a permission ID: email andrii.shaposhnikov.dev@gmail.com or [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
+
 The family: **Mom** (orchestrator) → Planner → Designer → Coder → Tester → Reviewer.
 Built only on Claude Code: subagents, skills, workflows, hooks and Claude in Chrome, shipped as one plugin (`family`). No Cursor, no paid MCP servers.
 There is no Architect yet; the Coder covers that role.

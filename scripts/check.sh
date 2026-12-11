@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Andrii Shaposhnikov (MagisterUnivers). All rights reserved.
+# Use requires his written permission; see LICENSE.
 # Validates the family plugin and the repo's marketplace.
 # Usage: scripts/check.sh   (from anywhere; runs every check, exits 1 if any failed)
 set -uo pipefail
@@ -51,6 +53,45 @@ for f in "$PLUGIN"/skills/*/SKILL.md; do
   [ -n "$(frontmatter "$f" description)" ] || fail "$rel: missing description"
   [ "$file_ok" -eq 1 ] && pass "$rel"
 done
+
+failures_before_ownership=$failures
+echo "Ownership"
+OWNER="Copyright (c) 2026 Andrii Shaposhnikov"
+head -3 "$ROOT/LICENSE" | grep -q "Proprietary License" || fail "LICENSE is not the proprietary license"
+cmp -s "$ROOT/LICENSE" "$PLUGIN/LICENSE" || fail "plugins/family/LICENSE must be an exact copy of LICENSE"
+python3 -c "import json,sys; sys.exit(json.load(open(sys.argv[1])).get('license') != 'SEE LICENSE IN LICENSE')" "$PLUGIN/.claude-plugin/plugin.json" \
+  || fail "plugin.json: license must be 'SEE LICENSE IN LICENSE'"
+# Code and config files carry the copyright header in their first lines.
+while IFS= read -r f; do
+  head -5 "$f" | grep -qF "$OWNER" || fail "${f#"$ROOT"/}: missing the copyright header"
+done < <(find "$ROOT/scripts" "$PLUGIN/hooks" "$PLUGIN/security" "$ROOT/.github" -type f \( -name '*.sh' -o -name '*.py' -o -name '*.yml' -o -name '*.yaml' \) 2>/dev/null)
+# Docs carry the ownership notice under their title.
+for f in "$ROOT"/*.md "$ROOT"/docs/*.md "$ROOT"/docs/*/*.md; do
+  [ -f "$f" ] || continue
+  head -5 "$f" | grep -q "All rights reserved" || fail "${f#"$ROOT"/}: missing the ownership notice under the title"
+done
+[ "$failures" -eq "${failures_before_ownership:-$failures}" ] && pass "LICENSE, plugin manifest, headers and notices"
+
+echo "Permission gate"
+if out="$(python3 "$ROOT/scripts/test_gate.py" 2>&1)"; then
+  pass "gate unit tests ($(echo "$out" | sed -n 's/^Ran \([0-9]*\) tests.*/\1/p') tests)"
+else
+  fail "gate unit tests"; echo "$out" | tail -20 | sed 's/^/      /'
+fi
+# Secrets of the gate never belong in git, even when force-added past .gitignore.
+leaked="$(git -C "$ROOT" ls-files | grep -E '(^|/)(permission\.txt(\.sig)?|signing_key(\.pub)?|registry\.tsv)$|(^|/)\.family-owner/' || true)"
+if [ -n "$leaked" ]; then fail "secret or personal gate files are tracked by git: $leaked"; else pass "no permission files, keys or registry tracked"; fi
+if git -C "$ROOT" grep -qE 'BEGIN OPENSSH PRIVATE[ ]KEY' -- . 2>/dev/null; then fail "a private key is committed"; fi
+# The signed manifest must match the plugin before anything reaches main.
+branch="$(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
+current_manifest="$(python3 "$PLUGIN/security/gate.py" manifest)"
+if [ -f "$PLUGIN/security/INTEGRITY.sig" ] && [ "$current_manifest" = "$(cat "$PLUGIN/security/INTEGRITY" 2>/dev/null)" ]; then
+  pass "integrity manifest matches the plugin"
+elif [ "$branch" = main ]; then
+  fail "integrity manifest is stale on main: run scripts/sign-release.sh"
+else
+  echo "  ! integrity manifest is stale (fine on a branch; run scripts/sign-release.sh before merging)"
+fi
 
 echo "claude plugin validate"
 if [ -z "$CLAUDE" ]; then

@@ -1,7 +1,9 @@
 {
   "name": "multi-agent-family",
-  "owner": { "name": "MagisterUnivers" },
-  "description": "A family of Claude Code agents: Mom orchestrates a Planner, Designer, Coder, Tester and Reviewer.",
+  "owner": {
+    "name": "MagisterUnivers"
+  },
+  "description": "A family of Claude Code agents: Mom orchestrates a Planner, Designer, Coder, Tester and Reviewer. Proprietary: © 2026 Andrii Shaposhnikov, all rights reserved; use requires his written permission.",
   "plugins": [
     {
       "name": "family",
