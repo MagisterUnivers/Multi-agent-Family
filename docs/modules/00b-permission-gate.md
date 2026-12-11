@@ -1,8 +1,8 @@
 # Module 0b — Permission requests and the permission gate
 
-> © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission: [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
+> © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission and a permission ID: email andrii.shaposhnikov.dev@gmail.com or [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
 
-Status: **spec, awaiting approval** · Branch: `chore/license` (PR #3, review "Part 1")
+Status: **built; signed and installed for the owner; in-session hook check pending** · Branch: `chore/license` (PR #3, review "Part 1")
 
 ## Goal
 
@@ -33,7 +33,7 @@ The plugin is plain text that runs on someone else's machine. A determined perso
 | D6 | Two enforcement points: Mom's **preflight** and a **PreToolUse hook on `Agent`** for `family:*` children | calling a child directly, without Mom, is blocked too |
 | D7 | Permission scopes: `use`, `team` and `owner`; `owner` skips the integrity check | the owner develops from a working copy whose files change all the time |
 | D8 | A one-line **ownership marker** in every agent and skill body (not in templates) | a copied prompt keeps saying whose it is and that it needs a permission ID; costs ~20 tokens per call |
-| D9 | Every task records its **permission ID** in `brief.md` and `status.json` | work done with the family is traceable to one grantee |
+| D9 | Every task records its **permission ID** in `brief.md` and `status.json` (built in module 1, where Mom starts creating tasks) | work done with the family is traceable to one grantee |
 
 ## The permission ID
 
@@ -97,8 +97,8 @@ docs/modules/00b-permission-gate.md             this file
 - [ ] with a `use` permission on a signed copy: the family runs and the task records the permission ID
 - [ ] after editing one agent file of that copy: the family refuses and names the file
 
-## Open questions
+## Answers from review
 
-1. **Which email** goes into LICENSE and README for requests?
-2. **Signing key**: a new dedicated key (recommended), or the existing `~/.ssh/id_ed25519`?
-3. **Signing before each merge** needs the owner's key. Do you run `scripts/sign-release.sh` yourself, or should Claude run it through your ssh-agent?
+1. Requests by email to andrii.shaposhnikov.dev@gmail.com, plus the issue form.
+2. A new dedicated family signing key, kept in `~/.family-owner/` on the owner's machine.
+3. Claude runs `scripts/sign-release.sh` before each merge.

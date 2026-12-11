@@ -1,6 +1,6 @@
 # Working on multi-agent-family
 
-> © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission: [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
+> © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission and a permission ID: email andrii.shaposhnikov.dev@gmail.com or [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
 
 This repo is a Claude Code plugin marketplace with one plugin, `family`: the skill `/family:mom` orchestrates five child agents (`family:planner`, `family:designer`, `family:coder`, `family:tester`, `family:reviewer`).
 The plan lives in `ROADMAP.md`; each module has a spec in `docs/modules/`.
@@ -17,8 +17,15 @@ The plan lives in `ROADMAP.md`; each module has a spec in `docs/modules/`.
 The project is proprietary (see `LICENSE`): © 2026 Andrii Shaposhnikov, all rights reserved; use needs his written permission.
 - Every new script or code file starts with the copyright header used in `scripts/check.sh`.
 - Every new doc in `docs/` and every top-level `.md` carries the ownership notice under its title.
-- Agent, skill and template files carry no header: their text goes into prompts or into other people's projects. The plugin's own `LICENSE` covers them.
+- Agent and skill files carry the one-line ownership marker right under their frontmatter (it stays in any copied prompt). Templates carry nothing: they are copied into other people's projects.
 - `scripts/check.sh` enforces all of this.
+
+## Permission gate
+
+The family runs only with a signed permission ID (`~/.claude/family/permission.txt` + `.sig`) and, for everyone but the owner, on an unmodified copy. See `docs/modules/00b-permission-gate.md`.
+- The owner's family signing key lives in `~/.family-owner/` and never enters the repo. Never print, copy or move it.
+- **Before every merge into `main`, run `scripts/sign-release.sh` and commit `plugins/family/security/INTEGRITY*` as the last commit.** Grantees install from `main`; an unsigned change stops the family for all of them. `check.sh` warns on a branch and fails on `main`.
+- New permission IDs: `scripts/issue-permission.sh --grantee "<name>" --github <login> --scope use --expires <date>`; revoke by adding the ID to `plugins/family/security/revoked.txt`.
 
 ## Layout
 
