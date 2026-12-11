@@ -11,9 +11,11 @@ Usage:
   gate.py check       verify the permission and the plugin's integrity; prints one line
   gate.py hook        PreToolUse hook: reads the hook input on stdin, denies family:* spawns
   gate.py manifest    print the integrity manifest of the plugin (used by sign-release.sh)
+  gate.py machine-id  print this machine's ID, to send with a permission request
 
 The permission lives in $FAMILY_PERMISSION_DIR (default ~/.claude/family/):
 permission.txt and permission.txt.sig, signed by the owner's family key.
+A permission works only on the machines listed in it (machines=<id>,<id>).
 """
 import datetime
 import hashlib
@@ -35,6 +37,7 @@ NS_PERMISSION = "family-permission"
 NS_INTEGRITY = "family-integrity"
 SCOPES = {"use", "team", "owner"}
 SKIP_NAMES = {".DS_Store", "__pycache__"}
+MACHINE_SALT = "multi-agent-family:"
 
 HOW_TO_ASK = (
     "Multi-agent Family is proprietary (© 2026 Andrii Shaposhnikov) and runs only with a permission ID. "
@@ -49,6 +52,30 @@ class GateError(Exception):
 
 def permission_dir() -> Path:
     return Path(os.environ.get("FAMILY_PERMISSION_DIR", Path.home() / ".claude" / "family"))
+
+
+def raw_machine_id() -> str:
+    """The hardware UUID on macOS, /etc/machine-id on Linux. FAMILY_MACHINE_ID overrides it (tests)."""
+    override = os.environ.get("FAMILY_MACHINE_ID")
+    if override:
+        return override.strip()
+    if sys.platform == "darwin":
+        out = subprocess.run(["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"],
+                             capture_output=True, text=True, timeout=10).stdout
+        for line in out.splitlines():
+            if "IOPlatformUUID" in line:
+                return line.split('"')[-2].strip()
+    for path in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+        if Path(path).exists():
+            value = Path(path).read_text().strip()
+            if value:
+                return value
+    raise GateError("This machine's ID cannot be read, so the permission cannot be checked.")
+
+
+def machine_id() -> str:
+    """A salted hash of the hardware ID: identifies the machine for the family only."""
+    return hashlib.sha256((MACHINE_SALT + raw_machine_id()).encode()).hexdigest()[:32]
 
 
 def ssh_keygen() -> str:
@@ -73,7 +100,7 @@ def parse_permission(text: str) -> dict:
         if line and "=" in line:
             key, value = line.split("=", 1)
             fields[key.strip()] = value.strip()
-    for key in ("id", "grantee", "scope", "expires"):
+    for key in ("id", "grantee", "scope", "expires", "machines"):
         if not fields.get(key):
             raise GateError(f"The permission file has no '{key}'.")
     if fields["scope"] not in SCOPES:
@@ -136,6 +163,9 @@ def check() -> dict:
             raise GateError(f"Permission {fields['id']} expired on {fields['expires']}.")
     if fields["id"] in revoked_ids():
         raise GateError(f"Permission {fields['id']} was revoked.")
+    allowed = {m.strip() for m in fields["machines"].split(",") if m.strip()}
+    if machine_id() not in allowed:
+        raise GateError(f"Permission {fields['id']} is not issued for this machine.")
     if fields["scope"] != "owner":
         check_integrity()
     return fields
@@ -145,12 +175,19 @@ def licensed_line(fields: dict) -> str:
     return f"family: licensed to {fields['grantee']} ({fields['id']}, {fields['scope']})"
 
 
+def this_machine() -> str:
+    try:
+        return f" Your machine ID for the request: {machine_id()}."
+    except GateError:
+        return ""
+
+
 def run_check() -> int:
     try:
         print(licensed_line(check()))
         return 0
     except GateError as err:
-        print(f"family: blocked. {err} {HOW_TO_ASK}")
+        print(f"family: blocked. {err} {HOW_TO_ASK}{this_machine()}")
         return 1
 
 
@@ -164,7 +201,7 @@ def run_hook() -> int:
         check()
         return 0
     except GateError as err:
-        reason = f"{err} {HOW_TO_ASK}"
+        reason = f"{err} {HOW_TO_ASK}{this_machine()}"
     except Exception as err:  # a broken gate must not let a family child through
         reason = f"The family permission gate failed ({type(err).__name__}: {err}). {HOW_TO_ASK}"
     print(json.dumps({"hookSpecificOutput": {
@@ -181,6 +218,13 @@ def main(argv) -> int:
         return run_check()
     if command == "hook":
         return run_hook()
+    if command == "machine-id":
+        try:
+            print(machine_id())
+            return 0
+        except GateError as err:
+            print(f"family: {err}")
+            return 1
     if command == "manifest":
         sys.stdout.write(manifest())
         return 0

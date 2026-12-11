@@ -40,8 +40,11 @@ class GateTest(unittest.TestCase):
         pub = " ".join(self.key.with_suffix(".pub").read_text().split()[:2])
         (self.plugin / "security" / "allowed_signers").write_text(
             f'owner@multi-agent-family namespaces="family-permission,family-integrity" {pub}\n')
+        # The tests own their revocation list: the real one revokes real IDs.
+        (self.plugin / "security" / "revoked.txt").write_text("# test revocation list\n")
         self.perm_dir = self.tmp / "perm"
         self.perm_dir.mkdir()
+        self.machine = self.gate("machine-id").stdout.strip()
         self.sign_release()
 
     def tearDown(self):
@@ -49,7 +52,7 @@ class GateTest(unittest.TestCase):
 
     # helpers
     def gate(self, *args, stdin=None):
-        env = dict(os.environ, FAMILY_PERMISSION_DIR=str(self.perm_dir))
+        env = dict(os.environ, FAMILY_PERMISSION_DIR=str(self.perm_dir), FAMILY_MACHINE_ID="test-machine-a")
         return subprocess.run(["python3", str(self.plugin / "security" / "gate.py"), *args],
                               input=stdin, capture_output=True, text=True, env=env)
 
@@ -60,7 +63,7 @@ class GateTest(unittest.TestCase):
 
     def permit(self, key=None, **fields):
         values = {"id": "FAM-2026-0001", "grantee": "Jane Doe", "github": "janedoe",
-                  "scope": "use", "issued": "2026-12-11", "expires": "2099-12-31"}
+                  "scope": "use", "machines": self.machine, "issued": "2026-12-11", "expires": "2099-12-31"}
         values.update(fields)
         perm = self.perm_dir / "permission.txt"
         perm.write_text("".join(f"{k}={v}\n" for k, v in values.items()))
@@ -112,6 +115,28 @@ class GateTest(unittest.TestCase):
     def test_unknown_scope_blocks(self):
         self.permit(scope="everything")
         self.assertBlocked(self.gate("check"), "Unknown permission scope")
+
+    # machines
+    def test_machine_id_is_a_salted_hash(self):
+        self.assertRegex(self.machine, r"^[0-9a-f]{32}$")
+        self.assertNotIn("test-machine-a", self.machine)
+
+    def test_other_machine_blocks(self):
+        self.permit(machines="0" * 32)
+        self.assertBlocked(self.gate("check"), "not issued for this machine")
+
+    def test_missing_machines_blocks(self):
+        perm = self.permit()
+        perm.write_text("".join(l for l in perm.read_text().splitlines(True) if not l.startswith("machines=")))
+        sign(self.key, "family-permission", perm)
+        self.assertBlocked(self.gate("check"), "has no 'machines'")
+
+    def test_one_of_several_machines_passes(self):
+        self.permit(machines=f"{'1' * 32},{self.machine}")
+        self.assertEqual(self.gate("check").returncode, 0)
+
+    def test_blocked_message_gives_the_machine_id(self):
+        self.assertIn(f"Your machine ID for the request: {self.machine}.", self.gate("check").stdout)
 
     # integrity
     def test_changed_file_blocks_and_is_named(self):
