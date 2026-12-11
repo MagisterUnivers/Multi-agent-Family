@@ -10,20 +10,26 @@ weakening these checks, or running a modified copy, breaches the license.
 Usage:
   gate.py check       verify the permission and the plugin's integrity; prints one line
   gate.py hook        PreToolUse hook: reads the hook input on stdin, denies family:* spawns
+  gate.py session     check, then start a run: prints the permission line, a session
+                      token and the family CLI command; Mom passes the token to every child
   gate.py manifest    print the integrity manifest of the plugin (used by sign-release.sh)
   gate.py machine-id  print this machine's ID, to send with a permission request
 
 The permission lives in $FAMILY_PERMISSION_DIR (default ~/.claude/family/):
 permission.txt and permission.txt.sig, signed by the owner's family key.
 A permission works only on the machines listed in it (machines=<id>,<id>).
+Session tokens are kept as hashes in <permission dir>/sessions/ for 24 hours.
 """
 import datetime
 import hashlib
 import json
 import os
+import re
+import secrets
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +44,7 @@ NS_INTEGRITY = "family-integrity"
 SCOPES = {"use", "team", "owner"}
 SKIP_NAMES = {".DS_Store", "__pycache__"}
 MACHINE_SALT = "multi-agent-family:"
+SESSION_TTL = 24 * 3600
 
 HOW_TO_ASK = (
     "Multi-agent Family is proprietary (© 2026 Andrii Shaposhnikov) and runs only with a permission ID. "
@@ -171,6 +178,48 @@ def check() -> dict:
     return fields
 
 
+def sessions_dir() -> Path:
+    return permission_dir() / "sessions"
+
+
+def _session_file(token: str) -> Path:
+    return sessions_dir() / hashlib.sha256(("family-session:" + token).encode()).hexdigest()[:32]
+
+
+def new_session(fields: dict) -> str:
+    """A token for one run, issued only after the gate passed. Only its hash is stored."""
+    folder = sessions_dir()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    now = time.time()
+    for old in folder.iterdir():
+        try:
+            if now - old.stat().st_mtime > SESSION_TTL:
+                old.unlink()
+        except OSError:
+            pass
+    token = secrets.token_hex(16)
+    _session_file(token).write_text(fields["id"] + "\n")
+    return token
+
+
+def check_session(token: str) -> dict:
+    """The gate, plus: the token was issued by `gate.py session` for this permission, under 24 hours ago."""
+    fields = check()
+    if not re.fullmatch(r"[0-9a-f]{32}", token or ""):
+        raise GateError("No valid session token was given. Start the run with `gate.py session`.")
+    record = _session_file(token)
+    try:
+        fresh = time.time() - record.stat().st_mtime <= SESSION_TTL
+        issued_for = record.read_text().strip()
+    except OSError:
+        fresh, issued_for = False, ""
+    if not fresh:
+        raise GateError("The session token is unknown or expired. Start a new run with `gate.py session`.")
+    if issued_for != fields["id"]:
+        raise GateError("The session token belongs to another permission. Start a new run with `gate.py session`.")
+    return fields
+
+
 def licensed_line(fields: dict) -> str:
     return f"family: licensed to {fields['grantee']} ({fields['id']}, {fields['scope']})"
 
@@ -189,6 +238,19 @@ def run_check() -> int:
     except GateError as err:
         print(f"family: blocked. {err} {HOW_TO_ASK}{this_machine()}")
         return 1
+
+
+def run_session() -> int:
+    try:
+        fields = check()
+        token = new_session(fields)
+    except GateError as err:
+        print(f"family: blocked. {err} {HOW_TO_ASK}{this_machine()}")
+        return 1
+    print(licensed_line(fields))
+    print(f"token: {token}")
+    print(f'cli: python3 "{PLUGIN_ROOT / "bin" / "family"}"')
+    return 0
 
 
 def run_hook() -> int:
@@ -218,6 +280,8 @@ def main(argv) -> int:
         return run_check()
     if command == "hook":
         return run_hook()
+    if command == "session":
+        return run_session()
     if command == "machine-id":
         try:
             print(machine_id())
