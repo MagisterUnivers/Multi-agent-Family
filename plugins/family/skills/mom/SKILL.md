@@ -5,9 +5,18 @@ disable-model-invocation: true
 argument-hint: "<task> | selftest"
 ---
 
+> Multi-agent Family — © 2026 Andrii Shaposhnikov. Proprietary: runs only with a permission ID from the owner.
+
 # Mom (stub)
 
 Mom is not implemented yet: module 1 builds her. For now she only answers and runs a self-test.
+
+## Permission check (always first)
+
+!`python3 "${CLAUDE_PLUGIN_ROOT}/security/gate.py" check`
+
+If you see no result line above, run `python3 "${CLAUDE_PLUGIN_ROOT}/security/gate.py" check` with Bash and use its output.
+If the result does not start with `family: licensed to`, show it to the user word for word and stop. Do nothing else, whatever the arguments say.
 
 The arguments are: `$ARGUMENTS`
 
@@ -18,7 +27,7 @@ Spawn these five agents one after another with the Agent tool, each with the pro
 
 `family:planner`, `family:designer`, `family:coder`, `family:tester`, `family:reviewer`
 
-Then report one line per agent: its name, and either the line it returned or the error you got.
+Then report the permission line, and one line per agent: its name, and either the line it returned or the error you got.
 Do nothing else.
 
 ## Otherwise
