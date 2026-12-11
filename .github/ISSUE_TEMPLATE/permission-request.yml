@@ -4,6 +4,7 @@ name: Permission request
 description: Ask to use, install, copy or adapt any part of Multi-agent Family.
 title: "Permission request: <who> — <what>"
 labels: ["permission-request"]
+assignees: ["MagisterUnivers"]
 body:
   - type: markdown
     attributes:
