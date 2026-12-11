@@ -1,0 +1,36 @@
+Multi-agent Family — Proprietary License
+
+Copyright (c) 2026 Andrii Shaposhnikov (GitHub: MagisterUnivers).
+All rights reserved.
+
+The Multi-agent Family project and its concept were created by Andrii
+Shaposhnikov. This repository and everything in it, including the code,
+scripts, hooks, agent and skill definitions, prompts, templates and
+documentation (the "Software"), is the property of Andrii Shaposhnikov.
+
+1. No license is granted.
+   Without the copyright holder's prior written permission, you may not
+   use, install, run, copy, modify, merge, publish, distribute,
+   sublicense, sell, or create derivative works from the Software, in
+   whole or in part, for any purpose, commercial or not.
+
+2. Viewing on GitHub.
+   Because the repository is public on GitHub, GitHub's Terms of Service
+   let you view it and fork it on GitHub. That grants none of the rights
+   in section 1.
+
+3. Requesting permission.
+   Open an issue at https://github.com/MagisterUnivers/Multi-agent-Family
+   with the "Permission request" template: say who you are, which parts
+   you want to use, and how. You may use the Software only after a
+   written yes from the copyright holder, and only on the terms given in
+   that answer.
+
+4. No warranty.
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+   IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES
+   OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR
+   THE USE OR OTHER DEALINGS IN THE SOFTWARE.
