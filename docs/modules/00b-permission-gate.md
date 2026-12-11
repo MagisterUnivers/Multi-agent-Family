@@ -47,6 +47,7 @@ Decided in review: the repo stays **public** while the family is being built and
 | D6 | Two enforcement points: Mom's **preflight** and a **PreToolUse hook on `Agent`** for `family:*` children | calling a child directly, without Mom, is blocked too |
 | D7 | Permission scopes: `use`, `team` and `owner`; `owner` skips the integrity check | the owner develops from a working copy whose files change all the time |
 | D8 | A one-line **ownership marker** in every agent and skill body (not in templates) | a copied prompt keeps saying whose it is and that it needs a permission ID; costs ~20 tokens per call |
+| D10 | A permission works only on the **machines listed in it**: `machines=` holds salted hashes of hardware IDs (macOS `IOPlatformUUID`, Linux `/etc/machine-id`) | a shared permission file is useless on another machine, with no server; the raw hardware ID never leaves the machine |
 | D9 | Every task records its **permission ID** in `brief.md` and `status.json` (built in module 1, where Mom starts creating tasks) | work done with the family is traceable to one grantee |
 
 ## The permission ID
@@ -58,6 +59,7 @@ id=FAM-2026-0001
 grantee=Jane Doe
 github=janedoe
 scope=use            # use | team | owner
+machines=42d6…,9f01…  # 32-hex machine IDs; the grantee sends them with the request
 issued=2026-12-11
 expires=2027-12-31
 ```
@@ -70,7 +72,7 @@ Runs in this order and stops at the first failure, with a message that says what
 
 1. `permission.txt` and its signature exist.
 2. The signature is the owner's (`ssh-keygen -Y verify`, namespace `family-permission`).
-3. Not expired, not in `revoked.txt`.
+3. Not expired, not in `revoked.txt`, and this machine's ID is in `machines=`.
 4. Unless the scope is `owner`: `INTEGRITY.sig` is the owner's (namespace `family-integrity`) and every plugin file matches its hash. A mismatch lists the changed, added and missing files.
 
 Output on success is one line: `family: licensed to <grantee> (<id>, <scope>)`, which Mom writes into the task.
@@ -106,12 +108,19 @@ docs/modules/00b-permission-gate.md             this file
 ## Done when
 
 - [x] the issue form assigns `MagisterUnivers`; LICENSE and README give the email and the form
-- [x] gate unit tests (17): valid permission passes; missing file, foreign signature, edited permission, expired, revoked each fail; one changed, added or removed plugin file fails and is listed; `owner` scope skips integrity
+- [x] machine binding: a permission for another machine, or with no `machines=`, is refused; one of several listed machines passes; the "blocked" message gives the machine ID for the request (unit tests)
+- [x] the owner permission is re-issued bound to the owner's Mac (`FAM-2026-0002`); the unbound `FAM-2026-0001` is revoked
+- [x] `.gitignore` keeps permission files, keys and the registry out of git, and `check.sh` fails if one is force-added or a private key is committed
+- [x] gate unit tests (22): valid permission passes; missing file, foreign signature, edited permission, expired, revoked each fail; one changed, added or removed plugin file fails and is listed; `owner` scope skips integrity
 - [x] in a live session after `/reload-plugins`: with the owner permission `family:planner` spawns; with the permission moved away the `PreToolUse` hook denies it and shows how to ask
 - [ ] `/family:mom` without a permission stops with the request instructions
 - [x] with a `use` permission on a signed copy, issued with the real family key: the gate and the hook let the family run
 - [ ] each task records the permission ID (module 1)
 - [x] after editing one agent file of that copy: the gate and the hook refuse and name `agents/reviewer.md`
+
+## Sharing a permission
+
+Offline, the gate cannot know whether a permission is in use somewhere else at the same moment; that needs a server. Machine binding makes a shared file useless instead. An **activation server** (activations per ID, instant revocation, concurrent-use detection) is a different design: hosting, a disclosed network call, offline behaviour, and GDPR for machine IDs. It waits with hardening options A and B.
 
 ## Answers from review
 

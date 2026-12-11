@@ -25,7 +25,8 @@ The project is proprietary (see `LICENSE`): © 2026 Andrii Shaposhnikov, all rig
 The family runs only with a signed permission ID (`~/.claude/family/permission.txt` + `.sig`) and, for everyone but the owner, on an unmodified copy. See `docs/modules/00b-permission-gate.md`.
 - The owner's family signing key lives in `~/.family-owner/` and never enters the repo. Never print, copy or move it.
 - **Before every merge into `main`, run `scripts/sign-release.sh` and commit `plugins/family/security/INTEGRITY*` as the last commit.** Grantees install from `main`; an unsigned change stops the family for all of them. `check.sh` warns on a branch and fails on `main`.
-- New permission IDs: `scripts/issue-permission.sh --grantee "<name>" --github <login> --scope use --expires <date>`; revoke by adding the ID to `plugins/family/security/revoked.txt`.
+- New permission IDs: `scripts/issue-permission.sh --grantee "<name>" --github <login> --machine <id> [--machine <id>] --scope use --expires <date>`; a permission works only on the machines it lists. Revoke by adding the ID to `plugins/family/security/revoked.txt`.
+- Permission files, keys and the registry never enter git: `.gitignore` covers them and `check.sh` fails if one is force-added.
 
 ## Layout
 

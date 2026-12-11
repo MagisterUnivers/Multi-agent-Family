@@ -34,6 +34,15 @@ body:
     validations:
       required: true
   - type: input
+    id: machine
+    attributes:
+      label: Machine ID
+      description: |
+        A permission works only on the machines it lists. Install the plugin and run /family:mom: its "blocked" message ends with your machine ID.
+        Or run: python3 <plugin folder>/security/gate.py machine-id. Several machines: separate the IDs with commas.
+    validations:
+      required: true
+  - type: input
     id: contact
     attributes:
       label: How to reach you

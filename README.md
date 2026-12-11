@@ -26,6 +26,7 @@ claude plugin install family@multi-agent-family --scope user
 ```
 
 Put the two files of your permission ID (`permission.txt`, `permission.txt.sig`) into `~/.claude/family/`.
+A permission works only on the machines it was issued for: when you ask, send your machine ID. `/family:mom` prints it in its "blocked" message.
 Then run `/reload-plugins` in an open session, or start a new one.
 Without a valid permission ID, or on a modified copy, the family refuses to start.
 

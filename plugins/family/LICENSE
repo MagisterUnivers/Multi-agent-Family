@@ -26,7 +26,7 @@ documentation (the "Software"), is the property of Andrii Shaposhnikov.
    to use, and how. If the copyright holder agrees, he sends you a
    personal permission ID. The Software runs only with it, and you may
    use the Software only on the terms given with it. A permission ID is
-   personal: do not share it.
+   personal and works only on the machines listed in it: do not share it.
 
 4. Technical protection.
    The Software checks its permission ID and its own integrity before it
