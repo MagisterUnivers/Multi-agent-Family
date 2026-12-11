@@ -1,5 +1,7 @@
 # Working on multi-agent-family
 
+> © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission: [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
+
 This repo is a Claude Code plugin marketplace with one plugin, `family`: the skill `/family:mom` orchestrates five child agents (`family:planner`, `family:designer`, `family:coder`, `family:tester`, `family:reviewer`).
 The plan lives in `ROADMAP.md`; each module has a spec in `docs/modules/`.
 
@@ -9,6 +11,14 @@ The plan lives in `ROADMAP.md`; each module has a spec in `docs/modules/`.
 - One module = one branch (`module/NN-name`) = one PR into `main`. Write or update the module spec in `docs/modules/` first, then build it.
 - Commits by semantic blocks: `type(scope): summary`, with a body that says why.
 - Run `scripts/check.sh` before every commit. It must pass.
+
+## Ownership
+
+The project is proprietary (see `LICENSE`): © 2026 Andrii Shaposhnikov, all rights reserved; use needs his written permission.
+- Every new script or code file starts with the copyright header used in `scripts/check.sh`.
+- Every new doc in `docs/` and every top-level `.md` carries the ownership notice under its title.
+- Agent, skill and template files carry no header: their text goes into prompts or into other people's projects. The plugin's own `LICENSE` covers them.
+- `scripts/check.sh` enforces all of this.
 
 ## Layout
 

@@ -1,5 +1,7 @@
 # Multi-agent Family
 
+> © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission: [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
+
 A family of Claude Code agents that build front-end features together.
 **Mom** (the main session, through the `/family:mom` skill) takes a task and hands it to her children:
 
@@ -39,4 +41,6 @@ See [`CLAUDE.md`](CLAUDE.md) for the rules of the repo.
 
 ## License
 
-MIT
+Proprietary, all rights reserved. Copyright (c) 2026 Andrii Shaposhnikov.
+No one may use, install, copy, modify or distribute this project, in whole or in part, without his written permission.
+To ask, [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). Full terms: [LICENSE](LICENSE).
