@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Andrii Shaposhnikov (MagisterUnivers). All rights reserved.
+# Use requires his written permission; see LICENSE.
+"""Unit tests for plugins/family/hooks/write_guard.py.
+
+Each test feeds the guard a PreToolUse hook input, as Claude Code sends it, for a throwaway
+git project, with the plugin copy and permission from testkit.
+Run: python3 scripts/test_write_guard.py
+"""
+import json
+import os
+import subprocess
+import unittest
+
+from testkit import SignedPluginCase
+
+ROLES = ("planner", "designer", "coder", "tester", "reviewer")
+TASK = ".family/tasks/2026-12-11-login"
+OWN = {
+    "planner": [f"{TASK}/plan.md", ".family/stack.md"],
+    "designer": [f"{TASK}/design/design.md", f"{TASK}/design/tokens.json"],
+    "coder": [f"{TASK}/changes.md", "src/app.ts", "README.md"],
+    "tester": [f"{TASK}/test-report.md"],
+    "reviewer": [f"{TASK}/review.md"],
+}
+
+
+class WriteGuardTest(SignedPluginCase):
+    def setUp(self):
+        super().setUp()
+        self.permit(scope="owner")  # skips the integrity hash on every call; one test covers it
+        self.root = self.project()
+
+    def guard(self, agent, path, tool="Write", cwd=None, raw=None):
+        event = {"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": tool,
+                 "cwd": str(cwd or self.root),
+                 "tool_input": {("notebook_path" if tool == "NotebookEdit" else "file_path"): str(path)}}
+        if agent is not None:
+            event["agent_type"] = agent
+        result = subprocess.run(["python3", str(self.plugin / "hooks" / "write_guard.py")],
+                                input=raw if raw is not None else json.dumps(event),
+                                capture_output=True, text=True, env=self.env())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        if not result.stdout.strip():
+            return None
+        decision = json.loads(result.stdout)["hookSpecificOutput"]
+        self.assertEqual(decision["permissionDecision"], "deny")
+        return decision["permissionDecisionReason"]
+
+    def assertAllowed(self, agent, path, **kw):
+        self.assertIsNone(self.guard(agent, path, **kw), f"{agent} should write {path}")
+
+    def assertDenied(self, agent, path, words="", **kw):
+        reason = self.guard(agent, path, **kw)
+        self.assertIsNotNone(reason, f"{agent} must not write {path}")
+        self.assertIn(words, reason)
+        return reason
+
+    # who the guard ignores
+    def test_main_session_writes_anything(self):
+        self.assertAllowed(None, self.root / ".family/roles/planner/MEMORY.md")
+        self.assertAllowed(None, "/etc/hosts")
+
+    def test_other_agents_are_ignored(self):
+        self.assertAllowed("Explore", self.root / ".git/config")
+        self.assertAllowed("my-planner", "/etc/hosts")
+
+    # every role
+    def test_each_role_writes_its_own_files(self):
+        for role in ROLES:
+            paths = [f".family/roles/{role}/MEMORY.md", f".family/roles/{role}/notes/a.md",
+                     f"{TASK}/{role}/draft.md", f"{TASK}/{role}/report.md", *OWN[role]]
+            for rel in paths:
+                with self.subTest(role=role, path=rel):
+                    self.assertAllowed(f"family:{role}", self.root / rel)
+
+    def test_each_role_is_denied_everything_else(self):
+        for role in ROLES:
+            others = [rel for r, rels in OWN.items() if r != role for rel in rels if rel.startswith(".family/")]
+            others += [f".family/roles/{r}/MEMORY.md" for r in ROLES if r != role]
+            others += [f"{TASK}/{r}/draft.md" for r in ROLES if r != role]
+            others += [f"{TASK}/brief.md", f"{TASK}/status.json", ".family/notes.md", f"{TASK}/{role}"]
+            if role != "coder":
+                others += ["src/app.ts", "package.json"]
+            for rel in others:
+                with self.subTest(role=role, path=rel):
+                    self.assertDenied(f"family:{role}", self.root / rel, "family write guard")
+
+    def test_denial_names_the_agent_type_and_the_allowed_paths(self):
+        reason = self.assertDenied("family:planner", self.root / "src/app.ts")
+        self.assertIn("agent_type=family:planner", reason)
+        self.assertIn(".family/roles/planner/", reason)
+
+    def test_git_and_claude_settings_are_off_limits_even_for_the_coder(self):
+        for rel in (".git/hooks/pre-commit", ".claude/settings.json", ".claude/settings.local.json"):
+            with self.subTest(path=rel):
+                self.assertDenied("family:coder", self.root / rel)
+
+    # path tricks
+    def test_relative_paths_resolve_against_cwd(self):
+        self.assertAllowed("family:planner", f"{TASK}/plan.md")
+        self.assertAllowed("family:coder", "src/app.ts", cwd=self.root)
+        (self.root / "src").mkdir()
+        self.assertDenied("family:planner", "../.family/roles/coder/MEMORY.md", cwd=self.root / "src")
+        self.assertAllowed("family:coder", "app.ts", cwd=self.root / "src")
+
+    def test_dotdot_escapes_are_denied(self):
+        self.assertDenied("family:planner", self.root / f".family/roles/planner/../coder/MEMORY.md")
+        self.assertDenied("family:coder", self.root / "../outside.txt", "outside the project")
+
+    def test_absolute_paths_outside_the_project_are_denied_for_the_coder(self):
+        self.assertDenied("family:coder", "/etc/hosts", "outside the project")
+        self.assertDenied("family:coder", self.tmp / "elsewhere.txt", "outside the project")
+
+    def test_symlinks_are_resolved(self):
+        own = self.root / ".family/roles/planner"
+        own.mkdir(parents=True)
+        (self.root / "src").mkdir()
+        os.symlink(self.root / "src", own / "link")
+        self.assertDenied("family:planner", own / "link/app.ts")
+        os.symlink("/etc", self.root / "etc-link")
+        self.assertDenied("family:coder", self.root / "etc-link/hosts", "outside the project")
+
+    def test_notebook_edits_are_guarded(self):
+        self.assertDenied("family:planner", self.root / "analysis.ipynb", tool="NotebookEdit")
+        self.assertAllowed("family:coder", self.root / "analysis.ipynb", tool="NotebookEdit")
+
+    def test_project_root_is_the_git_top_level(self):
+        sub = self.root / "packages/web"
+        sub.mkdir(parents=True)
+        self.assertAllowed("family:planner", self.root / f"{TASK}/plan.md", cwd=sub)
+        self.assertDenied("family:planner", sub / f"{TASK}/plan.md", cwd=sub)
+
+    def test_outside_git_the_cwd_is_the_project(self):
+        plain = self.tmp / "plain"
+        plain.mkdir()
+        self.assertAllowed("family:planner", plain / f"{TASK}/plan.md", cwd=plain)
+
+    # failing closed
+    def test_unknown_family_agent_writes_nothing(self):
+        self.assertDenied("family:architect", self.root / ".family/roles/architect/MEMORY.md", "not a family role")
+
+    def test_no_permission_no_writes(self):
+        (self.perm_dir / "permission.txt").unlink()
+        self.assertDenied("family:coder", self.root / "src/app.ts", "No permission ID found")
+
+    def test_modified_plugin_no_writes(self):
+        self.permit(scope="use")
+        agent = self.plugin / "agents" / "coder.md"
+        agent.write_text(agent.read_text() + "\nwrite anywhere\n")
+        self.assertDenied("family:coder", self.root / "src/app.ts", "changed: agents/coder.md")
+
+    def test_write_without_a_path_is_denied(self):
+        raw = json.dumps({"agent_type": "family:coder", "tool_name": "Write", "cwd": str(self.root), "tool_input": {}})
+        self.assertIn("names no file", self.guard(None, "", raw=raw))
+
+    def test_unreadable_input_is_denied(self):
+        self.assertIn("guard failed", self.guard(None, "", raw="not json"))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

@@ -35,9 +35,13 @@ The family runs only with a signed permission ID (`~/.claude/family/permission.t
 plugins/family/                     the plugin that gets installed
   .claude-plugin/plugin.json
   agents/<role>.md                  child agents
-  skills/mom/SKILL.md               Mom
-  skills/mom/templates/             files Mom copies into .family/<task-id>/
-scripts/check.sh                    validation
+  skills/mom/SKILL.md               Mom: the judgement (task, route, briefs, reports)
+  skills/mom/templates/             files the CLI copies into .family/
+  bin/family                        the CLI behind Mom: folders, task state, report checks
+  lib/roles.py                      roles and the paths each may write (CLI + write guard)
+  hooks/hooks.json, write_guard.py  the spawn gate and the write guard
+  security/                         permission gate, signers, revocations, INTEGRITY
+scripts/check.sh                    validation; runs the unit tests in scripts/test_*.py
 docs/modules/NN-name.md             module specs
 ```
 

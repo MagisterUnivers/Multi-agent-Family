@@ -13,10 +13,20 @@ A family of Claude Code agents that build front-end features together.
 | `family:tester` | runs lint, type-check, tests and the app | no |
 | `family:reviewer` | reviews the plan and the change without knowing why it was written | no |
 
-Children never talk to each other. They hand work over through files in `.family/<task-id>/` in the target project.
+Children never talk to each other. They hand work over through files in `.family/tasks/<task-id>/` in the target project, and each role keeps its own memory in `.family/roles/<role>/`. A hook stops a child from writing anywhere else.
 Built only on Claude Code: subagents, skills, workflows, hooks and Claude in Chrome.
 
-> **Status:** module 0 (skeleton). Mom and the children are stubs; see [`ROADMAP.md`](ROADMAP.md).
+> **Status:** module 1 (Mom v0). Mom runs tasks end to end; the children are still dummy workers. See [`ROADMAP.md`](ROADMAP.md).
+
+## Use
+
+```
+/family:mom <task>               a new task: brief, route, then the children one by one
+/family:mom status               open tasks
+/family:mom resume [<task-id>]   continue a task, also from a new session
+/family:mom done <task-id>       delete a finished task's folder (role memory stays)
+/family:mom selftest             every child can write its own files and nothing else
+```
 
 ## Install
 

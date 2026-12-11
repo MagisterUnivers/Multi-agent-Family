@@ -1,13 +1,15 @@
-# Brief: <task title>
+# Brief: {{title}}
 
-<!-- Written by Mom. Filled in by module 1. -->
+Task `{{task}}`, created {{date}}. {{permission}}
 
-## Task (in the user's words)
+## Task (in the human's words)
+
+{{title}}
 
 ## Definition of done
 
-## Route
-<!-- Which children this task needs, in order. -->
+<!-- Mom writes checkable criteria here before choosing the route. -->
 
 ## Links
+
 <!-- Ticket, Figma node links, related PRs. -->

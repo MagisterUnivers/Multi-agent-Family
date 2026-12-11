@@ -1,8 +1,14 @@
 {
-  "$description": "Kept by Mom. Filled in by module 1.",
+  "$comment": "Written and updated by the family CLI (bin/family). Do not edit by hand.",
   "task": "",
-  "stage": "brief",
+  "title": "",
+  "permission": "",
+  "created": "",
+  "route": [],
+  "step": 0,
   "round": 0,
-  "next": null,
+  "state": "new",
+  "waiting": null,
+  "rounds_used_up": false,
   "history": []
 }

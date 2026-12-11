@@ -64,7 +64,7 @@ python3 -c "import json,sys; sys.exit(json.load(open(sys.argv[1])).get('license'
 # Code and config files carry the copyright header in their first lines.
 while IFS= read -r f; do
   head -5 "$f" | grep -qF "$OWNER" || fail "${f#"$ROOT"/}: missing the copyright header"
-done < <(find "$ROOT/scripts" "$PLUGIN/hooks" "$PLUGIN/security" "$ROOT/.github" -type f \( -name '*.sh' -o -name '*.py' -o -name '*.yml' -o -name '*.yaml' \) 2>/dev/null)
+done < <(find "$ROOT/scripts" "$PLUGIN/hooks" "$PLUGIN/security" "$PLUGIN/lib" "$ROOT/.github" -type f \( -name '*.sh' -o -name '*.py' -o -name '*.yml' -o -name '*.yaml' \) -not -path '*/__pycache__/*' 2>/dev/null; find "$PLUGIN/bin" -type f 2>/dev/null)
 # Docs carry the ownership notice under their title.
 for f in "$ROOT"/*.md "$ROOT"/docs/*.md "$ROOT"/docs/*/*.md; do
   [ -f "$f" ] || continue
@@ -72,12 +72,22 @@ for f in "$ROOT"/*.md "$ROOT"/docs/*.md "$ROOT"/docs/*/*.md; do
 done
 [ "$failures" -eq "${failures_before_ownership:-$failures}" ] && pass "LICENSE, plugin manifest, headers and notices"
 
+# Runs one unit-test file; prints how many tests ran.
+unit_tests() { # label file
+  local out
+  if out="$(python3 "$ROOT/scripts/$2" 2>&1)"; then
+    pass "$1 ($(echo "$out" | sed -n 's/^Ran \([0-9]*\) tests.*/\1/p') tests)"
+  else
+    fail "$1"; echo "$out" | tail -20 | sed 's/^/      /'
+  fi
+}
+
+echo "Unit tests"
+unit_tests "permission gate" test_gate.py
+unit_tests "write guard" test_write_guard.py
+unit_tests "family CLI" test_family_cli.py
+
 echo "Permission gate"
-if out="$(python3 "$ROOT/scripts/test_gate.py" 2>&1)"; then
-  pass "gate unit tests ($(echo "$out" | sed -n 's/^Ran \([0-9]*\) tests.*/\1/p') tests)"
-else
-  fail "gate unit tests"; echo "$out" | tail -20 | sed 's/^/      /'
-fi
 # Secrets of the gate never belong in git, even when force-added past .gitignore.
 leaked="$(git -C "$ROOT" ls-files | grep -E '(^|/)(permission\.txt(\.sig)?|signing_key(\.pub)?|registry\.tsv)$|(^|/)\.family-owner/' || true)"
 if [ -n "$leaked" ]; then fail "secret or personal gate files are tracked by git: $leaked"; else pass "no permission files, keys or registry tracked"; fi

@@ -8,68 +8,12 @@ throwaway key, so the owner's real key is never needed or touched.
 Run: python3 scripts/test_gate.py
 """
 import json
-import os
-import shutil
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
-PLUGIN = REPO / "plugins" / "family"
+from testkit import SignedPluginCase, keygen, sign
 
 
-def keygen(path: Path) -> None:
-    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", str(path)], check=True)
-
-
-def sign(key: Path, namespace: str, file: Path) -> None:
-    sig = file.with_name(file.name + ".sig")
-    sig.unlink(missing_ok=True)
-    subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(key), "-n", namespace, str(file)],
-                   check=True, capture_output=True)
-
-
-class GateTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="family-gate-"))
-        self.plugin = self.tmp / "family"
-        shutil.copytree(PLUGIN, self.plugin, ignore=shutil.ignore_patterns("INTEGRITY", "INTEGRITY.sig", "__pycache__"))
-        self.key = self.tmp / "owner_key"
-        keygen(self.key)
-        pub = " ".join(self.key.with_suffix(".pub").read_text().split()[:2])
-        (self.plugin / "security" / "allowed_signers").write_text(
-            f'owner@multi-agent-family namespaces="family-permission,family-integrity" {pub}\n')
-        # The tests own their revocation list: the real one revokes real IDs.
-        (self.plugin / "security" / "revoked.txt").write_text("# test revocation list\n")
-        self.perm_dir = self.tmp / "perm"
-        self.perm_dir.mkdir()
-        self.machine = self.gate("machine-id").stdout.strip()
-        self.sign_release()
-
-    def tearDown(self):
-        shutil.rmtree(self.tmp)
-
-    # helpers
-    def gate(self, *args, stdin=None):
-        env = dict(os.environ, FAMILY_PERMISSION_DIR=str(self.perm_dir), FAMILY_MACHINE_ID="test-machine-a")
-        return subprocess.run(["python3", str(self.plugin / "security" / "gate.py"), *args],
-                              input=stdin, capture_output=True, text=True, env=env)
-
-    def sign_release(self):
-        integrity = self.plugin / "security" / "INTEGRITY"
-        integrity.write_text(self.gate("manifest").stdout)
-        sign(self.key, "family-integrity", integrity)
-
-    def permit(self, key=None, **fields):
-        values = {"id": "FAM-2026-0001", "grantee": "Jane Doe", "github": "janedoe",
-                  "scope": "use", "machines": self.machine, "issued": "2026-12-11", "expires": "2099-12-31"}
-        values.update(fields)
-        perm = self.perm_dir / "permission.txt"
-        perm.write_text("".join(f"{k}={v}\n" for k, v in values.items()))
-        sign(key or self.key, "family-permission", perm)
-        return perm
-
+class GateTest(SignedPluginCase):
     def assertBlocked(self, result, words):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("family: blocked.", result.stdout)
@@ -170,6 +114,28 @@ class GateTest(unittest.TestCase):
         agent = self.plugin / "agents" / "coder.md"
         agent.write_text(agent.read_text() + "\nwork in progress\n")
         self.assertEqual(self.gate("check").returncode, 0)
+
+    # session
+    def test_session_prints_permission_token_and_cli(self):
+        self.permit()
+        result = self.gate("session")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[0], "family: licensed to Jane Doe (FAM-2026-0001, use)")
+        self.assertRegex(lines[1], r"^token: [0-9a-f]{32}$")
+        self.assertEqual(lines[2], f'cli: python3 "{self.plugin / "bin" / "family"}"')
+        token = lines[1].split()[1]
+        stored = [p.name for p in (self.perm_dir / "sessions").iterdir()]
+        self.assertEqual(len(stored), 1)
+        self.assertNotIn(token, stored[0])  # only a hash is kept
+
+    def test_each_session_gets_a_new_token(self):
+        self.permit()
+        self.assertNotEqual(self.gate("session").stdout.splitlines()[1], self.gate("session").stdout.splitlines()[1])
+
+    def test_session_without_permission_blocks_and_issues_nothing(self):
+        self.assertBlocked(self.gate("session"), "No permission ID found")
+        self.assertFalse((self.perm_dir / "sessions").exists())
 
     # hook
     def hook(self, payload):
