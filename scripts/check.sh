@@ -78,6 +78,10 @@ if out="$(python3 "$ROOT/scripts/test_gate.py" 2>&1)"; then
 else
   fail "gate unit tests"; echo "$out" | tail -20 | sed 's/^/      /'
 fi
+# Secrets of the gate never belong in git, even when force-added past .gitignore.
+leaked="$(git -C "$ROOT" ls-files | grep -E '(^|/)(permission\.txt(\.sig)?|signing_key(\.pub)?|registry\.tsv)$|(^|/)\.family-owner/' || true)"
+if [ -n "$leaked" ]; then fail "secret or personal gate files are tracked by git: $leaked"; else pass "no permission files, keys or registry tracked"; fi
+if git -C "$ROOT" grep -qE 'BEGIN OPENSSH PRIVATE[ ]KEY' -- . 2>/dev/null; then fail "a private key is committed"; fi
 # The signed manifest must match the plugin before anything reaches main.
 branch="$(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
 current_manifest="$(python3 "$PLUGIN/security/gate.py" manifest)"
