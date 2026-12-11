@@ -64,13 +64,30 @@ python3 -c "import json,sys; sys.exit(json.load(open(sys.argv[1])).get('license'
 # Code and config files carry the copyright header in their first lines.
 while IFS= read -r f; do
   head -5 "$f" | grep -qF "$OWNER" || fail "${f#"$ROOT"/}: missing the copyright header"
-done < <(find "$ROOT/scripts" "$PLUGIN/hooks" "$ROOT/.github" -type f \( -name '*.sh' -o -name '*.py' -o -name '*.yml' -o -name '*.yaml' \) 2>/dev/null)
+done < <(find "$ROOT/scripts" "$PLUGIN/hooks" "$PLUGIN/security" "$ROOT/.github" -type f \( -name '*.sh' -o -name '*.py' -o -name '*.yml' -o -name '*.yaml' \) 2>/dev/null)
 # Docs carry the ownership notice under their title.
 for f in "$ROOT"/*.md "$ROOT"/docs/*.md "$ROOT"/docs/*/*.md; do
   [ -f "$f" ] || continue
   head -5 "$f" | grep -q "All rights reserved" || fail "${f#"$ROOT"/}: missing the ownership notice under the title"
 done
 [ "$failures" -eq "${failures_before_ownership:-$failures}" ] && pass "LICENSE, plugin manifest, headers and notices"
+
+echo "Permission gate"
+if out="$(python3 "$ROOT/scripts/test_gate.py" 2>&1)"; then
+  pass "gate unit tests ($(echo "$out" | sed -n 's/^Ran \([0-9]*\) tests.*/\1/p') tests)"
+else
+  fail "gate unit tests"; echo "$out" | tail -20 | sed 's/^/      /'
+fi
+# The signed manifest must match the plugin before anything reaches main.
+branch="$(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
+current_manifest="$(python3 "$PLUGIN/security/gate.py" manifest)"
+if [ -f "$PLUGIN/security/INTEGRITY.sig" ] && [ "$current_manifest" = "$(cat "$PLUGIN/security/INTEGRITY" 2>/dev/null)" ]; then
+  pass "integrity manifest matches the plugin"
+elif [ "$branch" = main ]; then
+  fail "integrity manifest is stale on main: run scripts/sign-release.sh"
+else
+  echo "  ! integrity manifest is stale (fine on a branch; run scripts/sign-release.sh before merging)"
+fi
 
 echo "claude plugin validate"
 if [ -z "$CLAUDE" ]; then
