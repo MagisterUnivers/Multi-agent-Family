@@ -1,0 +1,12 @@
+{
+  "name": "multi-agent-family",
+  "owner": { "name": "MagisterUnivers" },
+  "description": "A family of Claude Code agents: Mom orchestrates a Planner, Designer, Coder, Tester and Reviewer.",
+  "plugins": [
+    {
+      "name": "family",
+      "source": "./plugins/family",
+      "description": "Mom (orchestrator skill) and her children: planner, designer, coder, tester, reviewer."
+    }
+  ]
+}

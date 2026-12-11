@@ -1,1 +1,42 @@
-# Multi-agent-Family-
+# Multi-agent Family
+
+A family of Claude Code agents that build front-end features together.
+**Mom** (the main session, through the `/family:mom` skill) takes a task and hands it to her children:
+
+| Child | Job | Can edit code |
+|---|---|---|
+| `family:planner` | detects the project's stack, writes the plan | no |
+| `family:designer` | reads Figma Dev Mode through Claude in Chrome, writes the design and tokens 1:1 | no |
+| `family:coder` | implements the plan in the project's own stack | **yes** |
+| `family:tester` | runs lint, type-check, tests and the app | no |
+| `family:reviewer` | reviews the plan and the change without knowing why it was written | no |
+
+Children never talk to each other. They hand work over through files in `.family/<task-id>/` in the target project.
+Built only on Claude Code: subagents, skills, workflows, hooks and Claude in Chrome.
+
+> **Status:** module 0 (skeleton). Mom and the children are stubs; see [`ROADMAP.md`](ROADMAP.md).
+
+## Install
+
+```bash
+claude plugin marketplace add MagisterUnivers/Multi-agent-Family
+claude plugin install family@multi-agent-family --scope user
+```
+
+Then run `/reload-plugins` in an open session, or start a new one.
+
+## Develop
+
+Clone the repo and install from the clone, so edits load from your folder:
+
+```bash
+claude plugin marketplace add /path/to/multi-agent-family
+claude plugin install family@multi-agent-family --scope user
+```
+
+After an edit: `scripts/check.sh`, then `/reload-plugins`, then `/family:mom selftest`.
+See [`CLAUDE.md`](CLAUDE.md) for the rules of the repo.
+
+## License
+
+MIT

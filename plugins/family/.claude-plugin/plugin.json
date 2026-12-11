@@ -1,0 +1,7 @@
+{
+  "name": "family",
+  "description": "Mom (orchestrator skill) and her children: planner, designer, coder, tester, reviewer. They hand work to each other through files in .family/<task-id>/.",
+  "author": { "name": "MagisterUnivers" },
+  "repository": "https://github.com/MagisterUnivers/Multi-agent-Family",
+  "license": "MIT"
+}
