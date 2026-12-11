@@ -19,7 +19,7 @@ Built only on Claude Code: subagents, skills, workflows, hooks and Claude in Chr
 ## Install
 
 ```bash
-claude plugin marketplace add MagisterUnivers/Multi-agent-Family-
+claude plugin marketplace add MagisterUnivers/Multi-agent-Family
 claude plugin install family@multi-agent-family --scope user
 ```
 

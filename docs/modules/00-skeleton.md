@@ -86,7 +86,7 @@ A local-path marketplace loads the plugin from the source folder: edits apply on
 
 **Any other machine:**
 ```bash
-claude plugin marketplace add MagisterUnivers/Multi-agent-Family-
+claude plugin marketplace add MagisterUnivers/Multi-agent-Family
 claude plugin install family@multi-agent-family --scope user
 ```
 
