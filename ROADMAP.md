@@ -9,7 +9,7 @@ There is no Architect yet; the Coder covers that role.
 ## Principles (from Anthropic's and the community's practice)
 
 1. **Mom is the main session, not an agent.** She is the one who talks to the human and holds the whole picture. Subagents could spawn subagents of their own, but children get `disallowedTools: Agent`, so every exchange goes through Mom. Children never talk to each other.
-2. **Children communicate only through files.** A child sees nothing but its own brief. Whatever the next child needs lives in the task folder `.family/<task-id>/`.
+2. **Children communicate only through files.** A child sees nothing but its own brief. Whatever the next child needs lives in the task folder `.family/tasks/<task-id>/`.
 3. **A child's brief = goal + output format + tools + boundaries** ("that is not your job, that is the Tester's"). At Anthropic, short and vague briefs were the main cause of subagent failures.
 4. **One role, one responsibility, its own tool set.** The Reviewer and the Designer never edit code. Claude Code enforces the permissions; the prompt does not.
 5. **One writes, a fresh one checks.** The Reviewer does not know why the code was written (like the existing `fresh-code-reviewer`).
@@ -24,8 +24,9 @@ Mom creates these files in the target project from the templates in `plugins/fam
 ```
 .family/
   stack.md            ← Planner: the project's stack (cached per repo, refreshed when package.json changes)
-  <task-id>/
-    brief.md          ← Mom: the task in the user's words, definition of done
+  roles/<role>/       ← each role's long-lived memory: MEMORY.md index, incidents/, notes/
+  tasks/<task-id>/    ← one task, deleted when it is done
+    brief.md          ← Mom: the task in the user's words, definition of done, permission line
     plan.md           ← Planner: steps, files touched, risks, what we do NOT do
     design/
       design.md       ← Designer: screens → components, states, spacing, assets
@@ -34,22 +35,24 @@ Mom creates these files in the target project from the templates in `plugins/fam
     changes.md        ← Coder: what changed, where, deviations from the plan
     test-report.md    ← Tester: commands, results, visual comparison
     review.md         ← Reviewer: file:line findings + verdict approve | changes
-    status.json       ← Mom: current stage, round, who is next
+    status.json       ← Mom: current stage, round, who is next, permission ID
+    <role>/           ← each child's drafts for this task
 ```
 
 ## Modules (built one at a time)
 
 | # | Module | Deliverable | Done when |
 |---|---|---|---|
-| 0 | **Repo skeleton** | the repo as a plugin marketplace, plugin `family` with stub agents and a stub `/family:mom`, `.family/` templates, `scripts/check.sh`, `CLAUDE.md` | the plugin installs with two commands and `/family:mom selftest` reaches every child |
-| 1 | **Mom v0** | `/family:mom` skill: writes `brief.md`, decides whom to call, keeps `status.json` | on a test task it creates the folder and picks the right route |
+| 0 ✓ | **Repo skeleton** | the repo as a plugin marketplace, plugin `family` with stub agents and a stub `/family:mom`, `.family/` templates, `scripts/check.sh`, `CLAUDE.md` | the plugin installs with two commands and `/family:mom selftest` reaches every child |
+| 0b ✓ | **Permission gate** | proprietary license, signed machine-bound permission IDs, signed integrity manifest, gate in Mom and a hook on every `family:*` spawn | the family refuses to start without a valid permission or on a modified copy |
+| 1 | **Mom v0** | `/family:mom` + the `family` CLI: role folders, task folders, routes, fix loops, write guard, session token in every report | a dummy run in a real session goes brief → route → children → clean-up, and children cannot write outside their paths |
 | 2 | **Planner** | agent: detects the stack (`stack.md`), writes `plan.md`, read-only | a plan for a real task needs no manual rewrite |
 | 3 | **Coder** | agent with write access, optionally in a worktree; writes `changes.md` | Mom → Planner → Coder finish a small task end to end |
 | 4 | **Tester** | agent: lint, type-check, tests, run in the browser; writes `test-report.md` | catches a deliberately planted bug |
 | 5 | **Reviewer** | based on `fresh-code-reviewer` + plan review; verdict in `review.md` | the Reviewer → Coder fix loop works and stops |
 | 6 | **Designer** | agent using Claude in Chrome on Figma Dev Mode: `design.md`, `tokens.json`, screenshots | the Coder builds a screen 1:1 with no hardcoded value where a token exists |
 | 7 | **Strict pipeline** | workflow script with the same roles and output schemas | one command runs the whole path |
-| 8 | **Hooks, CI and release** | automatic checks as plugin hooks, CI on GitHub, pinned versions | a release installs on another machine and CI guards `main` |
+| 8 | **Hooks, CI and release** | guarding writes made through Bash, CI on GitHub, pinned versions | a release installs on another machine and CI guards `main` |
 
 This order gives a working Mom → Planner → Coder loop soonest.
 The Designer can move earlier if it is needed sooner.
