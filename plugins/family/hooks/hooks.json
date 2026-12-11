@@ -1,11 +1,17 @@
 {
-  "description": "Multi-agent Family (c) 2026 Andrii Shaposhnikov. Denies spawning family:* agents without a valid permission ID or on a modified copy.",
+  "description": "Multi-agent Family (c) 2026 Andrii Shaposhnikov. Denies spawning family:* agents without a valid permission ID or on a modified copy, and keeps each family child's writes inside its own paths.",
   "hooks": {
     "PreToolUse": [
       {
         "matcher": "Agent|Task",
         "hooks": [
           { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/security/gate.py\" hook", "timeout": 30 }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/write_guard.py\"", "timeout": 30 }
         ]
       }
     ]
