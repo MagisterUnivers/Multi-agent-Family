@@ -1,6 +1,6 @@
 # Module 0 — Repo skeleton
 
-Status: **built, waiting for the in-app selftest** · Branch: `module/00-skeleton`
+Status: **built; `/family:mom` itself still to be run in the app** · Branch: `module/00-skeleton`
 
 ## Goal
 
@@ -96,9 +96,10 @@ claude plugin install family@multi-agent-family --scope user
 
 - [x] `scripts/check.sh` passes: `claude plugin validate` on the plugin and the marketplace, every agent has `name`/`description`/`disallowedTools: Agent`, every JSON file parses (also checked on a deliberately broken copy: it reports each problem and exits 1)
 - [x] on this machine the two install commands work; `claude plugin list` shows `family@multi-agent-family` read from this folder
-- [ ] a new session lists the five `family:*` agents in `/agents`
+- [x] after `/reload-plugins` the five `family:*` agents load in a running session
 - [ ] `/family:mom` runs and answers with its stub message
-- [ ] `/family:mom selftest` gets the stub line back from all five children (checks that a skill can reach a plugin agent by its namespaced name — unconfirmed in the docs)
+- [x] all five children return their stub line when the main session spawns them by namespaced name (`family:planner`…), which is what `/family:mom selftest` does
+- [ ] `/family:mom selftest` run end to end from the skill
 - [x] ROADMAP fixed: nesting fact, plugin instead of `install.sh`, module 8 becomes "hooks, CI and release"
 
 ## Out of scope
@@ -110,7 +111,7 @@ claude plugin install family@multi-agent-family --scope user
 
 ## Found while building
 
-- **The selftest needs an app session.** A plugin installed mid-session is not visible to that session's Agent tool, and the standalone `claude` CLI on this machine has its own login, which has expired. So the last three checks run in the Claude app: `/reload-plugins`, then `/family:mom selftest`.
+- **The selftest needs an app session.** A plugin installed mid-session is not visible to that session's Agent tool until `/reload-plugins`, and the standalone `claude` CLI on this machine has its own login, which has expired.
 - **Open for module 1: how read-only children save their file.** Planner, Reviewer and Designer have no `Write`, so they cannot write `plan.md` or `review.md` themselves. Either they return the text and Mom writes the file (permissions stay enforced by Claude Code), or they get `Write` limited to `.family/` by a hook (module 8).
 
 ## Risks to check while building
