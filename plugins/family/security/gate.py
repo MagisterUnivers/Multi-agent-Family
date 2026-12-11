@@ -3,6 +3,10 @@
 # Use requires his written permission; see LICENSE.
 """Permission gate for the family plugin.
 
+This file enforces the Multi-agent Family license (see LICENSE, section 4). The family is
+proprietary and runs only with a permission ID signed by its owner. Removing, bypassing or
+weakening these checks, or running a modified copy, breaches the license.
+
 Usage:
   gate.py check       verify the permission and the plugin's integrity; prints one line
   gate.py hook        PreToolUse hook: reads the hook input on stdin, denies family:* spawns

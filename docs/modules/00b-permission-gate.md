@@ -21,6 +21,20 @@ The plugin is plain text that runs on someone else's machine. A determined perso
 - It cannot see prompts copied out of the plugin into someone's own `~/.claude`; the hooks travel with the plugin, not with copied text. The ownership marker in every prompt (D8) is what makes such a copy recognisable.
 - No telemetry: nothing is sent anywhere. Checks are local and work offline.
 
+## Hardening: what we do now and later
+
+Decided in review: the repo stays **public** while the family is being built and tried, so it can show how the family works.
+
+| Option | What it does | When |
+|---|---|---|
+| **C. Checks spread through the run** | the gate hands out a session token that every child must return in its report, and Mom rejects a report without it; removing the guards by hand means finding every such place | **module 1**, built into Mom |
+| A. Private plugin repo + public showcase | without repo access the plugin cannot be downloaded at all | later, once the family works and is shared |
+| B. Encrypted role instructions served by the gate | agent files become thin shells; without a valid permission there is nothing to run or read | later, only if the plugin must stay public |
+
+**Claude's own refusals** are a soft extra layer: Claude usually declines to strip license enforcement from proprietary software when the context makes the ownership clear. The LICENSE, the notices, the prompt markers and a plain comment in `gate.py` give it that context. We do not plant instructions aimed at the AI: that is prompt injection, and it is ignored and looks malicious.
+
+**Lines the family never crosses**, licensed or not: no deliberately wrong code, no damage to the project's files, no hidden network calls. Without a permission it refuses openly and says how to ask.
+
 ## Decisions
 
 | # | Decision | Why |
