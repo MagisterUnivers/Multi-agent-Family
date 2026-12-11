@@ -2,7 +2,7 @@
 
 > © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission and a permission ID: email andrii.shaposhnikov.dev@gmail.com or [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
 
-Status: **spec v2, awaiting approval** · Branch: `module/01-mom`, from `main` once #4 lands the gate there
+Status: **built; live checks pending** · Branch: `module/01-mom`
 
 ## Goal
 
@@ -32,8 +32,9 @@ The children are still stubs after this module. They become **dummy workers**: t
 | D7 | Children return a **short report** with a fixed header; the details stay in files | Mom's context grows by a few lines per step, not by a child's whole output |
 | D8 | Fix loops stop after **2 rounds**, then Mom asks the human | bounded cost; a third failed round usually means the plan is wrong |
 | D9 | Guard and CLI are Python 3, standard library only | same as the gate; `python3` already runs `check.sh` |
-| D10 | **Checks spread through the run** (option C): `gate.py session` gives Mom a one-time token; every child brief carries it, every report must return it, the CLI rejects a report without it. The write guard also runs the gate for `family:` children | stripping the guards by hand means finding every such place, not one file |
-| D11 | A **`family` CLI** in `plugins/family/bin/` (Claude Code puts a plugin's `bin/` on the Bash `PATH`) does everything deterministic | testable without a live session; fewer tokens in Mom's prompt; the same result every time |
+| D10 | **Checks spread through the run** (option C): `gate.py session` gives Mom a token for the run; every child brief carries it, every report must return it, the CLI rejects a report without it. The write guard also runs the gate for `family:` children | stripping the guards by hand means finding every such place, not one file |
+| D11 | A **`family` CLI** (`plugins/family/bin/family`) does everything deterministic; Mom calls it by the absolute path that `gate.py session` prints | testable without a live session; fewer tokens in Mom's prompt; the same result every time; no reliance on `PATH` |
+| D13 | The paths each role may write live in one module, `lib/roles.py`, used by both the CLI and the guard | what a brief tells a child to write and what the guard lets it write cannot drift apart |
 | D12 | Mom stays `disable-model-invocation: true` | the family starts only when the human types `/family:mom`, never on the model's own initiative |
 
 ## Folder layout in the target project
@@ -74,7 +75,7 @@ The children are still stubs after this module. They become **dummy workers**: t
 }
 ```
 
-`state` is one of `briefed`, `running`, `waiting-human`, `finished`. The token is never stored: a resumed task gets a new session token.
+`state` is one of `new` (no route yet), `briefed` (route shown, waiting for a go), `running`, `waiting-human` (with the reason in `waiting`), `finished`. `rounds_used_up` marks a stop at the fix-loop limit, so `resume` starts a fresh count. The token is never stored in the task: a resumed task gets a new session token. `gate.py session` keeps only a hash of each token, for 24 hours, in `~/.claude/family/sessions/`.
 
 ### Role memory rules
 
@@ -99,6 +100,7 @@ The children are still stubs after this module. They become **dummy workers**: t
 | `family:tester` | `.family/tasks/*/test-report.md` |
 | `family:reviewer` | `.family/tasks/*/review.md` |
 | a `family:` agent the guard does not know | nothing (fail closed) |
+| any `family:` child, the coder included | never `.git/` or `.claude/` (git internals, Claude Code's own settings) |
 
 How it decides:
 - First the permission gate: no valid permission, no write for any `family:` child.
@@ -116,9 +118,11 @@ How it decides:
 | `family new "<title>"` | creates the task folder, `brief.md` from the template, `status.json` with the permission ID; prints the task ID |
 | `family route <task> <role>…` | records the route; `state: briefed` |
 | `family brief <task> <role> <token>` | prints the child brief for the next step, filled from `templates/child-brief.md` |
-| `family report <task> <role> <token> <report-file>` | checks the report header and the token, the files it names exist where the role may write; records the step, advances `step`/`round`; prints the next action |
+| `family report <task> <role> <token>` | reads the report the child wrote to `<task>/<role>/report.md`; checks the header, the token, that every file it names exists and is the role's to write, and that the role's main output exists; records the step, advances `step`/`round`; prints the next action |
 | `family status [<task>]` | open tasks with state, step, round, next role |
+| `family resume [<task>]` | after the human answered: `waiting-human` → `running` (the latest open task by default); prints the next action |
 | `family done <task> --yes` | deletes the task folder (refuses without `--yes`; role memory stays) |
+| `family selftest-check` | after the selftest: which allowed writes landed and which forbidden ones did not; removes them |
 
 Every command except `status` first runs the permission gate and stops if it fails.
 
@@ -132,7 +136,7 @@ files: plan.md, planner/notes.md
 <summary, under 150 words>
 ```
 
-`fail` is the tester's verdict and `changes` the reviewer's; either sends the task back to the coder.
+`fail` is the tester's verdict and `changes` the reviewer's; either sends the task back to the coder. In a route without a coder (a review only) a verdict finishes the task. The child writes this report to `<task>/<role>/report.md` and returns the same text, so Mom never copies it.
 
 ## Mom's commands
 
@@ -149,7 +153,7 @@ files: plan.md, planner/notes.md
 1. **Gate and setup**: `gate.py session` (licensed line + token), then `family init`.
 2. **Brief**: `family new "<title>"`; Mom fills in the definition of done. If the task is ambiguous, she asks the human first.
 3. **Route**: Mom picks one from the table, `family route`, shows it to the human and waits for a go. The human can change it.
-4. **Run**: for each step, `family brief` → spawn the child with that brief → save its report → `family report`. A rejected report counts as `blocked`.
+4. **Run**: for each step, `family brief` → spawn the child with that brief → `family report`. A rejected report stops the run and waits for the human.
 5. **Loops**: `fail` or `changes` sends the task back to the coder with the report's path; after 2 rounds `family report` says `waiting-human` and Mom asks.
 6. **Finish**: Mom tells the human what was done and where, and reminds them of `/family:mom done <task-id>`.
 
@@ -168,6 +172,7 @@ files: plan.md, planner/notes.md
 ```
 plugins/family/
   bin/family                            new: the CLI (Python)
+  lib/roles.py                          new: roles and their paths, shared by the CLI and the guard
   hooks/hooks.json                      + the write guard entry
   hooks/write_guard.py                  new
   security/gate.py                      + `session` command
@@ -177,9 +182,11 @@ plugins/family/
   skills/mom/templates/status.json      real fields
   agents/*.md                           dummy workers; + Write, Edit for read-only roles
   security/INTEGRITY*                   re-signed as the last commit
+scripts/testkit.py                      new: throwaway key, signed plugin copy, permission (shared by the tests)
+scripts/test_gate.py                    uses testkit; + session tests
 scripts/test_write_guard.py             new
 scripts/test_family_cli.py              new
-scripts/check.sh                        runs both
+scripts/check.sh                        runs all three; headers checked in bin/ and lib/ too
 ROADMAP.md                              module 0b, new folder layout, the guard moves from module 8 to 1
 docs/modules/01-mom.md                  this file
 ```
@@ -187,9 +194,9 @@ docs/modules/01-mom.md                  this file
 ## Done when
 
 **Unit tests (run by `check.sh`):**
-- [ ] write guard, for every role: allowed paths, denied paths, `..` escapes, symlinks, absolute paths outside the project; main session and non-family agents untouched; unknown `family:` agent denied; no permission → denied; internal error → denied
-- [ ] `family` CLI on throwaway repos: `init` is idempotent and writes `info/exclude` (also in a worktree) without touching `.gitignore`; task IDs and clashes; `report` rejects a missing or wrong token, a bad header, a file outside the role's paths; loops stop after 2 rounds; `done` refuses without `--yes`; every command except `status` stops without a permission
-- [ ] `gate.py session` prints the licensed line and a fresh token each time
+- [x] write guard, for every role: allowed paths, denied paths, `..` escapes, symlinks, absolute paths outside the project; main session and non-family agents untouched; unknown `family:` agent denied; no permission → denied; internal error → denied
+- [x] `family` CLI on throwaway repos: `init` is idempotent and writes `info/exclude` (also in a worktree) without touching `.gitignore`; task IDs and clashes; `report` rejects a missing or wrong token, a bad header, a file outside the role's paths; loops stop after 2 rounds; `done` refuses without `--yes`; every command except `status` stops without a permission
+- [x] `gate.py session` prints the licensed line and a fresh token each time
 
 **Live, in this repo, run by the owner:**
 - [ ] `/family:mom selftest`: every allowed write lands, every forbidden one is denied; the `agent_type` the guard saw is recorded here
@@ -199,6 +206,13 @@ docs/modules/01-mom.md                  this file
 
 **Release:**
 - [ ] `scripts/sign-release.sh` as the last commit; `check.sh` passes
+
+## Found while building
+
+- **Tests catch deliberate bugs.** Raising the round limit to 3, skipping the token check, or letting any role write project files each makes the suites fail.
+- **The guard runs the gate on every child write**: two `ssh-keygen -Y verify` calls and, for grantees, the integrity hash. About 0.1 s per write; the guard tests (around 100 hook calls) take ~15 s.
+- **`.git/` and `.claude/` are closed to every child.** Without that the coder could add a git hook or loosen Claude Code's own permissions.
+- **The plugin never writes caches into itself.** The guard and the CLI import the gate, which would leave `__pycache__` in the signed plugin; both set `sys.dont_write_bytecode`.
 
 ## Out of scope
 
@@ -210,7 +224,6 @@ docs/modules/01-mom.md                  this file
 ## Risks to check while building
 
 - **What `agent_type` holds for a plugin agent**: `family:planner` or `planner`. The selftest records it; the guard accepts exactly that and nothing broader.
-- **A plugin's `bin/` on `PATH`**: documented; if it does not work for plugins loaded from a local folder, Mom calls `${CLAUDE_PLUGIN_ROOT}/bin/family` by path.
 - **Gate cost on every child write**: one `ssh-keygen -Y verify` per write. Measured during the build; cached per session if it is noticeable.
 - **Token in Mom's context only**: a context compaction in the middle of a run can lose it; Mom then runs `gate.py session` again and continues.
 
