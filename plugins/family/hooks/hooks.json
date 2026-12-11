@@ -1,0 +1,13 @@
+{
+  "description": "Multi-agent Family (c) 2026 Andrii Shaposhnikov. Denies spawning family:* agents without a valid permission ID or on a modified copy.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/security/gate.py\" hook", "timeout": 30 }
+        ]
+      }
+    ]
+  }
+}

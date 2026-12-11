@@ -1,0 +1,2 @@
+# Copyright (c) 2026 Andrii Shaposhnikov (MagisterUnivers). All rights reserved.
+# Revoked permission IDs, one per line. A revoked ID stops working with the next plugin update.
