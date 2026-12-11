@@ -31,6 +31,19 @@ case "$scope" in use|team|owner) ;; *) echo "--scope must be use, team or owner"
 [ "$expires" = never ] || [[ "$expires" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "--expires must be YYYY-MM-DD or never" >&2; exit 2; }
 [ -f "$KEY" ] || { echo "Signing key not found: $KEY" >&2; exit 1; }
 
+# Signs through ssh-agent when the family key is loaded there (the key has a passphrase);
+# otherwise asks for the passphrase in an interactive terminal, and fails clearly elsewhere.
+sign_file() { # namespace file
+  if ssh-add -T "$KEY.pub" >/dev/null 2>&1; then
+    ssh-keygen -q -Y sign -f "$KEY.pub" -n "$1" "$2" </dev/null
+  elif [ -t 0 ]; then
+    ssh-keygen -q -Y sign -f "$KEY" -n "$1" "$2"
+  else
+    echo "The family signing key is not in ssh-agent. Run: ssh-add --apple-use-keychain $KEY" >&2
+    return 1
+  fi
+}
+
 mkdir -p "$OWNER_DIR"; chmod 700 "$OWNER_DIR"
 [ -f "$REGISTRY" ] || printf 'id\tgrantee\tgithub\tscope\tissued\texpires\tmachines\n' > "$REGISTRY"
 year="$(date +%Y)"
@@ -48,7 +61,7 @@ machines=$machines
 issued=$(date +%F)
 expires=$expires
 PERM
-ssh-keygen -q -Y sign -f "$KEY" -n family-permission "$out/permission.txt" 2>/dev/null
+sign_file family-permission "$out/permission.txt" || { rm -rf "$out"; exit 1; }
 printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$grantee" "$github" "$scope" "$(date +%F)" "$expires" "$machines" >> "$REGISTRY"
 
 echo "Issued $id for $grantee ($scope, expires $expires, machines $machines)."
