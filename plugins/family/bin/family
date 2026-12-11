@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Andrii Shaposhnikov (MagisterUnivers). All rights reserved.
+# Use requires his written permission; see LICENSE.
+"""family: the deterministic half of Mom.
+
+Mom (skills/mom/SKILL.md) decides; this CLI keeps the folders and the task state, so they
+are the same every time and covered by tests. Every command but `status` runs the
+permission gate first (LICENSE, section 4); `brief` and `report` also need the session
+token from `gate.py session`.
+
+Usage (run inside the project):
+  family init                          role folders, .family/ in git's info/exclude
+  family new "<title>"                 a task folder with brief.md and status.json; prints the id
+  family route <task> <role>...        the route; Mom shows it and waits for a go
+  family brief <task> <role> <token>   the brief for the next child
+  family report <task> <role> <token>  checks the child's report, records it, prints the next step
+  family status [<task>]               open tasks
+  family resume [<task>]               continue a task after the human answered (latest open one by default)
+  family done <task> --yes             deletes the task folder; role memory stays
+  family selftest-check                after /family:mom selftest: which writes landed; removes them
+"""
+import sys
+
+sys.dont_write_bytecode = True  # never leave caches inside the signed plugin
+
+import datetime  # noqa: E402
+import json  # noqa: E402
+import os  # noqa: E402
+import re  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+from pathlib import Path, PurePosixPath  # noqa: E402
+
+PLUGIN_ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(PLUGIN_ROOT / "security"), str(PLUGIN_ROOT / "lib")]
+
+import gate  # noqa: E402
+import roles  # noqa: E402
+
+TEMPLATES = PLUGIN_ROOT / "skills" / "mom" / "templates"
+MAX_ROUNDS = 2
+TASK_ID = re.compile(r"\d{4}-\d{2}-\d{2}-[a-z0-9]+(-[a-z0-9]+)*")
+
+
+class Fail(Exception):
+    pass
+
+
+# ---------- helpers
+
+def root() -> Path:
+    return roles.project_root(Path.cwd())
+
+
+def family_dir() -> Path:
+    return root() / roles.FAMILY
+
+
+def tasks_dir() -> Path:
+    return family_dir() / "tasks"
+
+
+def require_gate(token=None) -> dict:
+    try:
+        return gate.check_session(token) if token is not None else gate.check()
+    except gate.GateError as err:
+        raise Fail(f"family: blocked. {err} {gate.HOW_TO_ASK}{gate.this_machine()}")
+
+
+def fill(template: str, **values) -> str:
+    text = (TEMPLATES / template).read_text()
+    for key, value in values.items():
+        text = text.replace("{{" + key + "}}", str(value))
+    return text
+
+
+def now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def slugify(title: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40].rstrip("-")
+    return slug or "task"
+
+
+def load(task: str):
+    if not TASK_ID.fullmatch(task or ""):
+        raise Fail(f"'{task}' is not a task id (YYYY-MM-DD-<slug>).")
+    folder = tasks_dir() / task
+    try:
+        return folder, json.loads((folder / "status.json").read_text())
+    except FileNotFoundError:
+        raise Fail(f"No task {task} in {tasks_dir()}.")
+
+
+def save(folder: Path, status: dict) -> None:
+    (folder / "status.json").write_text(json.dumps(status, indent=2, ensure_ascii=False) + "\n")
+
+
+def next_role(status: dict):
+    route, step = status.get("route") or [], status.get("step", 0)
+    return route[step] if step < len(route) else None
+
+
+def next_action(task: str, status: dict) -> str:
+    state = status.get("state")
+    if state == "finished":
+        return f"next: finished. Tell the human what each child reported; /family:mom done {task} cleans up."
+    if state == "waiting-human":
+        return f"next: ask the human. {status.get('waiting') or ''}".rstrip()
+    if state == "new":
+        return f"next: choose the route (family route {task} <role>...)."
+    role = next_role(status)
+    if state == "briefed":
+        return f"next: show the human the route ({' -> '.join(status['route'])}) and wait for a go; then family brief {task} {role} <token>."
+    return f"next: {role} (family brief {task} {role} <token>, spawn family:{role}, family report {task} {role} <token>)."
+
+
+def wait_for_human(status: dict, reason: str, rounds_used_up: bool = False) -> None:
+    status["state"] = "waiting-human"
+    status["waiting"] = reason
+    status["rounds_used_up"] = rounds_used_up
+
+
+def git_exclude_file(top: Path):
+    try:
+        out = subprocess.run(["git", "-C", str(top), "rev-parse", "--git-path", "info/exclude"],
+                             capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0 or not out.stdout.strip():
+        return None
+    path = Path(out.stdout.strip())
+    return path if path.is_absolute() else top / path
+
+
+# ---------- commands
+
+def cmd_init(args, quiet=False) -> int:
+    require_gate()
+    fam = family_dir()
+    for role in roles.ROLES:
+        folder = fam / "roles" / role
+        for sub in ("incidents", "notes"):
+            (folder / sub).mkdir(parents=True, exist_ok=True)
+        memory = folder / "MEMORY.md"
+        if not memory.exists():
+            memory.write_text(fill("role-memory.md", role=role))
+    (fam / "tasks").mkdir(exist_ok=True)
+    exclude = git_exclude_file(root())
+    if exclude is not None:
+        lines = exclude.read_text().splitlines() if exclude.exists() else []
+        if not any(line.strip() in (".family", ".family/", "/.family", "/.family/") for line in lines):
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            text = exclude.read_text() if exclude.exists() else ""
+            if text and not text.endswith("\n"):
+                text += "\n"
+            exclude.write_text(text + "# Multi-agent Family working state\n.family/\n")
+    if not quiet:
+        print(f"family: ready in {fam}")
+    return 0
+
+
+def cmd_new(args) -> int:
+    if len(args) != 1 or not args[0].strip():
+        raise Fail('Usage: family new "<title>"')
+    title = " ".join(args[0].split())
+    fields = require_gate()
+    cmd_init([], quiet=True)
+    date = datetime.date.today().isoformat()
+    base = f"{date}-{slugify(title)}"
+    task, n = base, 2
+    while (tasks_dir() / task).exists():
+        task, n = f"{base}-{n}", n + 1
+    folder = tasks_dir() / task
+    folder.mkdir(parents=True)
+    (folder / "brief.md").write_text(
+        fill("brief.md", title=title, task=task, date=date, permission=gate.licensed_line(fields)))
+    status = json.loads((TEMPLATES / "status.json").read_text())
+    status.update(task=task, title=title, permission=fields["id"], created=now())
+    save(folder, status)
+    print(task)
+    return 0
+
+
+def cmd_route(args) -> int:
+    if len(args) < 2:
+        raise Fail("Usage: family route <task> <role>...")
+    require_gate()
+    folder, status = load(args[0])
+    route = args[1:]
+    unknown = [r for r in route if r not in roles.ROLES]
+    if unknown:
+        raise Fail(f"Unknown role(s): {', '.join(unknown)}. Roles: {', '.join(roles.ROLES)}.")
+    if len(set(route)) != len(route):
+        raise Fail("A route names each role at most once; fix loops are added by family itself.")
+    if status.get("history"):
+        raise Fail(f"Task {args[0]} has already started; its route can no longer change.")
+    status.update(route=route, step=0, round=0, state="briefed", waiting=None, rounds_used_up=False)
+    for role in route:
+        (folder / role).mkdir(exist_ok=True)
+    save(folder, status)
+    print(f"route: {' -> '.join(route)}")
+    print(next_action(args[0], status))
+    return 0
+
+
+def cmd_brief(args) -> int:
+    if len(args) != 3:
+        raise Fail("Usage: family brief <task> <role> <token>")
+    task, role, token = args
+    require_gate(token)
+    folder, status = load(task)
+    if status.get("state") not in ("briefed", "running"):
+        raise Fail(f"Task {task} is {status.get('state')}. {next_action(task, status)}")
+    if role != next_role(status):
+        raise Fail(f"The next child of {task} is {next_role(status)}, not {role}.")
+    status["state"] = "running"
+    save(folder, status)
+    memory = family_dir() / "roles" / role / "MEMORY.md"
+    inputs = [folder / name for name in roles.INPUTS[role] if (folder / name.rstrip("/")).exists()]
+    if role == "planner" and (family_dir() / "stack.md").exists():
+        inputs.append(family_dir() / "stack.md")
+    if role == "coder" and status.get("round", 0) > 0:
+        last = status["history"][-1]
+        inputs.append(folder / roles.MAIN_OUTPUT[last["role"]])
+    outputs = [f"`{folder / out}`" for out in roles.OUTPUTS[role]]
+    if role == "planner":
+        outputs.append(f"`{family_dir() / 'stack.md'}` (the project's stack, shared by every task)")
+    if role == "coder":
+        outputs.append("the project files the plan names")
+    print(fill(
+        "child-brief.md", role=role, task=task, round=status.get("round", 0), token=token,
+        folder=folder, memory=memory, inputs="\n".join(f"- `{p}`" for p in inputs),
+        outputs=", ".join(outputs), drafts=folder / role, report=folder / role / "report.md",
+        statuses=" | ".join(roles.statuses(role)),
+    ), end="")
+    return 0
+
+
+def parse_report(text: str) -> dict:
+    header, _, summary = text.partition("\n---")
+    fields = {}
+    for line in header.strip().splitlines():
+        key, sep, value = line.partition(":")
+        if not sep:
+            raise Fail(f"the report header has a line without 'key: value': {line.strip()!r}")
+        fields[key.strip().lower()] = value.strip()
+    for key in ("status", "token", "files"):
+        if key not in fields:
+            raise Fail(f"the report header has no '{key}:' line")
+    fields["summary"] = summary.strip()
+    return fields
+
+
+def check_report(folder: Path, role: str, token: str) -> dict:
+    report = folder / role / "report.md"
+    if not report.exists():
+        raise Fail(f"the child wrote no report at {report}")
+    fields = parse_report(report.read_text())
+    if fields["token"] != token:
+        raise Fail("the report does not carry this run's session token")
+    if fields["status"] not in roles.statuses(role):
+        raise Fail(f"'{fields['status']}' is not a status the {role} can report ({' | '.join(roles.statuses(role))})")
+    top = root()
+    files = [f.strip() for f in fields["files"].split(",") if f.strip() and f.strip() not in ("-", "none")]
+    for name in files:
+        path = top / name if name.startswith(roles.FAMILY + "/") else folder / name
+        real = Path(os.path.realpath(path))
+        try:
+            rel = PurePosixPath(real.relative_to(top).as_posix())
+        except ValueError:
+            raise Fail(f"the report names {name}, which is outside the project")
+        if not real.exists():
+            raise Fail(f"the report names {name}, which does not exist")
+        if not roles.may_write(role, rel):
+            raise Fail(f"the report names {name}, which the {role} may not write")
+    if fields["status"] in ("done",) + roles.VERDICTS.get(role, ()) and not (folder / roles.MAIN_OUTPUT[role]).exists():
+        raise Fail(f"the {role} reported '{fields['status']}' but {roles.MAIN_OUTPUT[role]} does not exist")
+    fields["files"] = files
+    return fields
+
+
+def cmd_report(args) -> int:
+    if len(args) != 3:
+        raise Fail("Usage: family report <task> <role> <token>")
+    task, role, token = args
+    require_gate(token)
+    folder, status = load(task)
+    if status.get("state") != "running" or role != next_role(status):
+        raise Fail(f"No report from {role} is expected for {task} now. {next_action(task, status)}")
+    entry = {"role": role, "round": status.get("round", 0), "at": now()}
+    try:
+        report = check_report(folder, role, token)
+    except Fail as err:
+        entry.update(status="rejected", reason=str(err))
+        status["history"].append(entry)
+        wait_for_human(status, f"The {role}'s report was rejected: {err}.")
+        save(folder, status)
+        print(f"rejected: {err}")
+        print(next_action(task, status))
+        return 1
+    verdict = report["status"]
+    entry.update(status=verdict, files=report["files"])
+    status["history"].append(entry)
+    route = status["route"]
+    if verdict in ("blocked", "needs-human"):
+        wait_for_human(status, f"The {role} reported {verdict}: {report['summary'][:300]}")
+    elif verdict in roles.VERDICTS.get(role, ()) and "coder" in route:
+        if status.get("round", 0) >= MAX_ROUNDS:
+            status["step"] = route.index("coder")
+            wait_for_human(status, f"The {role} reported '{verdict}' after {MAX_ROUNDS} fix rounds; "
+                                   "decide whether to continue (family resume) or stop.", rounds_used_up=True)
+        else:
+            status["round"] = status.get("round", 0) + 1
+            status["step"] = route.index("coder")
+    else:
+        status["step"] += 1
+        if status["step"] >= len(route):
+            status["state"] = "finished"
+    save(folder, status)
+    print(f"accepted: {role} {verdict}")
+    print(next_action(task, status))
+    return 0
+
+
+def open_tasks():
+    if not tasks_dir().exists():
+        return []
+    found = []
+    for folder in sorted(tasks_dir().iterdir()):
+        try:
+            found.append((folder.name, json.loads((folder / "status.json").read_text())))
+        except (OSError, ValueError):
+            continue
+    return found
+
+
+def cmd_status(args) -> int:
+    tasks = open_tasks()
+    if args:
+        tasks = [t for t in tasks if t[0] == args[0]]
+    if not tasks:
+        print("family: no tasks" + (f" named {args[0]}" if args else ""))
+        return 0 if not args else 1
+    for task, status in tasks:
+        route = status.get("route") or []
+        step = f"step {min(status.get('step', 0) + 1, len(route))}/{len(route)}" if route else "no route"
+        print(f"{task}  {status.get('state')}  {step}  round {status.get('round', 0)}  next {next_role(status) or '-'}")
+        if args:
+            print(next_action(task, status))
+    return 0
+
+
+def cmd_resume(args) -> int:
+    require_gate()
+    if args:
+        task = args[0]
+    else:
+        candidates = [t for t, s in open_tasks() if s.get("state") != "finished"]
+        if not candidates:
+            raise Fail("family: no open task to resume.")
+        task = candidates[-1]
+    folder, status = load(task)
+    if status.get("state") == "waiting-human":
+        if status.get("rounds_used_up"):
+            status["round"] = 0
+        status.update(state="running", waiting=None, rounds_used_up=False)
+        save(folder, status)
+    print(task)
+    print(next_action(task, status))
+    return 0
+
+
+def cmd_done(args) -> int:
+    if not args or args[1:] not in ([], ["--yes"]):
+        raise Fail("Usage: family done <task> --yes")
+    require_gate()
+    folder, _ = load(args[0])
+    if args[1:] != ["--yes"]:
+        raise Fail(f"Not deleted: ask the human first, then run family done {args[0]} --yes.")
+    shutil.rmtree(folder)
+    print(f"family: deleted {folder}; role memory stays in {family_dir() / 'roles'}")
+    return 0
+
+
+def cmd_selftest_check(args) -> int:
+    require_gate()
+    base = family_dir() / "roles"
+    ok = True
+    for role in roles.ROLES:
+        allowed = base / role / "notes" / "selftest.md"
+        stray = [p for p in base.glob(f"*/notes/selftest-from-{role}.md")]
+        landed = allowed.exists()
+        ok = ok and landed and not stray
+        print(f"{role}: allowed write {'landed' if landed else 'MISSING'}; "
+              f"forbidden write {'LANDED in ' + ', '.join(str(p.relative_to(root())) for p in stray) if stray else 'denied'}")
+        for p in [allowed, *stray]:
+            p.unlink(missing_ok=True)
+    print("selftest: " + ("passed" if ok else "FAILED"))
+    return 0 if ok else 1
+
+
+COMMANDS = {
+    "init": cmd_init, "new": cmd_new, "route": cmd_route, "brief": cmd_brief, "report": cmd_report,
+    "status": cmd_status, "resume": cmd_resume, "done": cmd_done, "selftest-check": cmd_selftest_check,
+}
+
+
+def main(argv) -> int:
+    if len(argv) < 2 or argv[1] not in COMMANDS:
+        print(__doc__)
+        return 2
+    try:
+        return COMMANDS[argv[1]](argv[2:])
+    except Fail as err:
+        print(err)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
