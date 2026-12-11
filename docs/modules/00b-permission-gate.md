@@ -1,0 +1,104 @@
+# Module 0b — Permission requests and the permission gate
+
+> © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission: [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
+
+Status: **spec, awaiting approval** · Branch: `chore/license` (PR #3, review "Part 1")
+
+## Goal
+
+From the owner's review of PR #3:
+
+1. Permission requests reach the owner **by email**; the GitHub issue form stays as an extra way to ask.
+2. The family **does not start without a permission ID** that the owner sends to the person he allows.
+3. A changed or copy-pasted family is **detected, reported, and does not start**.
+
+## What this can and cannot do
+
+The plugin is plain text that runs on someone else's machine. A determined person can delete the checks. So the gate is a **deterrent and a source of evidence**; the license is what protects the project legally.
+
+- It stops the family from running for anyone without a valid permission, and on any installed copy whose files were changed.
+- It names exactly which files changed, and ties every task the family runs to a permission ID.
+- It cannot see prompts copied out of the plugin into someone's own `~/.claude`; the hooks travel with the plugin, not with copied text. The ownership marker in every prompt (D8) is what makes such a copy recognisable.
+- No telemetry: nothing is sent anywhere. Checks are local and work offline.
+
+## Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | Requests by **email** (primary) and the **issue form** (additional); the form auto-assigns `MagisterUnivers` | assignment sends the owner a GitHub email even without watching settings |
+| D2 | A **permission ID** is a small text file signed with the owner's SSH key (`ssh-keygen -Y sign`) | signatures cannot be forged without the owner's private key; `ssh-keygen` ships with macOS and Linux, no dependencies |
+| D3 | A **dedicated signing key** for the family, not the owner's everyday SSH key | it can be rotated or revoked without touching GitHub or server access |
+| D4 | The plugin ships the owner's **public** key (`security/allowed_signers`) and a **revocation list** (`security/revoked.txt`, IDs only) | anyone can verify, only the owner can sign; revoking reaches every grantee with the next update |
+| D5 | An **integrity manifest**: SHA-256 of every plugin file, signed by the owner (`security/INTEGRITY` + `.sig`) | any change to any file of an installed copy is detected and listed |
+| D6 | Two enforcement points: Mom's **preflight** and a **PreToolUse hook on `Agent`** for `family:*` children | calling a child directly, without Mom, is blocked too |
+| D7 | Permission scopes: `use`, `team` and `owner`; `owner` skips the integrity check | the owner develops from a working copy whose files change all the time |
+| D8 | A one-line **ownership marker** in every agent and skill body (not in templates) | a copied prompt keeps saying whose it is and that it needs a permission ID; costs ~20 tokens per call |
+| D9 | Every task records its **permission ID** in `brief.md` and `status.json` | work done with the family is traceable to one grantee |
+
+## The permission ID
+
+`~/.claude/family/permission.txt` on the grantee's machine, plus `permission.txt.sig`:
+
+```
+id=FAM-2026-0001
+grantee=Jane Doe
+github=janedoe
+scope=use            # use | team | owner
+issued=2026-12-11
+expires=2027-12-31
+```
+
+The owner creates it with `scripts/issue-permission.sh` on his own machine; the script signs with his family key (his passphrase never leaves his machine) and keeps a private registry of issued IDs outside the repo (`~/.family-owner/registry.tsv`).
+
+## The gate (`plugins/family/security/gate.py`)
+
+Runs in this order and stops at the first failure, with a message that says what is wrong and how to request permission:
+
+1. `permission.txt` and its signature exist.
+2. The signature is the owner's (`ssh-keygen -Y verify`, namespace `family-permission`).
+3. Not expired, not in `revoked.txt`.
+4. Unless the scope is `owner`: `INTEGRITY.sig` is the owner's (namespace `family-integrity`) and every plugin file matches its hash. A mismatch lists the changed, added and missing files.
+
+Output on success is one line: `family: licensed to <grantee> (<id>, <scope>)`, which Mom writes into the task.
+
+**Where it runs:**
+- `/family:mom` runs the gate before anything else and stops if it fails.
+- `hooks/hooks.json`: `PreToolUse` on `Agent`; when `subagent_type` starts with `family:` and the gate fails, the spawn is denied.
+
+## Owner workflow
+
+| When | What the owner does |
+|---|---|
+| once | create the family signing key; its public key goes into `security/allowed_signers`; issue himself an `owner` permission |
+| someone asks | read the request (email or issue), run `scripts/issue-permission.sh`, send the two files |
+| revoke | add the ID to `security/revoked.txt`, merge |
+| before each merge to `main` | `scripts/sign-release.sh`: rebuild `INTEGRITY` and sign it |
+
+The last row matters: grantees install from GitHub, and the plugin updates on every commit to `main`. A merge without a fresh signature would stop the family for every grantee. `check.sh` warns while `INTEGRITY` is stale on a branch, and fails on `main`.
+
+## Files
+
+```
+.github/ISSUE_TEMPLATE/permission-request.yml   assignees: MagisterUnivers
+LICENSE, README.md                              email + issue form; permission ID required
+plugins/family/
+  security/gate.py  allowed_signers  revoked.txt  INTEGRITY  INTEGRITY.sig
+  hooks/hooks.json                              PreToolUse on Agent
+  skills/mom/SKILL.md, agents/*.md              ownership marker, Mom's preflight
+scripts/issue-permission.sh  sign-release.sh  test_gate.py
+docs/modules/00b-permission-gate.md             this file
+```
+
+## Done when
+
+- [ ] the issue form assigns `MagisterUnivers`; LICENSE and README give the email and the form
+- [ ] gate unit tests: valid permission passes; missing file, foreign signature, edited permission, expired, revoked each fail; one changed, added or removed plugin file fails and is listed; `owner` scope skips integrity
+- [ ] in a real session without a permission: `/family:mom` stops with the request instructions, and spawning `family:planner` directly is denied
+- [ ] with a `use` permission on a signed copy: the family runs and the task records the permission ID
+- [ ] after editing one agent file of that copy: the family refuses and names the file
+
+## Open questions
+
+1. **Which email** goes into LICENSE and README for requests?
+2. **Signing key**: a new dedicated key (recommended), or the existing `~/.ssh/id_ed25519`?
+3. **Signing before each merge** needs the owner's key. Do you run `scripts/sign-release.sh` yourself, or should Claude run it through your ssh-agent?
