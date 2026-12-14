@@ -34,7 +34,7 @@ Mom creates these files in the target project from the templates in `plugins/fam
       tokens.json     ← Designer: tokens in W3C DTCG format ($value/$type)
       screens/*.png   ← Designer: reference screenshots from Figma (for the Tester)
     changes.md        ← Coder: what changed, where, deviations from the plan
-    test-report.md    ← Tester: commands, results, visual comparison
+    test-report.md    ← Tester: commands, a result per requirement, browser steps, failures, verdict
     review.md         ← Reviewer: file:line findings + verdict approve | changes
     status.json       ← Mom: current stage, round, who is next, permission ID
     <role>/           ← each child's drafts for this task
@@ -50,7 +50,7 @@ Mom creates these files in the target project from the templates in `plugins/fam
 | 2 | **Planner** | agent: detects the stack (`stack.md`), writes `plan.md`, read-only | a plan for a real task needs no manual rewrite |
 | 3 | **Coder** | agent with write access, optionally in a worktree; writes `changes.md`. Mom starts the **family inbox**: every rejected report, fix-loop limit, guard denial and stop with a reason becomes a note there | Mom → Planner → Coder finish a small task end to end; the inbox holds a note for each failure of the run |
 | 4 | **Tester** | agent: lint, type-check, tests, run in the browser; writes `test-report.md` | catches a deliberately planted bug |
-| 5 | **Reviewer** | based on `fresh-code-reviewer` + plan review; verdict in `review.md` | the Reviewer → Coder fix loop works and stops |
+| 5 | **Reviewer** | based on `fresh-code-reviewer`, checked against the plan's requirements and scope; verdict in `review.md` | the Reviewer → Coder fix loop works and stops |
 | 5b | **Improver** | agent that reads the family inbox and role incidents, finds what in the family caused them and proposes changes; Mom approves, asks the human, then runs planner → coder → tester → reviewer on the family repo in a worktree and opens a PR | a failure seen in a real run becomes a PR that fixes its cause, and the owner merges it after review |
 | 6 | **Designer** | agent using Claude in Chrome on Figma Dev Mode: `design.md`, `tokens.json`, screenshots | the Coder builds a screen 1:1 with no hardcoded value where a token exists |
 | 7 | **Strict pipeline** | workflow script with the same roles and output schemas | one command runs the whole path |

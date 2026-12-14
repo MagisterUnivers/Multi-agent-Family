@@ -85,12 +85,21 @@ class WriteGuardTest(SignedPluginCase):
                 self.assertIn("one command at a time", self.run_cmd("family:coder", command))
 
     def test_checking_roles_cannot_use_write_flags(self):
-        self.stack(("lint", "`pnpm lint`"), ("test", "`pnpm test`"))
+        self.stack(("install", "`pnpm install`"), ("dev", "`pnpm dev`"), ("lint", "`pnpm -w run lint`"),
+                   ("test", "`pnpm test`"))
         for role in ("tester", "reviewer"):
-            for command in ("pnpm lint --fix", "pnpm test -u", "pnpm lint --fix=true"):
+            for command in ("pnpm -w run lint --fix", "pnpm test -u", "pnpm test -uw", "pnpm -w run lint --fix=true",
+                            "pnpm test --update-snapshots=all", "pnpm test --updateSnapshot=true", "pnpm test -- -u",
+                            "pnpm -w run lint --apply"):
                 with self.subTest(role=role, command=command):
                     self.assertIn("only checks", self.run_cmd(f"family:{role}", command))
-        self.assertIsNone(self.run_cmd("family:coder", "pnpm lint --fix"))
+            for command in ("pnpm install", "pnpm dev"):
+                with self.subTest(role=role, command=command):
+                    self.assertIn("only the commands", self.run_cmd(f"family:{role}", command))
+            self.assertIsNone(self.run_cmd(f"family:{role}", "pnpm -w run lint"))
+            self.assertIsNone(self.run_cmd(f"family:{role}", "pnpm test src/a.test.ts -t login"))
+        self.assertIsNone(self.run_cmd("family:coder", "pnpm -w run lint --fix"))
+        self.assertIsNone(self.run_cmd("family:coder", "pnpm install"))
 
     def test_git_is_read_only(self):
         for command in ("git commit -m x", "git push", "git checkout main", "git stash", "git diff --output=/tmp/x", "git"):
@@ -110,11 +119,26 @@ class WriteGuardTest(SignedPluginCase):
         self.assertIsNone(self.run_cmd(None, "rm -rf build"))
         self.assertIsNone(self.run_cmd("Explore", "git push"))
 
-    def test_denials_land_in_the_inbox(self):
-        self.run_cmd("family:coder", "git push")
+    def test_denials_land_in_the_inbox_without_arguments(self):
+        self.run_cmd("family:coder", "git push https://user:SECRET@example.com")
         self.assertDenied("family:reviewer", self.root / "src/a.ts")
+        self.assertDenied("family:tester", self.root / ".family/roles/coder/notes/selftest-from-tester.md")
         notes = [json.loads(line) for line in (self.perm_dir / "inbox/notes.jsonl").read_text().splitlines()]
-        self.assertEqual([(n["kind"], n["role"]) for n in notes], [("guard-denial", "coder"), ("guard-denial", "reviewer")])
+        self.assertEqual([(n["kind"], n["role"], n["project"]) for n in notes],
+                         [("guard-denial", "coder", "project"), ("guard-denial", "reviewer", "project")])
+        self.assertNotIn("SECRET", (self.perm_dir / "inbox/notes.jsonl").read_text())
+
+    def test_checking_roles_cannot_point_commands_at_their_files(self):
+        self.stack(("lint", "`pnpm lint`"), ("test", "`pnpm test`"))
+        for command in ("pnpm lint --config .family/tasks/t/reviewer/evil.mjs", "pnpm test -- --config x.ts",
+                        "pnpm test -c x.ts", "pnpm test --require ./hook.js"):
+            with self.subTest(command=command):
+                self.assertIn("may not point a command", self.run_cmd("family:reviewer", command))
+        self.assertIsNone(self.run_cmd("family:coder", "pnpm lint --config eslint.strict.mjs"))
+
+    def test_none_in_backticks_is_not_a_command(self):
+        self.stack(("install", "`none`"), ("lint", "`pnpm lint`"))
+        self.assertNotIn("none", self.run_cmd("family:coder", "rm x").split("(", 1)[1].split(")")[0].split("; "))
 
     # the family's own repo
     def test_protected_files_of_the_family_repo(self):
@@ -173,6 +197,11 @@ class WriteGuardTest(SignedPluginCase):
                 self.assertDenied("family:coder", self.root / rel)
 
     # path tricks
+    def test_case_variants_of_protected_folders_are_denied(self):
+        for rel in (".GIT/hooks/pre-commit", ".Claude/settings.json", ".FAMILY/tasks/t/status.json"):
+            with self.subTest(path=rel):
+                self.assertDenied("family:coder", self.root / rel)
+
     def test_relative_paths_resolve_against_cwd(self):
         self.assertAllowed("family:planner", f"{TASK}/plan.md")
         self.assertAllowed("family:coder", "src/app.ts", cwd=self.root)

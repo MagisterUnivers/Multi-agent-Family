@@ -138,6 +138,10 @@ class FamilyCliTest(SignedPluginCase):
         (folder / role / "report.md").write_text(
             f"status: {status}\ntoken: {token or self.token}\nfiles: {main if files is None else files}\n---\nsummary\n")
 
+    def commit(self):
+        subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+
     def fingerprint(self):
         """The fingerprint the planner's brief asks for, as the CLI computes it."""
         task = self.family("new", "probe").strip()
@@ -521,6 +525,24 @@ class FamilyCliTest(SignedPluginCase):
         (self.root / "src/Header.tsx.bak").write_text("x")
         self.coder_rejected(task, "does not name src/Header.tsx.bak")
 
+    def test_a_longer_path_does_not_name_a_changed_file(self):
+        task, _ = self.coder_task()
+        (self.root / "src").mkdir()
+        (self.root / "src/Header.tsx").write_text("x")
+        (self.root / "src/Header").write_text("x")
+        self.coder_rejected(task, "does not name src/Header")
+
+    def test_non_ascii_paths_are_matched(self):
+        task, _ = self.coder_task()
+        (self.root / "src").mkdir()
+        (self.root / "src/Header.tsx").write_text("x")
+        (self.root / "src/шапка.tsx").write_text("x")
+        self.coder_rejected(task, "does not name src/шапка.tsx")
+        self.family("resume", task)
+        (self.root / ".family/tasks" / task / "changes.md").write_text(CHANGES.replace(
+            "## Deviations\n- none", "## Deviations\n- `src/шапка.tsx`: the plan missed it"))
+        self.assertIn("accepted: coder done", self.family("report", task, "coder", self.token))
+
     def test_done_without_any_change_is_rejected(self):
         task, _ = self.coder_task()
         self.coder_rejected(task, "changed no project file")
@@ -533,7 +555,7 @@ class FamilyCliTest(SignedPluginCase):
         (self.root / "src").mkdir()
         (self.root / "src/Header.tsx").write_text("x")
         (self.root / "src/Footer.tsx").write_text("x")
-        named = CHANGES.replace("## Deviations\n- none", "## Deviations\n- none") + "- also `src/Footer.tsx`\n"
+        named = CHANGES + "- also `src/Footer.tsx`\n"
         self.coder_rejected(task, "src/Footer.tsx changed outside the plan's Files", named)
         status = self.status(task)
         self.family("resume", task)
@@ -547,12 +569,22 @@ class FamilyCliTest(SignedPluginCase):
         self.assertNotIn("put the planner first", self.family("route", task, "planner", "coder"))
 
     # tester
-    def assert_tester_rejects(self, words, report, status="done", planned=True):
-        task = self.task("planner", "coder", "tester") if planned else self.task("coder", "tester")
-        if planned:
-            self.step(task, "planner")
-            self.family("resume", task)
+    def tester_task(self, status="done"):
+        task = self.task("planner", "coder", "tester")
+        self.step(task, "planner")
+        self.family("resume", task)
         self.step(task, "coder")
+        self.commit()  # the human commits the coder's change, so the next task starts on a clean tree
+        self.family("brief", task, "tester", self.token)
+        self.child(task, "tester", status=status)
+        return task
+
+    def assert_tester_rejects(self, words, report, status="done"):
+        task = self.task("planner", "coder", "tester")
+        self.step(task, "planner")
+        self.family("resume", task)
+        self.step(task, "coder")
+        self.commit()  # the human commits the coder's change, so the next task starts on a clean tree
         self.family("brief", task, "tester", self.token)
         self.child(task, "tester", status=status)
         (self.root / ".family/tasks" / task / "test-report.md").write_text(report)
@@ -575,18 +607,41 @@ class FamilyCliTest(SignedPluginCase):
         self.assert_tester_rejects("Verdict says 'nothing'", test_report("<!-- pass | fail -->"))
 
     def test_every_requirement_needs_a_result(self):
-        self.assert_tester_rejects("does not check R1", test_report(requirements="- all good"))
+        self.assert_tester_rejects("no result (pass, fail or not checked) for R1", test_report(requirements="- all good"))
+
+    def test_a_mention_is_not_a_result(self):
+        for requirements in ("- R1 —", "<!-- R1 — pass -->", "- R2 — pass — same as R1", "- R1 — pass — <how it was proved>",
+                             "- R10 — pass — x"):
+            with self.subTest(requirements=requirements):
+                self.assert_tester_rejects("no result", test_report(requirements=requirements))
+
+    def test_pass_with_a_failed_requirement_or_failures_is_rejected(self):
+        self.assert_tester_rejects("R1 failed", test_report(requirements="- R1 — fail — the button is missing"))
+
+    def test_pass_with_listed_failures_is_rejected(self):
+        self.assert_tester_rejects("lists failures", test_report(failures="- `src/Header.tsx:3` the label is wrong"))
+
+    def test_verdicts_and_requirements_in_common_markup_are_read(self):
+        for verdict in ("**Pass**.", "Verdict: pass", "_pass_", "Pass!"):
+            with self.subTest(verdict=verdict):
+                task = self.tester_task()
+                (self.root / ".family/tasks" / task / "test-report.md").write_text(
+                    test_report(verdict, requirements="- **R1** — **pass** — seen in the header"))
+                self.assertIn("accepted: tester done", self.family("report", task, "tester", self.token))
 
     def test_without_a_plan_requirements_are_not_matched(self):
         task = self.task("coder", "tester")
         self.step(task, "coder")
+        self.commit()  # the human commits the coder's change, so the next task starts on a clean tree
         self.family("brief", task, "tester", self.token)
         self.child(task, "tester")
         (self.root / ".family/tasks" / task / "test-report.md").write_text(test_report(requirements="- the brief's done: pass"))
         self.assertIn("accepted: tester done", self.family("report", task, "tester", self.token))
 
     def test_fail_needs_a_failure_for_the_coder(self):
-        self.assert_tester_rejects("lists no failure", test_report("fail"), status="fail")
+        for failures in ("- none", "- n/a", "No failures.", "- nothing", "—"):
+            with self.subTest(failures=failures):
+                self.assert_tester_rejects("lists no failure", test_report("fail", failures=failures), status="fail")
 
     # reviewer
     def assert_reviewer_rejects(self, words, text, status="done"):
@@ -611,6 +666,15 @@ class FamilyCliTest(SignedPluginCase):
     def test_unknown_severity_is_rejected(self):
         self.assert_reviewer_rejects("unknown severities major", review("changes", "1. `a.ts:1` — major — x"), status="changes")
 
+    def test_findings_in_free_shapes_are_read(self):
+        for finding in ("1. `src/a.ts:12-20` — bug — XSS", "1. `src/a.ts:12` — **bug** — XSS", "1. `src/my file.ts:3` — bug — XSS",
+                        "1. `src/a.ts:12` – bug – XSS", "1. `package.json` — docs — stale", "1) `-` — scope — R2 is missing"):
+            with self.subTest(finding=finding):
+                self.assert_reviewer_rejects("approved with findings above nit", review("approve", finding))
+
+    def test_an_unreadable_finding_is_rejected(self):
+        self.assert_reviewer_rejects("is not `1. file:line", review("changes", "1. the header is broken"), status="changes")
+
     def test_approve_with_nits_is_accepted(self):
         task = self.task("reviewer")
         self.family("brief", task, "reviewer", self.token)
@@ -626,7 +690,30 @@ class FamilyCliTest(SignedPluginCase):
         self.assertIn("the coder's uncommitted change", brief)
         self.assertNotIn("changes.md`", brief.split("## For the reviewer")[0])
         alone = self.task("reviewer")
-        self.assertIn("the current branch against its base: `git diff main...HEAD`", self.family("brief", alone, "reviewer", self.token))
+        self.assertIn("this repository has no base branch", self.family("brief", alone, "reviewer", self.token))
+
+    def test_the_reviewer_compares_with_an_existing_base(self):
+        subprocess.run(["git", "-C", str(self.root), "checkout", "-qb", "master"], check=True)
+        self.commit()
+        task = self.task("reviewer")
+        self.assertIn("the current branch is the base (master)", self.family("brief", task, "reviewer", self.token))
+        subprocess.run(["git", "-C", str(self.root), "checkout", "-qb", "feature"], check=True)
+        (self.root / "a.txt").write_text("x")
+        self.commit()
+        self.assertIn("`git diff master...HEAD`", self.family("brief", self.task("reviewer"), "reviewer", self.token))
+
+    def test_review_changes_send_the_review_to_the_coder(self):
+        task = self.task("coder", "reviewer")
+        self.step(task, "coder")
+        self.step(task, "reviewer", status="changes")
+        self.assertIn("review.md", self.family("brief", task, "coder", self.token))
+
+    def test_children_that_run_commands_get_the_stack(self):
+        (self.root / ".family").mkdir(exist_ok=True)
+        (self.root / ".family/stack.md").write_text(stack_text("none"))
+        for role in ("coder", "tester", "reviewer"):
+            with self.subTest(role=role):
+                self.assertIn(".family/stack.md`", self.family("brief", self.task(role), role, self.token).split("## Write")[0])
 
     # inbox
     def inbox(self):
@@ -657,6 +744,11 @@ class FamilyCliTest(SignedPluginCase):
         self.assertEqual((note["kind"], note["detail"], note["task"]), ("stopped", "the plan ignored the design system", task))
         self.family("stop", task)
         self.assertEqual(len(self.inbox()), 1)
+
+    def test_stop_with_an_empty_reason_is_refused(self):
+        task = self.task("coder")
+        self.assertIn("--reason", self.family("stop", task, "--reason", ok=False))
+        self.assertEqual(self.inbox(), [])
 
     def test_note_inbox_and_close(self):
         self.assertIn("the inbox is empty", self.family("inbox"))

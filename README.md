@@ -11,10 +11,10 @@ A family of Claude Code agents that build front-end features together.
 | `family:designer` | reads Figma Dev Mode through Claude in Chrome, writes the design and tokens 1:1 | no |
 | `family:coder` | implements the plan in the project's own stack | **yes** |
 | `family:tester` | runs lint, type-check, tests and the app | no |
-| `family:reviewer` | reviews the plan and the change without knowing why it was written | no |
+| `family:reviewer` | reviews the change against the project's rules and the task's scope, without knowing why it was written | no |
 | `family:improver` | reads the family's own failures and proposes one fix to the family | no |
 
-Children never talk to each other. They hand work over through files in `.family/tasks/<task-id>/` in the target project, and each role keeps its own memory in `.family/roles/<role>/`. A hook stops a child from writing anywhere else or running anything but the project's own commands and read-only git.
+Children never talk to each other. They hand work over through files in `.family/tasks/<task-id>/` in the target project, and each role keeps its own memory in `.family/roles/<role>/`. A hook stops a child from writing anywhere else, and lets it run only the project's own commands and read-only git (a guard, not a sandbox: those commands run the project's code).
 Built only on Claude Code: subagents, skills, workflows, hooks and Claude in Chrome.
 
 > **Status:** module 5b. Mom, the planner, the coder, the tester, the reviewer and the improver are real; the designer is still a dummy worker. See [`ROADMAP.md`](ROADMAP.md).
