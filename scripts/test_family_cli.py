@@ -139,7 +139,7 @@ class FamilyCliTest(SignedPluginCase):
 
     def commit(self):
         subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
-        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], check=True)
 
     def fingerprint(self):
         """The fingerprint the planner's brief asks for, as the CLI computes it."""
@@ -665,6 +665,15 @@ class FamilyCliTest(SignedPluginCase):
     def test_unknown_severity_is_rejected(self):
         self.assert_reviewer_rejects("unknown severities major", review("changes", "1. `a.ts:1` — major — x"), status="changes")
 
+    def test_findings_in_free_shapes_are_read(self):
+        for finding in ("1. `src/a.ts:12-20` — bug — XSS", "1. `src/a.ts:12` — **bug** — XSS", "1. `src/my file.ts:3` — bug — XSS",
+                        "1. `src/a.ts:12` – bug – XSS", "1. `package.json` — docs — stale", "1) `-` — scope — R2 is missing"):
+            with self.subTest(finding=finding):
+                self.assert_reviewer_rejects("approved with findings above nit", review("approve", finding))
+
+    def test_an_unreadable_finding_is_rejected(self):
+        self.assert_reviewer_rejects("is not `1. file:line", review("changes", "1. the header is broken"), status="changes")
+
     def test_approve_with_nits_is_accepted(self):
         task = self.task("reviewer")
         self.family("brief", task, "reviewer", self.token)
@@ -680,7 +689,30 @@ class FamilyCliTest(SignedPluginCase):
         self.assertIn("the coder's uncommitted change", brief)
         self.assertNotIn("changes.md`", brief.split("## For the reviewer")[0])
         alone = self.task("reviewer")
-        self.assertIn("the current branch against its base: `git diff main...HEAD`", self.family("brief", alone, "reviewer", self.token))
+        self.assertIn("this repository has no base branch", self.family("brief", alone, "reviewer", self.token))
+
+    def test_the_reviewer_compares_with_an_existing_base(self):
+        subprocess.run(["git", "-C", str(self.root), "checkout", "-qb", "master"], check=True)
+        self.commit()
+        task = self.task("reviewer")
+        self.assertIn("the current branch is the base (master)", self.family("brief", task, "reviewer", self.token))
+        subprocess.run(["git", "-C", str(self.root), "checkout", "-qb", "feature"], check=True)
+        (self.root / "a.txt").write_text("x")
+        self.commit()
+        self.assertIn("`git diff master...HEAD`", self.family("brief", self.task("reviewer"), "reviewer", self.token))
+
+    def test_review_changes_send_the_review_to_the_coder(self):
+        task = self.task("coder", "reviewer")
+        self.step(task, "coder")
+        self.step(task, "reviewer", status="changes")
+        self.assertIn("review.md", self.family("brief", task, "coder", self.token))
+
+    def test_children_that_run_commands_get_the_stack(self):
+        (self.root / ".family").mkdir(exist_ok=True)
+        (self.root / ".family/stack.md").write_text(stack_text("none"))
+        for role in ("coder", "tester", "reviewer"):
+            with self.subTest(role=role):
+                self.assertIn(".family/stack.md`", self.family("brief", self.task(role), role, self.token).split("## Write")[0])
 
     # inbox
     def inbox(self):
