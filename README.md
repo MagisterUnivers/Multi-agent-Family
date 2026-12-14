@@ -16,7 +16,7 @@ A family of Claude Code agents that build front-end features together.
 Children never talk to each other. They hand work over through files in `.family/tasks/<task-id>/` in the target project, and each role keeps its own memory in `.family/roles/<role>/`. A hook stops a child from writing anywhere else or running anything but the project's own commands and read-only git.
 Built only on Claude Code: subagents, skills, workflows, hooks and Claude in Chrome.
 
-> **Status:** module 4. Mom, the planner, the coder and the tester are real; the reviewer and the designer are still dummy workers. See [`ROADMAP.md`](ROADMAP.md).
+> **Status:** module 5. Mom, the planner, the coder, the tester and the reviewer are real; the designer is still a dummy worker. See [`ROADMAP.md`](ROADMAP.md).
 
 ## Use
 
