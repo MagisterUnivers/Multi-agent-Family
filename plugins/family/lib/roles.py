@@ -40,6 +40,15 @@ INPUTS = {
 STATUSES = ("done", "blocked", "needs-human")
 # Verdicts that send a task back to the coder.
 VERDICTS = {"tester": ("fail",), "reviewer": ("changes",)}
+# Sections a planner's plan.md must have, in this order, and those of stack.md.
+PLAN_SECTIONS = ("Requirements", "Out of scope", "Options", "Decision", "Steps", "Files", "Risks", "Checks")
+STACK_SECTIONS = ("Runtime and package manager", "Framework", "Language", "Styling", "UI building blocks",
+                  "Commands", "Conventions", "Style policy")
+# Files at the project root whose change makes stack.md stale.
+STACK_MANIFESTS = ("package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb",
+                   "pnpm-workspace.yaml", "tsconfig.json")
+STACK_CONFIGS = tuple(f"{tool}.config.{ext}" for tool in ("next", "nuxt", "vite", "astro", "svelte", "tailwind", "postcss")
+                      for ext in ("js", "mjs", "cjs", "ts", "mts"))
 # Folders no child ever writes, the coder included: git internals and Claude Code's own settings.
 NEVER = (".git", ".claude")
 
