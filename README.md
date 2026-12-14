@@ -15,6 +15,7 @@ A family of Claude Code agents that build front-end features together.
 | `family:improver` | reads the family's own failures and proposes one fix to the family | no |
 
 Children never talk to each other. They hand work over through files in `.family/tasks/<task-id>/` in the target project, and each role keeps its own memory in `.family/roles/<role>/`. A hook stops a child from writing anywhere else, and lets it run only the project's own commands and read-only git (a guard, not a sandbox: those commands run the project's code).
+If you keep a styleguide in `~/.claude/family/styleguide/styleguide.md` (rules with IDs such as `S-TS-01`), the coder writes by it and the reviewer cites it; the project's own rule files still win. It stays on your machine: the family ships none.
 Built only on Claude Code: subagents, skills, hooks and Claude in Chrome.
 
 > **Status:** v0. Every module is built; the live checks run on real tasks. See [`CHANGELOG.md`](CHANGELOG.md) and [`ROADMAP.md`](ROADMAP.md).
