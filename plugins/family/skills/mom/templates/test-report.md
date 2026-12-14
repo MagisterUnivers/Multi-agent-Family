@@ -6,7 +6,7 @@
 |---|---|---|
 
 ## Requirements
-<!-- One line per requirement of the plan, using its Checks: pass | fail | not checked, and how. -->
+<!-- One line per requirement of the plan, using its Checks: the id, then pass | fail | not checked, then how. -->
 - R1 — pass — <how it was proved>
 
 ## In the browser

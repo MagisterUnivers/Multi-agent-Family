@@ -16,7 +16,7 @@
 <!-- Icons and images: name, size, where it comes from (SVG from the Inspect panel, an existing asset, or "export needed: ask the human"). -->
 
 ## Token mapping
-<!-- One line per Figma variable used: `figma/name` → `project-token` (from stack.md), or "new: <value>" when the project has none. -->
+<!-- One line per token in tokens.json, by its path there (`color.primary` or `color/primary`): → `project-token` (from stack.md), or "new: <value>" when the project has none. -->
 
 ## For the tester
 <!-- The links to compare the built screen with, and what to look at. -->

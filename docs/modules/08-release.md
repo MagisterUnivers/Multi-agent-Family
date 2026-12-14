@@ -51,4 +51,19 @@ plugin.json, marketplace.json           the improver in the descriptions
 skills/mom/SKILL.md                     the improver in the description
 agents/tester.md, templates/test-report.md, design docs   design/screens dropped: Figma links instead
 docs/modules/08-release.md              this file
+lib/roles.py, hooks/write_guard.py, bin/family, agents, templates, SKILL.md   the release review fixes below
 ```
+
+## Fixes from the release review
+
+A fresh review of the whole stack (modules 3 to 8 together) found these; they are fixed here, in the module that releases the family, rather than in seven re-signed branches.
+
+| Module | Fix |
+|---|---|
+| 3 (command guard) | What a child adds to a stack.md command may not hold globs, variables or `~` (the guard reads the text before the shell expands it), nor point outside the project or into `.git` / `.claude`; `report` rejects a coder whose change touched `.git` or `.claude`; a folder in the plan's Files covers the files in it |
+| 3 (inbox) | A denial note keeps the program's name only, never a `VAR=value` in front of it; a grantee's `inbox.md` drops every path |
+| 3 (coder) | After a fix loop hit its limit and the human resumed, the coder's brief still carries the tester's or reviewer's report |
+| 4 (tester) | Output, coverage and cache flags (`-o`, `--output-file`, `--outputFile`, `--coverage…`) and prettier's `-w` are write flags; `-u` groups no longer catch Go's `-run`; checking roles may not pass `--reporter`, `--globalSetup`, `--root` and other loaders; `.family` is matched without case. "None, all requirements pass." is an empty Failures; a requirement's result is the word in its own segment (`- R1 — pass — how`), else the last one |
+| 5 (reviewer) | A bulleted finding with a known severity counts like a numbered one |
+| 5b (improver) | A proposal may not name a protected file by its bare name (`check.sh`, `../hooks/write_guard.py`); the grantee leak check matches whole words, the project's absolute path, and skips generic one-word folder names; on `needs-human` or `blocked` Mom shows the proposal or reason and closes the task |
+| docs | ROADMAP status marks and module rows, README prerequisites and the grantee path of `improve`, manifest descriptions, the tester's result format, the design template's token paths |

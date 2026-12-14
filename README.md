@@ -10,7 +10,7 @@ A family of Claude Code agents that build front-end features together.
 | `family:planner` | detects the project's stack, writes the plan | no |
 | `family:designer` | reads Figma Dev Mode through Claude in Chrome, writes the design and tokens 1:1 | no |
 | `family:coder` | implements the plan in the project's own stack | **yes** |
-| `family:tester` | runs lint, type-check, tests and the app | no |
+| `family:tester` | runs lint, type-check, tests and build, and writes browser steps for you | no |
 | `family:reviewer` | reviews the change against the project's rules and the task's scope, without knowing why it was written | no |
 | `family:improver` | reads the family's own failures and proposes one fix to the family | no |
 
@@ -28,7 +28,8 @@ Built only on Claude Code: subagents, skills, hooks and Claude in Chrome.
 /family:mom stop                 pause the task and switch Mom off (saying "stop" works too)
 /family:mom resume [<task-id>]   bring Mom back to a task, also from a new session
 /family:mom inbox                the family's own failures, collected for the Improver
-/family:mom improve              the Improver proposes one fix for them; on your yes the family builds it as a PR
+/family:mom improve              the Improver proposes one fix for them: the owner's family builds it as a PR
+                                 on a yes; anyone else gets an issue draft to send to the owner
 /family:mom done <task-id>       delete a finished task's folder (role memory stays)
 /family:mom selftest             every child can write its own files and nothing else
 ```
@@ -36,6 +37,8 @@ Built only on Claude Code: subagents, skills, hooks and Claude in Chrome.
 Once started, Mom stays on: each next message is about her task. She waits for your go on the route and again after the plan, and switches off when you say stop or run another command.
 
 ## Install
+
+You need Claude Code, `python3` (3.9 or newer), `git` and `ssh-keygen` (it checks the signatures). The designer also needs the Claude in Chrome extension, signed in to Figma.
 
 ```bash
 claude plugin marketplace add MagisterUnivers/Multi-agent-Family
