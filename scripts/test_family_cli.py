@@ -210,6 +210,8 @@ class FamilyCliTest(SignedPluginCase):
         task = self.task("planner", "coder", "tester", "reviewer")
         for role in ("planner", "coder", "tester"):
             self.assertIn(f"accepted: {role} done", self.step(task, role))
+            if role == "planner":
+                self.family("resume", task)  # the human's go after the plan
         out = self.step(task, "reviewer")
         self.assertIn("finished", out)
         status = self.status(task)
@@ -385,12 +387,63 @@ class FamilyCliTest(SignedPluginCase):
         self.family("resume", task)
         self.assertIn("# Family brief: planner", self.family("brief", task, "planner", self.token))
 
+    # the go after the plan
+    def test_the_run_waits_for_a_go_after_the_plan(self):
+        task = self.task("planner", "coder")
+        out = self.step(task, "planner")
+        self.assertIn("next: ask the human. The plan is ready", out)
+        self.assertIn("Decision and Out of scope", out)
+        self.assertIn("is waiting-human", self.family("brief", task, "coder", self.token, ok=False))
+        self.assertIn("next: coder", self.family("resume", task))
+        self.assertIn("# Family brief: coder", self.family("brief", task, "coder", self.token))
+
+    def test_a_plan_only_route_just_finishes(self):
+        self.assertIn("next: finished", self.step(self.task("planner"), "planner"))
+
+    # stop and resume
+    def test_stop_pauses_and_resume_restores_the_state(self):
+        task = self.task("coder", "tester")
+        self.assertIn(f"Back with /family:mom resume {task}", self.family("stop", task))
+        self.assertEqual(self.status(task)["state"], "paused")
+        self.assertIn("is paused", self.family("brief", task, "coder", self.token, ok=False))
+        self.assertIn(f"{task}  paused", self.family("tasks"))
+        self.assertIn("wait for a go", self.family("resume", task))  # back to briefed: the go is still due
+        self.assertEqual(self.status(task)["state"], "briefed")
+
+    def test_stop_while_waiting_for_the_human_keeps_the_question(self):
+        task = self.task("planner", "coder")
+        self.step(task, "planner")
+        self.family("stop", task)
+        self.assertIn("next: ask the human. The plan is ready", self.family("resume", task))
+        self.assertEqual(self.status(task)["state"], "waiting-human")
+        self.assertIn("next: coder", self.family("resume", task))
+
+    def test_stop_mid_run_resumes_with_the_next_child(self):
+        task = self.task("coder", "tester")
+        self.step(task, "coder")
+        self.family("stop")  # the latest open task
+        self.assertEqual(self.status(task)["state"], "paused")
+        self.assertIn("next: tester", self.family("resume"))
+
+    def test_stop_twice_still_resumes(self):
+        task = self.task("coder")
+        self.family("stop", task)
+        self.family("stop", task)
+        self.family("resume", task)
+        self.assertEqual(self.status(task)["state"], "briefed")
+
+    def test_a_finished_task_cannot_be_stopped(self):
+        task = self.task("coder")
+        self.step(task, "coder")
+        self.assertIn("nothing to stop", self.family("stop", task, ok=False))
+
     # status, resume, done
     def test_status_lists_tasks_without_a_permission(self):
         task = self.task("planner", "coder")
         (self.perm_dir / "permission.txt").unlink()
         out = self.family("status")
-        self.assertIn(f"{task}  briefed  step 1/2  round 0  next planner", out)
+        self.assertIn(f'{task}  briefed  step 1/2  round 0  next planner  "Add a login button"', out)
+        self.assertEqual(self.family("tasks"), out)
 
     def test_resume_without_an_id_picks_the_latest_open_task(self):
         first = self.task("coder", title="first")
@@ -419,7 +472,7 @@ class FamilyCliTest(SignedPluginCase):
         task = self.task("coder")
         (self.perm_dir / "permission.txt").unlink()
         for args in (["init"], ["new", "x"], ["route", task, "coder"], ["brief", task, "coder", self.token],
-                     ["report", task, "coder", self.token], ["resume", task], ["done", task, "--yes"], ["selftest-check"]):
+                     ["report", task, "coder", self.token], ["stop", task], ["resume", task], ["done", task, "--yes"], ["selftest-check"]):
             with self.subTest(command=args[0]):
                 self.assertIn("family: blocked.", self.family(*args, ok=False))
         self.assertTrue((self.root / ".family/tasks" / task).exists())
