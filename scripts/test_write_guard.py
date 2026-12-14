@@ -101,11 +101,26 @@ class WriteGuardTest(SignedPluginCase):
         self.assertIsNone(self.run_cmd(None, "rm -rf build"))
         self.assertIsNone(self.run_cmd("Explore", "git push"))
 
-    def test_denials_land_in_the_inbox(self):
-        self.run_cmd("family:coder", "git push")
+    def test_denials_land_in_the_inbox_without_arguments(self):
+        self.run_cmd("family:coder", "git push https://user:SECRET@example.com")
         self.assertDenied("family:reviewer", self.root / "src/a.ts")
+        self.assertDenied("family:tester", self.root / ".family/roles/coder/notes/selftest-from-tester.md")
         notes = [json.loads(line) for line in (self.perm_dir / "inbox/notes.jsonl").read_text().splitlines()]
-        self.assertEqual([(n["kind"], n["role"]) for n in notes], [("guard-denial", "coder"), ("guard-denial", "reviewer")])
+        self.assertEqual([(n["kind"], n["role"], n["project"]) for n in notes],
+                         [("guard-denial", "coder", "project"), ("guard-denial", "reviewer", "project")])
+        self.assertNotIn("SECRET", (self.perm_dir / "inbox/notes.jsonl").read_text())
+
+    def test_checking_roles_cannot_point_commands_at_their_files(self):
+        self.stack(("lint", "`pnpm lint`"), ("test", "`pnpm test`"))
+        for command in ("pnpm lint --config .family/tasks/t/reviewer/evil.mjs", "pnpm test -- --config x.ts",
+                        "pnpm test -c x.ts", "pnpm test --require ./hook.js"):
+            with self.subTest(command=command):
+                self.assertIn("may not point a command", self.run_cmd("family:reviewer", command))
+        self.assertIsNone(self.run_cmd("family:coder", "pnpm lint --config eslint.strict.mjs"))
+
+    def test_none_in_backticks_is_not_a_command(self):
+        self.stack(("install", "`none`"), ("lint", "`pnpm lint`"))
+        self.assertNotIn("none", self.run_cmd("family:coder", "rm x").split("(", 1)[1].split(")")[0].split("; "))
 
     # who the guard ignores
     def test_main_session_writes_anything(self):
@@ -148,6 +163,11 @@ class WriteGuardTest(SignedPluginCase):
                 self.assertDenied("family:coder", self.root / rel)
 
     # path tricks
+    def test_case_variants_of_protected_folders_are_denied(self):
+        for rel in (".GIT/hooks/pre-commit", ".Claude/settings.json", ".FAMILY/tasks/t/status.json"):
+            with self.subTest(path=rel):
+                self.assertDenied("family:coder", self.root / rel)
+
     def test_relative_paths_resolve_against_cwd(self):
         self.assertAllowed("family:planner", f"{TASK}/plan.md")
         self.assertAllowed("family:coder", "src/app.ts", cwd=self.root)
