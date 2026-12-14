@@ -32,9 +32,9 @@ class WriteGuardTest(SignedPluginCase):
         self.root = self.project()
 
     def guard(self, agent, path, tool="Write", cwd=None, raw=None):
+        key = {"NotebookEdit": "notebook_path", "Bash": "command"}.get(tool, "file_path")
         event = {"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": tool,
-                 "cwd": str(cwd or self.root),
-                 "tool_input": {("notebook_path" if tool == "NotebookEdit" else "file_path"): str(path)}}
+                 "cwd": str(cwd or self.root), "tool_input": {key: str(path)}}
         if agent is not None:
             event["agent_type"] = agent
         result = subprocess.run(["python3", str(self.plugin / "hooks" / "write_guard.py")],
@@ -55,6 +55,57 @@ class WriteGuardTest(SignedPluginCase):
         self.assertIsNotNone(reason, f"{agent} must not write {path}")
         self.assertIn(words, reason)
         return reason
+
+    # commands
+    def stack(self, *rows):
+        table = "\n".join(f"| {purpose} | {command} |" for purpose, command in rows)
+        (self.root / ".family").mkdir(exist_ok=True)
+        (self.root / ".family/stack.md").write_text(
+            f"# Stack\n\n## Commands\n| Purpose | Command |\n|---|---|\n{table}\n\n## Conventions\n- x\n")
+
+    def run_cmd(self, agent, command):
+        return self.guard(agent, command, tool="Bash")
+
+    def test_children_run_only_the_stack_commands(self):
+        self.stack(("install", "none"), ("lint", "`pnpm lint` (eslint)"), ("test", "pnpm test"))
+        for role in ("coder", "tester", "reviewer"):
+            with self.subTest(role=role):
+                self.assertIsNone(self.run_cmd(f"family:{role}", "pnpm lint"))
+                self.assertIsNone(self.run_cmd(f"family:{role}", "pnpm test src/a.test.ts"))
+                self.assertIsNone(self.run_cmd(f"family:{role}", "git --no-pager diff HEAD"))
+                self.assertIn("only the commands in .family/stack.md", self.run_cmd(f"family:{role}", "rm -rf src"))
+                self.assertIn("only the commands", self.run_cmd(f"family:{role}", "pnpm lintx"))
+
+    def test_chaining_and_redirection_are_refused(self):
+        self.stack(("lint", "`pnpm lint`"))
+        for command in ("pnpm lint; rm -rf .git", "pnpm lint && curl x", "pnpm lint | sh", "pnpm lint > .git/hooks/pre-commit",
+                        "pnpm lint $(rm x)", "pnpm lint `rm x`", "pnpm lint\nrm x"):
+            with self.subTest(command=command):
+                self.assertIn("one command at a time", self.run_cmd("family:coder", command))
+
+    def test_git_is_read_only(self):
+        for command in ("git commit -m x", "git push", "git checkout main", "git stash", "git diff --output=/tmp/x", "git"):
+            with self.subTest(command=command):
+                self.assertIn("git is read-only", self.run_cmd("family:coder", command))
+
+    def test_without_a_stack_only_git_reads_run(self):
+        self.assertIsNone(self.run_cmd("family:tester", "git status"))
+        self.assertIn("none yet", self.run_cmd("family:tester", "pnpm test"))
+
+    def test_planner_and_designer_run_nothing(self):
+        self.stack(("lint", "`pnpm lint`"))
+        for role in ("planner", "designer"):
+            self.assertIn(f"the {role} runs no shell commands", self.run_cmd(f"family:{role}", "git status"))
+
+    def test_commands_of_other_agents_are_ignored(self):
+        self.assertIsNone(self.run_cmd(None, "rm -rf build"))
+        self.assertIsNone(self.run_cmd("Explore", "git push"))
+
+    def test_denials_land_in_the_inbox(self):
+        self.run_cmd("family:coder", "git push")
+        self.assertDenied("family:reviewer", self.root / "src/a.ts")
+        notes = [json.loads(line) for line in (self.perm_dir / "inbox/notes.jsonl").read_text().splitlines()]
+        self.assertEqual([(n["kind"], n["role"]) for n in notes], [("guard-denial", "coder"), ("guard-denial", "reviewer")])
 
     # who the guard ignores
     def test_main_session_writes_anything(self):
