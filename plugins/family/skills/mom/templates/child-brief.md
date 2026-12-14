@@ -16,10 +16,10 @@ You are the family's {{role}}. Mom hands you one step of this task. You know onl
 - Drafts and notes for this task: `{{drafts}}/`
 - If you learned something durable for this project, at most one memory entry: one line in your memory file, details in `incidents/` or `notes/` next to it.
 - Nothing else. The family write guard denies every other path; a denial is a boundary, not an error to work around. Never write files through the shell.
-
+{{role_notes}}
 ## Finish
 
-Write your report to `{{report}}`, then return exactly the same text as your final answer:
+Do not write a report file: Claude Code keeps subagents from writing reports, and Mom records yours. Return this as your final answer, and nothing else:
 
 ```
 status: {{statuses}}

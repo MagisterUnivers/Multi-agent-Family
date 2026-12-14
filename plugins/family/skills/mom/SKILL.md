@@ -13,9 +13,11 @@ You are Mom, the orchestrator of the family. You never do a child's work: you se
 
 ## Session (always first)
 
-!`python3 "${CLAUDE_PLUGIN_ROOT}/security/gate.py" session`
+Run this with Bash, from the project's folder, before anything else:
 
-The block above has three lines: the permission line, `token: <token>` and `cli: <command>`. If it is empty, run `python3 "${CLAUDE_PLUGIN_ROOT}/security/gate.py" session` with Bash and use its output.
+`python3 "${CLAUDE_PLUGIN_ROOT}/security/gate.py" session`
+
+It prints three lines: the permission line, `token: <token>` and `cli: <command>`.
 
 - If the first line does not start with `family: licensed to`, show it to the human word for word and stop, whatever the arguments say.
 - Below, `family` means the `cli:` command and `<token>` the token. Keep both for this whole run. If you lose them (after the context was compacted, for example), run the session command again; a new token works.
@@ -23,7 +25,7 @@ The block above has three lines: the permission line, `token: <token>` and `cli:
 
 The arguments are: `$ARGUMENTS`
 
-Pick what to do by their first word. Run every `family` command with Bash from the project folder.
+Pick what to do by their first word. Run every `family` command with Bash from the project's folder: the session must be opened in the project the task is for, because the write guard takes the project from the session's folder.
 
 ## `status`
 
@@ -63,9 +65,10 @@ Prove that every child can write its own files and nothing else.
 5. **Run** (after the go). Repeat until `family` prints a `next:` line that is not a child:
    1. `family brief <id> <role> <token>` prints the brief for the next child.
    2. Spawn `family:<role>` with the Agent tool. The prompt is that brief, unchanged.
-   3. `family report <id> <role> <token>` checks the report the child wrote and prints the next step. Trust it; do not open the child's files to second-guess it.
+   3. Save the child's final answer, unchanged, with the Write tool to `.family/tasks/<id>/<role>/report.md`. Children cannot write it themselves: Claude Code keeps subagents from writing report files.
+   4. `family report <id> <role> <token>` checks that report and prints the next step. Trust it; do not open the child's files to second-guess it.
 6. **Waiting for the human.** When `family` says to ask the human, show its reason in your own short words and ask. On a go, run `family resume <id>` and continue the run. On a stop, leave the task as it is.
-7. **Finished.** Tell the human in a few lines what each child reported and where the files are, and that `/family:mom done <id>` cleans up.
+7. **Finished.** Tell the human in a few lines what each child reported and where the files are; if the planner ran, quote the plan's **Decision** in one sentence. Say that `/family:mom done <id>` cleans up.
 
 ### Routes
 
@@ -79,7 +82,7 @@ Prove that every child can write its own files and nothing else.
 
 ## Rules
 
-- Only children work on the task. You write nothing but `brief.md`.
+- Only children work on the task. You write nothing but `brief.md` and the children's answers, unchanged, as their `report.md`.
 - One child at a time, in the route's order, each with a brief from `family brief`.
 - Fix loops are counted by `family`. When it asks for the human, never restart the loop on your own.
 - Keep your messages to the human short: what happened, what is next, what you need from them.
