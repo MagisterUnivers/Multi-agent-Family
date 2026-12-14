@@ -75,6 +75,13 @@ CHANGES = """# Changes
 """
 
 
+def test_report(verdict="pass", requirements="- R1 — pass — the header shows the button",
+                failures="- none", commands="| `pnpm test` | 0 | 12 passed |"):
+    return (f"# Test report\n\n## Commands\n| Command | Exit | Result |\n|---|---|---|\n{commands}\n\n"
+            f"## Requirements\n{requirements}\n\n## In the browser\nnot needed\n\n"
+            f"## Failures\n{failures}\n\n## Verdict\n{verdict}\n")
+
+
 def stack_text(fingerprint):
     return f"# Stack\n\nfingerprint: {fingerprint}\n" + "".join(f"\n## {s}\nnone\n" for s in STACK_SECTIONS)
 
@@ -109,7 +116,9 @@ class FamilyCliTest(SignedPluginCase):
                 "tester": "test-report.md", "reviewer": "review.md"}[role]
         if output:
             (folder / main).parent.mkdir(parents=True, exist_ok=True)
-            (folder / main).write_text({"planner": PLAN, "coder": CHANGES}.get(role, "placeholder\n"))
+            tests = test_report("fail", failures="- `src/Header.tsx:3` the button is missing") if status == "fail" \
+                else test_report()
+            (folder / main).write_text({"planner": PLAN, "coder": CHANGES, "tester": tests}.get(role, "placeholder\n"))
             if role == "coder":
                 (self.root / "src").mkdir(exist_ok=True)
                 header = self.root / "src" / "Header.tsx"
@@ -527,6 +536,48 @@ class FamilyCliTest(SignedPluginCase):
         task = self.task()
         self.assertIn("put the planner first", self.family("route", task, "coder", "tester"))
         self.assertNotIn("put the planner first", self.family("route", task, "planner", "coder"))
+
+    # tester
+    def assert_tester_rejects(self, words, report, status="done", planned=True):
+        task = self.task("planner", "coder", "tester") if planned else self.task("coder", "tester")
+        if planned:
+            self.step(task, "planner")
+            self.family("resume", task)
+        self.step(task, "coder")
+        self.family("brief", task, "tester", self.token)
+        self.child(task, "tester", status=status)
+        (self.root / ".family/tasks" / task / "test-report.md").write_text(report)
+        self.assertIn(words, self.family("report", task, "tester", self.token, ok=False))
+
+    def test_tester_brief_has_its_notes(self):
+        task = self.task("tester")
+        self.assertIn("## For the tester", self.family("brief", task, "tester", self.token))
+
+    def test_test_report_without_a_section_is_rejected(self):
+        self.assert_tester_rejects("no section Failures", test_report().replace("## Failures", "## Problems"))
+
+    def test_done_needs_a_pass_verdict(self):
+        self.assert_tester_rejects("Verdict says 'fail'", test_report("fail", failures="- x"))
+
+    def test_fail_needs_a_fail_verdict(self):
+        self.assert_tester_rejects("Verdict says 'pass'", test_report("pass"), status="fail")
+
+    def test_an_empty_verdict_is_rejected(self):
+        self.assert_tester_rejects("Verdict says 'nothing'", test_report("<!-- pass | fail -->"))
+
+    def test_every_requirement_needs_a_result(self):
+        self.assert_tester_rejects("does not check R1", test_report(requirements="- all good"))
+
+    def test_without_a_plan_requirements_are_not_matched(self):
+        task = self.task("coder", "tester")
+        self.step(task, "coder")
+        self.family("brief", task, "tester", self.token)
+        self.child(task, "tester")
+        (self.root / ".family/tasks" / task / "test-report.md").write_text(test_report(requirements="- the brief's done: pass"))
+        self.assertIn("accepted: tester done", self.family("report", task, "tester", self.token))
+
+    def test_fail_needs_a_failure_for_the_coder(self):
+        self.assert_tester_rejects("lists no failure", test_report("fail"), status="fail")
 
     # inbox
     def inbox(self):

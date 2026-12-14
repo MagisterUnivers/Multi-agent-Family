@@ -83,6 +83,14 @@ class WriteGuardTest(SignedPluginCase):
             with self.subTest(command=command):
                 self.assertIn("one command at a time", self.run_cmd("family:coder", command))
 
+    def test_checking_roles_cannot_use_write_flags(self):
+        self.stack(("lint", "`pnpm lint`"), ("test", "`pnpm test`"))
+        for role in ("tester", "reviewer"):
+            for command in ("pnpm lint --fix", "pnpm test -u", "pnpm lint --fix=true"):
+                with self.subTest(role=role, command=command):
+                    self.assertIn("only checks", self.run_cmd(f"family:{role}", command))
+        self.assertIsNone(self.run_cmd("family:coder", "pnpm lint --fix"))
+
     def test_git_is_read_only(self):
         for command in ("git commit -m x", "git push", "git checkout main", "git stash", "git diff --output=/tmp/x", "git"):
             with self.subTest(command=command):
