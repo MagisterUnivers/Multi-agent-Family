@@ -34,7 +34,7 @@ Mom creates these files in the target project from the templates in `plugins/fam
       tokens.json     ← Designer: tokens in W3C DTCG format ($value/$type)
       screens/*.png   ← Designer: reference screenshots from Figma (for the Tester)
     changes.md        ← Coder: what changed, where, deviations from the plan
-    test-report.md    ← Tester: commands, results, visual comparison
+    test-report.md    ← Tester: commands, a result per requirement, browser steps, failures, verdict
     review.md         ← Reviewer: file:line findings + verdict approve | changes
     status.json       ← Mom: current stage, round, who is next, permission ID
     <role>/           ← each child's drafts for this task

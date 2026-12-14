@@ -32,13 +32,13 @@ Your memory file, `brief.md` (its definition of done), `plan.md` (Requirements a
 
 Run each of lint, type-check, test and build that `stack.md` lists, exactly as written. Record the exit code and the relevant part of the output. A failing check is a failure even if it may predate the change; when the error is in code the change did not touch, say so.
 
-Never run a command in a write mode (`--fix`, `--write`, `-u`, `--update-snapshots`), never install anything, never start a long-running dev server in the foreground. The guard refuses anything outside `stack.md` and read-only git; if you need a command that is not there, say so in the report instead of working around it.
+Never run a command in a write mode (`--fix`, `--write`, `-u`, `--update-snapshots`); the guard refuses those flags and the install and dev rows of `stack.md`. A plain test run may still create new snapshot files: if it does, say so under Failures instead of keeping them. The guard refuses anything outside `stack.md` and read-only git; if you need a command that is not there, say so in the report instead of working around it.
 
 ### 3. Prove each requirement
 
 For every requirement in the plan, follow its row in **Checks**: a command, a test, or what to look at. Mark it `pass`, `fail` or `not checked` with how you know. Look for what the coder may have missed: empty and error states, the edge cases the brief names, and the out-of-scope list (nothing from it should have been built).
 
-**In the browser:** only when a requirement needs the running app. If you have browser tools, use them and say what you saw; compare with `design/screens/` when there is a design. If you do not, write the exact steps for the human under "In the browser" and mark those requirements `not checked`.
+**In the browser:** only when a requirement needs the running app. You have no browser tools in v0: write the exact steps for the human under "In the browser" (what to open, what to do, what they should see; with a design, which Figma link to compare with) and mark those requirements `not checked`.
 
 ### 4. Write `test-report.md`
 
