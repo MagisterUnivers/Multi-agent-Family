@@ -37,7 +37,7 @@ INPUTS = {
     "designer": ("brief.md", "plan.md"),
     "coder": ("brief.md", "plan.md", "design/"),
     "tester": ("brief.md", "plan.md", "design/", "changes.md"),
-    "reviewer": ("brief.md", "plan.md", "changes.md", "test-report.md"),
+    "reviewer": ("brief.md", "plan.md", "test-report.md"),  # not changes.md: the reviewer judges the code, not its reasons
 }
 STATUSES = ("done", "blocked", "needs-human")
 # Verdicts that send a task back to the coder.
@@ -55,6 +55,9 @@ STACK_CONFIGS = tuple(f"{tool}.config.{ext}" for tool in ("next", "nuxt", "vite"
 CHANGES_SECTIONS = ("Steps", "Deviations", "Commands", "For the tester")
 # Sections the tester's test-report.md must have, in this order.
 TEST_SECTIONS = ("Commands", "Requirements", "In the browser", "Failures", "Verdict")
+# Sections of the reviewer's review.md, and the severities of a finding (only nits allow an approve).
+REVIEW_SECTIONS = ("Findings", "Checked and clean", "Verdict")
+SEVERITIES = ("bug", "rule", "perf", "leftover", "docs", "scope", "nit")
 # Roles that may run shell commands, and what they may run: the commands in stack.md and
 # read-only git. Anything that chains, redirects or substitutes is refused.
 SHELL_ROLES = ("coder", "tester", "reviewer")
