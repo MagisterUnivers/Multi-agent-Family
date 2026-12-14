@@ -15,4 +15,5 @@ The first complete family. Every module of the roadmap is built and unit-tested;
 - **Improver**: proposals from the family inbox; on the owner's yes, a worktree and a PR.
 - **Protection**: signed, machine-bound permissions; a signed integrity manifest; the write guard and the command guard; protected files in the family's own repo.
 - **Styleguide** (module 9): your own `~/.claude/family/styleguide/styleguide.md`, outside every repo; the coder writes by it, a reviewer's rule finding names its rule, the tester runs its `git grep` checks, and uncited rules collect in `candidates.md`.
+- **Modes** (module 10): `family route <task> <mode>`: `full`, `ui`, `fix`, `check`, `check-fix`, `review`, `review-fix`, `plan`, `investigate`, `investigate-ui`, `review-improve`; a tester or reviewer may run twice; Mom approves a small family improvement herself and opens its PR, the human approves a big one.
 - **CI**: `scripts/check.sh` on every pull request into `main` and every push to it, with pinned actions and a signed plugin required.
