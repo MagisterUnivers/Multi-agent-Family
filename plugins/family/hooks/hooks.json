@@ -1,5 +1,5 @@
 {
-  "description": "Multi-agent Family (c) 2026 Andrii Shaposhnikov. Denies spawning family:* agents without a valid permission ID or on a modified copy, and keeps each family child's writes inside its own paths and its commands to the project's own.",
+  "description": "Multi-agent Family (c) 2026 Andrii Shaposhnikov. Denies spawning family:* agents without a valid permission ID or on a modified copy, and keeps each family child's writes inside its own paths its commands to the project's own, and the designer's browser to reading Figma.",
   "hooks": {
     "PreToolUse": [
       {
@@ -9,7 +9,7 @@
         ]
       },
       {
-        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|mcp__claude-in-chrome__.*",
         "hooks": [
           { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/write_guard.py\"", "timeout": 30 }
         ]

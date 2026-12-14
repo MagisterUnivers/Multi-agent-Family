@@ -114,6 +114,8 @@ def next_role(status: dict):
 
 def next_action(task: str, status: dict) -> str:
     state = status.get("state")
+    if state == "briefed" and status.get("route") == ["improver"]:
+        return f"next: improver, no route question (family brief {task} improver <token>, spawn family:improver, family report {task} improver <token>)."
     if state == "finished" and status.get("route") == ["improver"] and not status.get("improve_started"):
         if status.get("improve", {}).get("owner"):
             return (f"next: show the human the proposal ({tasks_dir() / task / 'proposal.md'}): its Cause, Change and "
@@ -222,7 +224,8 @@ def role_notes(role: str, status: dict) -> str:
                 f"- Review {review_target(status)}.\n"
                 f"- Write `review.md` from the template `{TEMPLATES / 'review.md'}`. "
                 f"Findings are numbered: `1. path/file.ts:12 — severity — problem — evidence — fix`, severity one of {', '.join(roles.SEVERITIES)}.\n"
-                f"- `status: done` means the Verdict is `approve` (nits only); any finding above nit means `status: changes`.\n")
+                f"- `status: done` means the Verdict is `approve` (nits only); any finding above nit means `status: changes`.\n"
+                f"- Run only the commands in `{family_dir() / 'stack.md'}` and read-only git, never in a write mode.\n")
     if role == "coder":
         return (f"\n## For the coder\n\n"
                 f"- Follow the plan's steps in order; a change outside its Files table is a deviation: say why in changes.md.\n"
@@ -344,18 +347,19 @@ def cmd_route(args) -> int:
 def changed_files(top: Path):
     """Files changed against HEAD plus untracked ones, outside .family/; None outside git."""
     try:
-        tracked = subprocess.run(["git", "-C", str(top), "diff", "--name-only", "HEAD"],
+        # -z: real names, not C-quoted ones (non-ASCII paths, quotes, tabs)
+        tracked = subprocess.run(["git", "-C", str(top), "diff", "-z", "--name-only", "HEAD"],
                                  capture_output=True, text=True, timeout=30)
-        untracked = subprocess.run(["git", "-C", str(top), "ls-files", "--others", "--exclude-standard"],
+        untracked = subprocess.run(["git", "-C", str(top), "ls-files", "-z", "--others", "--exclude-standard"],
                                    capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
     if tracked.returncode != 0 or untracked.returncode != 0:
         # a repo without commits: everything is untracked
         if untracked.returncode == 0:
-            return {f for f in untracked.stdout.splitlines() if f and not f.startswith(roles.FAMILY + "/")}
+            return {f for f in untracked.stdout.split("\0") if f and not f.startswith(roles.FAMILY + "/")}
         return None
-    names = set(tracked.stdout.splitlines()) | set(untracked.stdout.splitlines())
+    names = set(tracked.stdout.split("\0")) | set(untracked.stdout.split("\0"))
     return {f for f in names if f and not f.startswith(roles.FAMILY + "/")}
 
 
@@ -437,6 +441,11 @@ def check_changes(folder: Path, top: Path, baseline) -> None:
     if changed is None:
         return  # not a git repo: nothing to compare against
     changed -= set(baseline or [])
+    if roles.is_family_repo(top):
+        # a script the coder may edit can write anywhere when a stack command runs it: catch it here
+        touched = sorted(f for f in changed if roles.protected(f))
+        if touched:
+            raise Fail(f"protected files of the family repo changed ({', '.join(touched)}): only the owner changes them")
     if not changed:
         raise Fail("the coder reported done but changed no project file")
     unnamed = sorted(f for f in changed if not mentions(text, f))
@@ -449,10 +458,27 @@ def check_changes(folder: Path, top: Path, baseline) -> None:
             raise Fail(f"{', '.join(off_plan)} changed outside the plan's Files without a word in Deviations")
 
 
+def plain(body: str) -> str:
+    return re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
+
+
 def verdict_word(body: str) -> str:
-    """The first word of a section, without comments and bullets, lower case."""
-    words = [w for w in re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL).split() if w.strip("-*")]
-    return words[0].strip("*`.:").lower() if words else ""
+    """The verdict word of a section: its first word, lower case, without markup or a 'Verdict:' label."""
+    words = re.findall(r"[a-z]+", plain(body).lower())
+    if words[:1] == ["verdict"]:
+        words = words[1:]
+    return words[0] if words else ""
+
+
+def lists_a_failure(body: str) -> bool:
+    """Whether a Failures section names something concrete for the coder."""
+    text = " ".join(plain(body).split()).strip(" -*—–.")
+    if not text or re.fullmatch(r"(?i)(none|n/?a|no|nothing|no failures?|-)", text):
+        return False
+    return "`" in text or re.search(r"\S+:\d+", text) is not None or len(text.split()) >= 3
+
+
+REQUIREMENT_LINE = re.compile(r"^\s*(?:[-*]|\d+\.)\s*\**(R\d+)\b\**(.*)$", re.MULTILINE)
 
 
 def plan_requirements(folder: Path) -> list:
@@ -460,7 +486,17 @@ def plan_requirements(folder: Path) -> list:
     if not plan.is_file():
         return []
     body = dict(sections(plan.read_text())).get("Requirements", "")
-    return re.findall(r"^\s*-\s*(R\d+)\b", body, re.MULTILINE)
+    return list(dict.fromkeys(r for r, _ in REQUIREMENT_LINE.findall(body)))
+
+
+def requirement_results(body: str) -> dict:
+    """The result the test report gives each requirement: pass, fail or not checked (first line wins)."""
+    results = {}
+    for req, rest in REQUIREMENT_LINE.findall(plain(body)):
+        found = re.search(r"\b(pass|fail|not checked)\b", rest.lower())
+        if req not in results and found and not re.search(r"<[^>]+>", rest):
+            results[req] = found.group(1)
+    return results
 
 
 def check_test_report(folder: Path, status: str) -> None:
@@ -470,14 +506,36 @@ def check_test_report(folder: Path, status: str) -> None:
     if found != expected:
         raise Fail(f"the tester reported '{status}' but test-report.md's Verdict says '{found or 'nothing'}'"
                    f" (expected '{expected}')")
-    missing = [r for r in plan_requirements(folder) if not re.search(rf"\b{r}\b", parts["Requirements"])]
+    results = requirement_results(parts["Requirements"])
+    missing = [r for r in plan_requirements(folder) if r not in results]
     if missing:
-        raise Fail(f"test-report.md does not check {', '.join(missing)}")
-    if status == "fail" and verdict_word(parts["Failures"]) in ("", "none", "-"):
+        raise Fail(f"test-report.md gives no result (pass, fail or not checked) for {', '.join(missing)}")
+    if status == "fail" and not lists_a_failure(parts["Failures"]):
         raise Fail("the tester reported fail but lists no failure for the coder")
+    if status == "done":
+        failed = [r for r, result in results.items() if result == "fail"]
+        if failed:
+            raise Fail(f"the tester reported pass but {', '.join(failed)} failed")
+        if lists_a_failure(parts["Failures"]):
+            raise Fail("the tester reported pass but lists failures")
 
 
-FINDING = re.compile(r"^\s*\d+\.\s+`?([^`\s]+:\d+)`?\s+[—-]+\s+(\w+)", re.MULTILINE)
+# A finding: "1. <where> — <severity> — …"; the location is free text (a range, no line, a path with spaces).
+FINDING = re.compile(r"^\s*(\d+)[.)]\s+(.+?)\s+[—–-]+\s+[*_`]*([A-Za-z]+)[*_`]*(?:\s+[—–-]|\s*$)")
+NUMBERED = re.compile(r"^\s*\d+[.)]\s", re.MULTILINE)
+
+
+def review_findings(body: str) -> list:
+    """(number, location, severity) for every numbered line; raises Fail on one that does not parse."""
+    found = []
+    for line in plain(body).splitlines():
+        if not NUMBERED.match(line):
+            continue
+        match = FINDING.match(line)
+        if not match:
+            raise Fail(f"review.md finding '{line.strip()[:60]}' is not `1. file:line — severity — problem — evidence — fix`")
+        found.append((match.group(1), match.group(2).strip("`* "), match.group(3).lower()))
+    return found
 
 
 def check_review(folder: Path, status: str) -> None:
@@ -487,11 +545,11 @@ def check_review(folder: Path, status: str) -> None:
     if found != expected:
         raise Fail(f"the reviewer reported '{status}' but review.md's Verdict says '{found or 'nothing'}'"
                    f" (expected '{expected}')")
-    findings = FINDING.findall(parts["Findings"])
-    unknown = sorted({sev for _, sev in findings if sev.lower() not in roles.SEVERITIES})
+    findings = review_findings(parts["Findings"])
+    unknown = sorted({sev for _, _, sev in findings if sev not in roles.SEVERITIES})
     if unknown:
         raise Fail(f"review.md uses unknown severities {', '.join(unknown)} ({' | '.join(roles.SEVERITIES)})")
-    blocking = [where for where, sev in findings if sev.lower() != "nit"]
+    blocking = [where for _, where, sev in findings if sev != "nit"]
     if status == "changes" and not blocking:
         raise Fail("the reviewer asked for changes but review.md has no finding above nit (1. `file:line` — severity — …)")
     if status == "done" and blocking:
@@ -506,13 +564,21 @@ def review_target(status: dict) -> str:
         return ("the coder's uncommitted change: `git diff HEAD` and the untracked files in `git status`"
                 + (f"; these files were already changed before the task, ignore them unless the change touches them: "
                    f"{', '.join(ignore)}" if ignore else ""))
-    try:
-        base = subprocess.run(["git", "-C", str(top), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-                              capture_output=True, text=True, timeout=10).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        base = ""
-    base = base or "main"
-    return f"the current branch against its base: `git diff {base}...HEAD`, plus uncommitted changes (`git diff HEAD`, `git status`)"
+    def git(*args):
+        try:
+            result = subprocess.run(["git", "-C", str(top), *args], capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return result.stdout.strip() if result.returncode == 0 else ""
+
+    base = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    base = base or next((b for b in ("main", "master") if git("rev-parse", "--verify", "--quiet", b)), "")
+    uncommitted = "uncommitted changes (`git diff HEAD`, `git status`)"
+    if not base:
+        return f"the {uncommitted}: this repository has no base branch to compare with"
+    if git("rev-parse", "HEAD") == git("rev-parse", base):
+        return f"the {uncommitted}: the current branch is the base ({base}), so there is no branch diff"
+    return f"the current branch against its base: `git diff {base}...HEAD`, plus {uncommitted}"
 
 
 def family_repo():
@@ -525,7 +591,7 @@ def family_repo():
     return Path(top) if top and roles.is_family_repo(Path(top)) else None
 
 
-def check_proposal(folder: Path) -> None:
+def check_proposal(folder: Path, status_owner: bool) -> None:
     parts = check_sections("proposal.md", (folder / "proposal.md").read_text(), roles.PROPOSAL_SECTIONS)
     known = set(re.findall(r"N-\d{8}-\d{6}-[0-9a-f]{4}", (folder / "inbox.md").read_text()))
     cited = set(re.findall(r"N-\d{8}-\d{6}-[0-9a-f]{4}", parts["Notes"]))
@@ -534,19 +600,31 @@ def check_proposal(folder: Path) -> None:
     unknown = sorted(cited - known)
     if unknown:
         raise Fail(f"proposal.md cites notes that are not in inbox.md: {', '.join(unknown)}")
-    touched = sorted(p for p in re.findall(r"`([^`\s]+)`", parts["Files"]) if roles.protected(p))
+    files = plain(parts["Files"])
+    named = re.findall(r"`([^`\s]+)`", files)
+    if not named:
+        raise Fail("proposal.md names no file in backticks under Files")
+    # every path-like word counts, in backticks or not: a protected file may not hide outside them
+    words = set(named) | {w.strip("`*,.;:()") for w in files.split() if "/" in w or w.strip("`*,.;:()").casefold() == "license"}
+    touched = sorted(w for w in words if roles.protected(roles.repo_path(w, str(PLUGIN_ROOT))))
     if touched:
         raise Fail(f"proposal.md changes protected files ({', '.join(touched)}): those go to the owner as an issue")
-    if not parts["Task for the family"].strip() or parts["Task for the family"].strip().startswith("<"):
+    task = plain(parts["Task for the family"]).strip()
+    if not task or task.startswith("<"):
         raise Fail("proposal.md has no task for the family")
+    if not status_owner:
+        leaks = [w for w in (str(Path.home()), root().name) if w and w in (folder / "proposal.md").read_text()]
+        if leaks:
+            raise Fail("the issue draft names this machine's paths or this project; describe the family's failure only")
 
 
 def dtcg_tokens(node, path=(), group_type=None):
-    """(dotted path, has a type) for every token of a W3C DTCG tree."""
+    """(dotted path, has a type) for every token of a W3C DTCG tree; a bare value is an untyped token."""
     if not isinstance(node, dict):
-        return []
+        return [(".".join(path), False)] if path else []
     if "$value" in node:
-        return [(".".join(path), bool(node.get("$type") or group_type))]
+        alias = isinstance(node["$value"], str) and re.fullmatch(r"\{[^{}]+\}", node["$value"].strip())
+        return [(".".join(path), bool(node.get("$type") or group_type or alias))]  # an alias takes its target's type
     found = []
     for key, child in node.items():
         if not key.startswith("$"):
@@ -562,14 +640,22 @@ def check_design(folder: Path) -> None:
     if not tokens_file.is_file():
         raise Fail("the designer wrote no design/tokens.json")
     try:
-        tokens = dtcg_tokens(json.loads(tokens_file.read_text()))
+        tree = json.loads(tokens_file.read_text())
     except ValueError as err:
         raise Fail(f"design/tokens.json is not valid JSON: {err}")
+    if not isinstance(tree, dict):
+        raise Fail("design/tokens.json must be a JSON object of token groups")
+    tokens = dtcg_tokens(tree)
+    if not tokens:
+        raise Fail("design/tokens.json has no token ({\"$value\": …, \"$type\": …})")
     untyped = [name for name, typed in tokens if not typed]
     if untyped:
         raise Fail(f"design/tokens.json has tokens without a $type: {', '.join(untyped[:5])}")
     mapping = parts["Token mapping"]
-    unmapped = [name for name, _ in tokens if name not in mapping and name.replace(".", "/") not in mapping]
+    def mapped(name):
+        return any(re.search(rf"(?<![\w.\-/]){re.escape(form)}(?![\w.\-/]*[\w])", mapping)
+                   for form in (name, name.replace(".", "/")))
+    unmapped = [name for name, _ in tokens if not mapped(name)]
     if unmapped:
         raise Fail(f"design.md's Token mapping does not map {', '.join(unmapped[:5])}")
 
@@ -608,7 +694,7 @@ def check_report(folder: Path, role: str, token: str, baseline=None) -> dict:
     if role == "reviewer" and fields["status"] in ("done", "changes"):
         check_review(folder, fields["status"])
     if role == "improver" and fields["status"] == "done":
-        check_proposal(folder)
+        check_proposal(folder, bool(json.loads((folder / "status.json").read_text()).get("improve", {}).get("owner")))
     if role == "designer" and fields["status"] == "done":
         check_design(folder)
     fields["files"] = files
@@ -688,7 +774,7 @@ def cmd_status(args) -> int:
         route = status.get("route") or []
         step = f"step {min(status.get('step', 0) + 1, len(route))}/{len(route)}" if route else "no route"
         print(f"{task}  {status.get('state')}  {step}  round {status.get('round', 0)}  "
-              f"next {next_role(status) or '-'}  \"{status.get('title', '')}\"")
+              f"next {next_role(status) or '-'}{'  auto' if status.get('auto') else ''}  \"{status.get('title', '')}\"")
         if args:
             print(next_action(task, status))
     return 0
@@ -705,7 +791,9 @@ def cmd_stop(args) -> int:
     reason = ""
     if "--reason" in args:
         at = args.index("--reason")
-        reason = " ".join(args[at + 1:at + 2])
+        reason = " ".join(args[at + 1:at + 2]).strip()
+        if not reason:
+            raise Fail('Usage: family stop [<task>] --reason "<why>"')
         args = args[:at] + args[at + 2:]
     require_gate()
     task = args[0] if args else latest_open("stop")
@@ -751,11 +839,18 @@ def cmd_inbox(args) -> int:
     return 0
 
 
-def notes_text(notes: list) -> str:
+def notes_text(notes: list, owner: bool) -> str:
     lines = ["# Family inbox", "", "The open notes, oldest first. Each is a failure of the family itself, seen in a real run.", ""]
     for n in notes:
-        where = "/".join(x for x in (n.get("project"), n.get("task"), n.get("role")) if x)
-        lines.append(f"- {n['id']} · {n['at']} · {n['kind']} · {where or '-'}: {n['detail']}")
+        if owner:
+            where = "/".join(x for x in (n.get("project"), n.get("task"), n.get("role")) if x)
+            detail = n["detail"]
+        else:  # an issue draft leaves this machine: no project, task or path
+            where = n.get("role") or ""
+            detail = re.sub(r"(/[^\s/`]+){2,}", "<path>", n["detail"])
+            for word in (n.get("project"), n.get("task")):
+                detail = detail.replace(word, "<project>") if word else detail
+        lines.append(f"- {n['id']} · {n['at']} · {n['kind']} · {where or '-'}: {detail}")
     return "\n".join(lines) + "\n"
 
 
@@ -774,8 +869,8 @@ def cmd_improve(args) -> int:
         return 0
     task = create_task("Improve the family", fields)
     folder, status = load(task)
-    (folder / "inbox.md").write_text(notes_text(notes))
     owner = fields.get("scope") == "owner"
+    (folder / "inbox.md").write_text(notes_text(notes, owner))
     status.update(route=["improver"], step=0, round=0, state="briefed", waiting=None, rounds_used_up=False,
                   improve={"owner": owner, "notes": [n["id"] for n in notes]})
     (folder / "improver").mkdir(exist_ok=True)
@@ -801,22 +896,28 @@ def improve_start(args) -> int:
     repo = family_repo()
     if repo is None:
         raise Fail("This plugin does not run from the family's git repository, so there is nothing to branch from.")
-    slug = slugify(dict(sections((folder / "proposal.md").read_text())).get("Task for the family", "fix").strip()
-                   .splitlines()[0])[:40].strip("-") or "fix"
+    task_text = plain(dict(sections((folder / "proposal.md").read_text())).get("Task for the family", "")).strip()
+    slug = slugify((task_text.splitlines() or ["fix"])[0])[:40].strip("-") or "fix"
     branch, place = f"improve/{slug}", repo.parent / f"{repo.name}-improve-{slug}"
     if place.exists():
         raise Fail(f"{place} already exists; remove it or pick another proposal.")
-    result = subprocess.run(["git", "-C", str(repo), "worktree", "add", "-b", branch, str(place), "main"],
-                            capture_output=True, text=True, timeout=60)
+    known = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", "origin/main"],
+                           capture_output=True, text=True, timeout=10).returncode == 0
+    base = "origin/main" if known else "main"  # the published main when there is one
+    try:
+        result = subprocess.run(["git", "-C", str(repo), "worktree", "add", "-b", branch, str(place), base],
+                                capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        raise Fail("git worktree add took more than two minutes; check the family repo and try again.")
     if result.returncode != 0:
         raise Fail(f"git worktree add failed: {result.stderr.strip()}")
+    status["improve_started"] = str(place)  # saved first: a retry must not try a second worktree
+    save(folder, status)
     proposal = place / ".family" / "improve" / "proposal.md"
     proposal.parent.mkdir(parents=True, exist_ok=True)
     proposal.write_text((folder / "proposal.md").read_text())
-    status["improve_started"] = str(place)
-    save(folder, status)
     notes = " ".join(status.get("improve", {}).get("notes", []))
-    print(f"family: worktree {place} on {branch} (from main).")
+    print(f"family: worktree {place} on {branch} (from {base}).")
     print(f"next: tell the human to open a session in {place} and run:")
     print(f'  /family:mom Build the family improvement in .family/improve/proposal.md (inbox notes: {notes})')
     return 0
