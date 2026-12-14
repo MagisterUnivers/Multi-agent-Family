@@ -13,10 +13,10 @@ A family of Claude Code agents that build front-end features together.
 | `family:tester` | runs lint, type-check, tests and the app | no |
 | `family:reviewer` | reviews the plan and the change without knowing why it was written | no |
 
-Children never talk to each other. They hand work over through files in `.family/tasks/<task-id>/` in the target project, and each role keeps its own memory in `.family/roles/<role>/`. A hook stops a child from writing anywhere else.
+Children never talk to each other. They hand work over through files in `.family/tasks/<task-id>/` in the target project, and each role keeps its own memory in `.family/roles/<role>/`. A hook stops a child from writing anywhere else or running anything but the project's own commands and read-only git.
 Built only on Claude Code: subagents, skills, workflows, hooks and Claude in Chrome.
 
-> **Status:** module 1 (Mom v0). Mom runs tasks end to end; the children are still dummy workers. See [`ROADMAP.md`](ROADMAP.md).
+> **Status:** module 3. Mom, the planner and the coder are real; the tester, reviewer and designer are still dummy workers. See [`ROADMAP.md`](ROADMAP.md).
 
 ## Use
 
@@ -25,6 +25,7 @@ Built only on Claude Code: subagents, skills, workflows, hooks and Claude in Chr
 /family:mom tasks                task ids with their state and title
 /family:mom stop                 pause the task and switch Mom off (saying "stop" works too)
 /family:mom resume [<task-id>]   bring Mom back to a task, also from a new session
+/family:mom inbox                the family's own failures, collected for the Improver
 /family:mom done <task-id>       delete a finished task's folder (role memory stays)
 /family:mom selftest             every child can write its own files and nothing else
 ```
