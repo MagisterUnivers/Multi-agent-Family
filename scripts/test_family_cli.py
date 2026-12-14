@@ -616,6 +616,12 @@ class FamilyCliTest(SignedPluginCase):
         (self.root / ".family/tasks" / task / "test-report.md").write_text(report)
         self.assertIn(words, self.family("report", task, "tester", self.token, ok=False))
 
+    def test_plain_pass_wording_is_read(self):
+        task = self.tester_task()
+        (self.root / ".family/tasks" / task / "test-report.md").write_text(test_report(
+            requirements="- R1 — the old crash does not fail any more: pass", failures="None, all requirements pass."))
+        self.assertIn("accepted: tester done", self.family("report", task, "tester", self.token))
+
     def test_tester_brief_has_its_notes(self):
         task = self.task("tester")
         self.assertIn("## For the tester", self.family("brief", task, "tester", self.token))
@@ -691,6 +697,9 @@ class FamilyCliTest(SignedPluginCase):
 
     def test_unknown_severity_is_rejected(self):
         self.assert_reviewer_rejects("unknown severities major", review("changes", "1. `a.ts:1` — major — x"), status="changes")
+
+    def test_a_bulleted_finding_counts(self):
+        self.assert_reviewer_rejects("approved with findings above nit", review("approve", "- `a.ts:3` — bug — crash — x — y"))
 
     def test_findings_in_free_shapes_are_read(self):
         for finding in ("1. `src/a.ts:12-20` — bug — XSS", "1. `src/a.ts:12` — **bug** — XSS", "1. `src/my file.ts:3` — bug — XSS",
@@ -944,8 +953,11 @@ class FamilyCliTest(SignedPluginCase):
         inbox_md = (self.root / ".family/tasks" / task / "inbox.md").read_text()
         self.assertNotIn(str(self.root), inbox_md)
         self.assertNotIn("project/", inbox_md)
-        out = self.propose(task, self.proposal(note, task=f"Fix the coder in {self.root.name}."))
+        out = self.propose(task, self.proposal(note, task=f"Fix the coder in {self.root}."))
         self.assertIn("names this machine's paths or this project", out)
+        self.family("resume", task)
+        out = self.propose(task, self.proposal(note, task="The coder changed no project file; approve the plan first."))
+        self.assertNotIn("names this machine's paths", out)
 
     def test_the_coder_may_not_change_protected_files_of_the_family_repo(self):
         (self.root / "LICENSE").write_text("x")
@@ -958,6 +970,35 @@ class FamilyCliTest(SignedPluginCase):
         (self.root / "plugins/family/security/gate.py").write_text("changed by a script")
         self.assertIn("protected files of the family repo changed (plugins/family/security/gate.py)",
                       self.family("report", task, "coder", self.token, ok=False))
+
+    def test_a_proposal_may_not_name_protected_files_bare(self):
+        for rel in ("scripts/check.sh", "plugins/family/hooks/write_guard.py"):
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / rel).write_text("x")
+        task, note, _ = self.improve()
+        for files in ("- `check.sh`", "- `../hooks/write_guard.py`"):
+            with self.subTest(files=files):
+                self.assertIn("changes protected files", self.propose(task, self.proposal(note, files=files)))
+                self.family("resume", task)
+
+    def test_the_coder_may_not_change_git_or_claude_files(self):
+        task = self.task("coder")
+        self.family("brief", task, "coder", self.token)
+        self.child(task, "coder")
+        (self.root / ".claude").mkdir(exist_ok=True)
+        (self.root / ".claude/settings.json").write_text("{}")
+        self.assertIn("files no family child may change were changed (.claude/settings.json)",
+                      self.family("report", task, "coder", self.token, ok=False))
+
+    def test_the_coder_sees_the_verdict_after_the_loop_limit(self):
+        task = self.task("coder", "tester")
+        self.step(task, "coder")
+        for _ in range(2):
+            self.step(task, "tester", status="fail")
+            self.step(task, "coder")
+        self.step(task, "tester", status="fail")
+        self.family("resume", task)
+        self.assertIn("test-report.md", self.family("brief", task, "coder", self.token).split("## Write")[0])
 
     def test_a_grantee_gets_an_issue_draft(self):
         task, note, out = self.improve(owner=False)

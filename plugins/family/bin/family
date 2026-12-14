@@ -35,6 +35,7 @@ import datetime  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
+import posixpath  # noqa: E402
 import re  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
@@ -388,8 +389,8 @@ def cmd_brief(args) -> int:
     inputs = [folder / name for name in roles.INPUTS[role] if (folder / name.rstrip("/")).exists()]
     if (role in ("planner", "designer") or role in roles.SHELL_ROLES) and (family_dir() / "stack.md").exists():
         inputs.append(family_dir() / "stack.md")
-    if role == "coder" and status.get("round", 0) > 0:
-        last = status["history"][-1]
+    last = (status.get("history") or [{}])[-1]
+    if role == "coder" and last.get("status") in roles.VERDICTS.get(last.get("role"), ()):
         inputs.append(folder / roles.MAIN_OUTPUT[last["role"]])
     outputs = [f"`{folder / out}`" for out in roles.OUTPUTS[role]]
     if role == "planner":
@@ -441,6 +442,9 @@ def check_changes(folder: Path, top: Path, baseline) -> None:
     if changed is None:
         return  # not a git repo: nothing to compare against
     changed -= set(baseline or [])
+    hidden = sorted(f for f in changed if PurePosixPath(f).parts[0].casefold() in roles.NEVER)
+    if hidden:
+        raise Fail(f"files no family child may change were changed ({', '.join(hidden)})")
     if roles.is_family_repo(top):
         # a script the coder may edit can write anywhere when a stack command runs it: catch it here
         touched = sorted(f for f in changed if roles.protected(f))
@@ -453,7 +457,9 @@ def check_changes(folder: Path, top: Path, baseline) -> None:
         raise Fail(f"changes.md does not name {', '.join(unnamed)}")
     planned = plan_files(folder)
     if planned:
-        off_plan = sorted(f for f in changed if f not in planned and not mentions(parts["Deviations"], f))
+        def in_plan(f):
+            return f in planned or any(p.endswith("/") and f.startswith(p) for p in planned)
+        off_plan = sorted(f for f in changed if not in_plan(f) and not mentions(parts["Deviations"], f))
         if off_plan:
             raise Fail(f"{', '.join(off_plan)} changed outside the plan's Files without a word in Deviations")
 
@@ -475,6 +481,8 @@ def lists_a_failure(body: str) -> bool:
     text = " ".join(plain(body).split()).strip(" -*—–.")
     if not text or re.fullmatch(r"(?i)(none|n/?a|no|nothing|no failures?|-)", text):
         return False
+    if re.match(r"(?i)((none|nothing|n/?a)\s*([,.;:]|$)|(there (were|are) )?no failures?\b)", text):
+        return False
     return "`" in text or re.search(r"\S+:\d+", text) is not None or len(text.split()) >= 3
 
 
@@ -493,9 +501,13 @@ def requirement_results(body: str) -> dict:
     """The result the test report gives each requirement: pass, fail or not checked (first line wins)."""
     results = {}
     for req, rest in REQUIREMENT_LINE.findall(plain(body)):
-        found = re.search(r"\b(pass|fail|not checked)\b", rest.lower())
-        if req not in results and found and not re.search(r"<[^>]+>", rest):
-            results[req] = found.group(1)
+        if req in results or re.search(r"<(result|how|requirement)[^>]*>", rest):
+            continue  # the template's own placeholders
+        segments = [seg.strip(" *_`").lower() for seg in re.split(r"\s[—–-]+\s|:|\|", rest)]
+        alone = [seg for seg in segments if seg in ("pass", "fail", "not checked")]
+        words = re.findall(r"\b(pass|fail|not checked)\b", rest.lower())
+        if alone or words:
+            results[req] = alone[0] if alone else words[-1]
     return results
 
 
@@ -523,12 +535,17 @@ def check_test_report(folder: Path, status: str) -> None:
 # A finding: "1. <where> — <severity> — …"; the location is free text (a range, no line, a path with spaces).
 FINDING = re.compile(r"^\s*(\d+)[.)]\s+(.+?)\s+[—–-]+\s+[*_`]*([A-Za-z]+)[*_`]*(?:\s+[—–-]|\s*$)")
 NUMBERED = re.compile(r"^\s*\d+[.)]\s", re.MULTILINE)
+BULLET_FINDING = re.compile(r"^\s*[-*]\s+(.+?)\s+[—–-]+\s+[*_`]*([A-Za-z]+)[*_`]*(?:\s+[—–-]|\s*$)")
 
 
 def review_findings(body: str) -> list:
     """(number, location, severity) for every numbered line; raises Fail on one that does not parse."""
     found = []
     for line in plain(body).splitlines():
+        bullet = BULLET_FINDING.match(line)
+        if bullet and bullet.group(2).lower() in roles.SEVERITIES:
+            found.append(("-", bullet.group(1).strip("`* "), bullet.group(2).lower()))
+            continue
         if not NUMBERED.match(line):
             continue
         match = FINDING.match(line)
@@ -606,14 +623,23 @@ def check_proposal(folder: Path, status_owner: bool) -> None:
         raise Fail("proposal.md names no file in backticks under Files")
     # every path-like word counts, in backticks or not: a protected file may not hide outside them
     words = set(named) | {w.strip("`*,.;:()") for w in files.split() if "/" in w or w.strip("`*,.;:()").casefold() == "license"}
-    touched = sorted(w for w in words if roles.protected(roles.repo_path(w, str(PLUGIN_ROOT))))
+    # a bare or relative name (check.sh, ../hooks/write_guard.py) counts when a protected file has that name
+    guarded = {PurePosixPath(p).name.casefold() for p in roles.PROTECTED if not p.endswith("/")}
+    guarded |= {f.name.casefold() for d in ("security", "hooks") for f in (PLUGIN_ROOT / d).rglob("*")
+                if f.is_file() and "__pycache__" not in f.parts}
+    touched = sorted(w for w in words if roles.protected(posixpath.normpath(roles.repo_path(w, str(PLUGIN_ROOT))))
+                     or PurePosixPath(w).name.casefold() in guarded)
     if touched:
         raise Fail(f"proposal.md changes protected files ({', '.join(touched)}): those go to the owner as an issue")
     task = plain(parts["Task for the family"]).strip()
     if not task or task.startswith("<"):
         raise Fail("proposal.md has no task for the family")
     if not status_owner:
-        leaks = [w for w in (str(Path.home()), root().name) if w and w in (folder / "proposal.md").read_text()]
+        draft = (folder / "proposal.md").read_text()
+        name = root().name  # a generic one-word folder name (app, web, project) says nothing about the project
+        named = name if re.search(r"[-_.\dA-Z]", name) or len(name) > 12 else ""
+        leaks = [w for w in (str(Path.home()), str(root()), named)
+                 if w and re.search(rf"(?<![\w.-]){re.escape(w)}(?![\w-])", draft)]
         if leaks:
             raise Fail("the issue draft names this machine's paths or this project; describe the family's failure only")
 
@@ -847,7 +873,7 @@ def notes_text(notes: list, owner: bool) -> str:
             detail = n["detail"]
         else:  # an issue draft leaves this machine: no project, task or path
             where = n.get("role") or ""
-            detail = re.sub(r"(/[^\s/`]+){2,}", "<path>", n["detail"])
+            detail = re.sub(r"[^\s`'\"]*/[^\s`'\"]*", "<path>", n["detail"])
             for word in (n.get("project"), n.get("task")):
                 detail = detail.replace(word, "<project>") if word else detail
         lines.append(f"- {n['id']} · {n['at']} · {n['kind']} · {where or '-'}: {detail}")

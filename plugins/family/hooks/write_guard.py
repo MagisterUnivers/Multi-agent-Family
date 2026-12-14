@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Andrii Shaposhnikov (MagisterUnivers). All rights reserved.
 # Use requires his written permission; see LICENSE.
-"""Write guard: a PreToolUse hook on Write, Edit, MultiEdit, NotebookEdit and Bash.
+"""Write guard: a PreToolUse hook on Write, Edit, MultiEdit, NotebookEdit, Bash and the Claude in Chrome tools.
 
 It keeps every family:<role> child inside the paths its role may write and the commands it
 may run (lib/roles.py: the commands in .family/stack.md and read-only git) and,
@@ -62,7 +62,8 @@ def decide(event: dict) -> None:
         allowed = roles.stack_commands(stack.read_text(), role) if stack.is_file() else []
         why = roles.may_run(role, str(tool_input.get("command") or ""), allowed)
         if why:
-            first = (str(tool_input.get("command") or "").split() or ["?"])[0]
+            # the program only: no arguments, and no VAR=value in front of it (that is where secrets sit)
+            first = next((w for w in str(tool_input.get("command") or "").split() if "=" not in w), "?")
             raise Denied(f"family command guard: {agent} may not run `{tool_input.get('command')}`: {why}. "
                          f"(agent_type={agent})", note=f"{agent} ran `{first} …`: {why}")
         return

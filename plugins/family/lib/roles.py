@@ -82,12 +82,21 @@ SHELL_METACHARS = (";", "&", "|", ">", "<", "`", "$(", "\n", "\r")
 # Long options checked by name (also as --name=value); among short options, any group containing "u"
 # (-u, -uw) updates snapshots in jest and vitest. Only arguments added to a stack.md command are checked.
 WRITE_FLAGS = ("--fix", "--write", "--update", "--update-snapshot", "--update-snapshots", "--updateSnapshot",
-               "--apply", "--apply-unsafe")
+               "--apply", "--apply-unsafe", "--output", "--output-file", "--outputFile", "--outputDir", "--outfile",
+               "--out-file", "--outDir", "--out-dir", "--coverage", "--coverageDirectory", "--cache-location",
+               "--cacheLocation", "--junit", "--json-file")
+SHORT_WRITE_FLAGS = ("-o", "-w")  # eslint -o / prettier -w; -u is handled with its groups below
+# Characters the shell expands in an argument (globs, variables, home): a guard that reads the text
+# before the shell expands it cannot know where such an argument points, so they are refused.
+SHELL_EXPANSIONS = ("$", "*", "?", "[", "~", "{")
 # stack.md rows the checking roles may not run: an install rewrites the lock file, a dev server never ends.
 NOT_FOR_CHECKS = ("install", "dev")
 # Arguments that make a check tool load code of the checker's choosing: refused for the checking roles,
 # like any argument that points into .family/, where they can write.
-CONFIG_FLAGS = ("--config", "-c", "--require", "-r", "--plugin", "--loader", "--import", "--setupFiles")
+CONFIG_FLAGS = ("--config", "-c", "--require", "-r", "--plugin", "--loader", "--import", "--setupFiles",
+                "--setupFilesAfterEnv", "--globalSetup", "--globalTeardown", "--reporter", "--reporters",
+                "--resolver", "--testRunner", "--transform", "--environment", "--testEnvironment", "--root",
+                "--rootDir", "--dir", "--rule", "--rulesdir", "--resolve-plugins-relative-to", "--parser")
 GIT_READ = ("status", "diff", "log", "show", "rev-parse", "ls-files", "blame")
 # Folders no child ever writes, the coder included: git internals and Claude Code's own settings.
 NEVER = (".git", ".claude")
@@ -175,12 +184,20 @@ def stack_commands(stack_text: str, role: str = "") -> list:
 def writes(words: list) -> bool:
     """Whether these arguments ask a check tool to fix, write or update snapshots."""
     for word in words:
-        if word.startswith("--"):
-            if word.split("=", 1)[0] in WRITE_FLAGS:
+        name = word.split("=", 1)[0]
+        if name.startswith("--"):
+            if name in WRITE_FLAGS or name.startswith(("--coverage.", "--output", "--outputFile.")):
                 return True
-        elif word.startswith("-") and len(word) > 1 and "u" in word[1:].split("=", 1)[0]:
-            return True
+        elif name in SHORT_WRITE_FLAGS or re.fullmatch(r"-u[wic]?|-[wic]u", name):
+            return True  # -u, -uw, -wu: jest and vitest update snapshots; Go's -run and -count are not
     return False
+
+
+def points_outside(word: str) -> bool:
+    """Whether an argument (or its =value) names a path outside the project or in a folder no child writes."""
+    value = word.split("=", 1)[1] if word.startswith("-") and "=" in word else word
+    parts = [p.casefold() for p in PurePosixPath(value).parts]
+    return value.startswith("/") or ".." in parts or any(p in NEVER for p in parts)
 
 
 def may_run(role: str, command: str, allowed: list) -> str:
@@ -197,16 +214,23 @@ def may_run(role: str, command: str, allowed: list) -> str:
     except ValueError:
         return "the command cannot be parsed"
     if words[0] == "git":
-        words = [w for w in words if w != "--no-pager"]
-        if len(words) > 1 and words[1] in GIT_READ and not any(w.startswith("--output") for w in words):
+        words = [w for w in words if w not in ("--no-pager", "-P")]
+        if len(words) > 1 and words[1] in GIT_READ and not any(w == "--output" or w.startswith("--output=")
+                                                               for w in words):
             return ""
         return f"git is read-only for family children ({', '.join(GIT_READ)})"
     for known in allowed:
         if command == known or command.startswith(known + " "):
-            extra = shlex.split(command[len(known):])
+            added = command[len(known):]
+            if any(mark in added for mark in SHELL_EXPANSIONS):
+                return "no globs, variables or ~ in what is added to a stack.md command; name the files"
+            extra = shlex.split(added)
+            if any(points_outside(w) for w in extra):
+                return "a command may not point outside the project or into .git or .claude"
             if role in CHECK_ROLES and writes(extra):
-                return f"the {role} only checks: no fix, write or snapshot-update flags"
-            if role in CHECK_ROLES and any(FAMILY in w or w.startswith(CONFIG_FLAGS) for w in extra):
+                return f"the {role} only checks: no fix, write, output or snapshot-update flags"
+            if role in CHECK_ROLES and any(FAMILY in w.casefold() or w.split("=", 1)[0] in CONFIG_FLAGS
+                                           or w.startswith(tuple(f + "=" for f in CONFIG_FLAGS)) for w in extra):
                 return f"the {role} may not point a command at its own files or another config"
             return ""
     listed = "; ".join(allowed) if allowed else "none yet: the planner records them in .family/stack.md"
