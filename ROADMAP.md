@@ -53,7 +53,7 @@ Mom creates these files in the target project from the templates in `plugins/fam
 | 5 | **Reviewer** | based on `fresh-code-reviewer` + plan review; verdict in `review.md` | the Reviewer → Coder fix loop works and stops |
 | 5b | **Improver** | agent that reads the family inbox and role incidents, finds what in the family caused them and proposes changes; Mom approves, asks the human, then runs planner → coder → tester → reviewer on the family repo in a worktree and opens a PR | a failure seen in a real run becomes a PR that fixes its cause, and the owner merges it after review |
 | 6 | **Designer** | agent using Claude in Chrome on Figma Dev Mode: `design.md`, `tokens.json`, screenshots | the Coder builds a screen 1:1 with no hardcoded value where a token exists |
-| 7 | **Strict pipeline** | workflow script with the same roles and output schemas | one command runs the whole path |
+| 7 | **Strict pipeline** | `/family:mom auto <task>`: the same roles and output checks, one go for the whole route (a Workflow script was weighed and dropped, see the module spec) | one command runs the whole path |
 | 8 | **Hooks, CI and release** | guarding writes made through Bash, CI on GitHub, pinned versions | a release installs on another machine and CI guards `main` |
 
 This order gives a working Mom → Planner → Coder loop soonest. The Improver comes right after the Reviewer: it needs a coder, a tester and a reviewer that really work, and the inbox has been collecting since module 3.
