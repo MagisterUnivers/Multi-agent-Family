@@ -60,7 +60,12 @@ TEST_SECTIONS = ("Commands", "Requirements", "In the browser", "Failures", "Verd
 SHELL_ROLES = ("coder", "tester", "reviewer")
 SHELL_METACHARS = (";", "&", "|", ">", "<", "`", "$(", "\n", "\r")
 # Flags that make a check tool write (fix, format, update snapshots): refused for the roles that only check.
-WRITE_FLAGS = ("--fix", "--write", "-w", "-u", "--update", "--update-snapshots", "--updateSnapshot")
+# Long options checked by name (also as --name=value); among short options, any group containing "u"
+# (-u, -uw) updates snapshots in jest and vitest. Only arguments added to a stack.md command are checked.
+WRITE_FLAGS = ("--fix", "--write", "--update", "--update-snapshot", "--update-snapshots", "--updateSnapshot",
+               "--apply", "--apply-unsafe")
+# stack.md rows the checking roles may not run: an install rewrites the lock file, a dev server never ends.
+NOT_FOR_CHECKS = ("install", "dev")
 CHECK_ROLES = ("tester", "reviewer")
 GIT_READ = ("status", "diff", "log", "show", "rev-parse", "ls-files", "blame")
 # Folders no child ever writes, the coder included: git internals and Claude Code's own settings.
@@ -126,8 +131,8 @@ def where(role: str) -> str:
     return ", ".join(places)
 
 
-def stack_commands(stack_text: str) -> list:
-    """The commands of the 'Commands' table in stack.md, without 'none' and empty cells."""
+def stack_commands(stack_text: str, role: str = "") -> list:
+    """The commands of the 'Commands' table in stack.md that this role may run, without 'none' and empty cells."""
     found = []
     section = re.search(r"^## Commands\s*$(.*?)(?=^## |\Z)", stack_text, re.MULTILINE | re.DOTALL)
     if not section:
@@ -136,9 +141,22 @@ def stack_commands(stack_text: str) -> list:
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if len(cells) < 2 or not cells[1] or cells[1].lower().startswith(("none", "command")) or set(cells[1]) <= set("-: "):
             continue
+        if role in CHECK_ROLES and cells[0].strip("`* ").lower() in NOT_FOR_CHECKS:
+            continue
         quoted = re.findall(r"`([^`]+)`", cells[1])  # the command, when the cell also explains it
         found.append((quoted[0] if quoted else cells[1]).strip())
     return found
+
+
+def writes(words: list) -> bool:
+    """Whether these arguments ask a check tool to fix, write or update snapshots."""
+    for word in words:
+        if word.startswith("--"):
+            if word.split("=", 1)[0] in WRITE_FLAGS:
+                return True
+        elif word.startswith("-") and len(word) > 1 and "u" in word[1:].split("=", 1)[0]:
+            return True
+    return False
 
 
 def may_run(role: str, command: str, allowed: list) -> str:
@@ -159,10 +177,10 @@ def may_run(role: str, command: str, allowed: list) -> str:
         if len(words) > 1 and words[1] in GIT_READ and not any(w.startswith("--output") for w in words):
             return ""
         return f"git is read-only for family children ({', '.join(GIT_READ)})"
-    if role in CHECK_ROLES and any(w in WRITE_FLAGS or w.startswith(("--fix=", "--write=")) for w in words):
-        return f"the {role} only checks: no fix, write or snapshot-update flags"
     for known in allowed:
         if command == known or command.startswith(known + " "):
+            if role in CHECK_ROLES and writes(shlex.split(command[len(known):])):
+                return f"the {role} only checks: no fix, write or snapshot-update flags"
             return ""
     listed = "; ".join(allowed) if allowed else "none yet: the planner records them in .family/stack.md"
     return f"only the commands in .family/stack.md may run ({listed}), plus read-only git"

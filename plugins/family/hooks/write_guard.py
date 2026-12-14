@@ -50,7 +50,7 @@ def decide(event: dict) -> None:
     if event.get("tool_name") == "Bash":
         root = roles.project_root(cwd)
         stack = root / roles.FAMILY / "stack.md"
-        allowed = roles.stack_commands(stack.read_text()) if stack.is_file() else []
+        allowed = roles.stack_commands(stack.read_text(), role) if stack.is_file() else []
         why = roles.may_run(role, str(tool_input.get("command") or ""), allowed)
         if why:
             raise Denied(f"family command guard: {agent} may not run `{tool_input.get('command')}`: {why}. "
