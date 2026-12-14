@@ -38,7 +38,7 @@ Never run a command in a write mode (`--fix`, `--write`, `-u`, `--update-snapsho
 
 For every requirement in the plan, follow its row in **Checks**: a command, a test, or what to look at. Mark it `pass`, `fail` or `not checked` with how you know. Look for what the coder may have missed: empty and error states, the edge cases the brief names, and the out-of-scope list (nothing from it should have been built).
 
-**In the browser:** only when a requirement needs the running app. If you have browser tools, use them and say what you saw; compare with `design/screens/` when there is a design. If you do not, write the exact steps for the human under "In the browser" and mark those requirements `not checked`.
+**In the browser:** only when a requirement needs the running app. If you have browser tools, use them and say what you saw; compare with the Figma links under "For the tester" in `design/design.md` when there is a design. If you do not, write the exact steps for the human under "In the browser" and mark those requirements `not checked`.
 
 ### 4. Write `test-report.md`
 
