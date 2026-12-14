@@ -516,6 +516,24 @@ class FamilyCliTest(SignedPluginCase):
         (self.root / "src/Header.tsx.bak").write_text("x")
         self.coder_rejected(task, "does not name src/Header.tsx.bak")
 
+    def test_a_longer_path_does_not_name_a_changed_file(self):
+        task, _ = self.coder_task()
+        (self.root / "src").mkdir()
+        (self.root / "src/Header.tsx").write_text("x")
+        (self.root / "src/Header").write_text("x")
+        self.coder_rejected(task, "does not name src/Header")
+
+    def test_non_ascii_paths_are_matched(self):
+        task, _ = self.coder_task()
+        (self.root / "src").mkdir()
+        (self.root / "src/Header.tsx").write_text("x")
+        (self.root / "src/шапка.tsx").write_text("x")
+        self.coder_rejected(task, "does not name src/шапка.tsx")
+        self.family("resume", task)
+        (self.root / ".family/tasks" / task / "changes.md").write_text(CHANGES.replace(
+            "## Deviations\n- none", "## Deviations\n- `src/шапка.tsx`: the plan missed it"))
+        self.assertIn("accepted: coder done", self.family("report", task, "coder", self.token))
+
     def test_done_without_any_change_is_rejected(self):
         task, _ = self.coder_task()
         self.coder_rejected(task, "changed no project file")
@@ -528,7 +546,7 @@ class FamilyCliTest(SignedPluginCase):
         (self.root / "src").mkdir()
         (self.root / "src/Header.tsx").write_text("x")
         (self.root / "src/Footer.tsx").write_text("x")
-        named = CHANGES.replace("## Deviations\n- none", "## Deviations\n- none") + "- also `src/Footer.tsx`\n"
+        named = CHANGES + "- also `src/Footer.tsx`\n"
         self.coder_rejected(task, "src/Footer.tsx changed outside the plan's Files", named)
         status = self.status(task)
         self.family("resume", task)
@@ -645,6 +663,11 @@ class FamilyCliTest(SignedPluginCase):
         self.assertEqual((note["kind"], note["detail"], note["task"]), ("stopped", "the plan ignored the design system", task))
         self.family("stop", task)
         self.assertEqual(len(self.inbox()), 1)
+
+    def test_stop_with_an_empty_reason_is_refused(self):
+        task = self.task("coder")
+        self.assertIn("--reason", self.family("stop", task, "--reason", ok=False))
+        self.assertEqual(self.inbox(), [])
 
     def test_note_inbox_and_close(self):
         self.assertIn("the inbox is empty", self.family("inbox"))

@@ -309,18 +309,19 @@ def cmd_route(args) -> int:
 def changed_files(top: Path):
     """Files changed against HEAD plus untracked ones, outside .family/; None outside git."""
     try:
-        tracked = subprocess.run(["git", "-C", str(top), "diff", "--name-only", "HEAD"],
+        # -z: real names, not C-quoted ones (non-ASCII paths, quotes, tabs)
+        tracked = subprocess.run(["git", "-C", str(top), "diff", "-z", "--name-only", "HEAD"],
                                  capture_output=True, text=True, timeout=30)
-        untracked = subprocess.run(["git", "-C", str(top), "ls-files", "--others", "--exclude-standard"],
+        untracked = subprocess.run(["git", "-C", str(top), "ls-files", "-z", "--others", "--exclude-standard"],
                                    capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
     if tracked.returncode != 0 or untracked.returncode != 0:
         # a repo without commits: everything is untracked
         if untracked.returncode == 0:
-            return {f for f in untracked.stdout.splitlines() if f and not f.startswith(roles.FAMILY + "/")}
+            return {f for f in untracked.stdout.split("\0") if f and not f.startswith(roles.FAMILY + "/")}
         return None
-    names = set(tracked.stdout.splitlines()) | set(untracked.stdout.splitlines())
+    names = set(tracked.stdout.split("\0")) | set(untracked.stdout.split("\0"))
     return {f for f in names if f and not f.startswith(roles.FAMILY + "/")}
 
 
@@ -601,7 +602,9 @@ def cmd_stop(args) -> int:
     reason = ""
     if "--reason" in args:
         at = args.index("--reason")
-        reason = " ".join(args[at + 1:at + 2])
+        reason = " ".join(args[at + 1:at + 2]).strip()
+        if not reason:
+            raise Fail('Usage: family stop [<task>] --reason "<why>"')
         args = args[:at] + args[at + 2:]
     require_gate()
     task = args[0] if args else latest_open("stop")
