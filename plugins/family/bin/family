@@ -11,8 +11,10 @@ token from `gate.py session`.
 Usage (run inside the project):
   family init                          role folders, .family/ in git's info/exclude
   family new "<title>"                 a task folder with brief.md and status.json; prints the id
-  family route <task> <role>... [--auto]
-                                       the route; Mom shows it and waits for a go (--auto: no stop after the plan)
+  family route <task> <mode>|<role>... [--auto]
+                                       the route, by mode (full, ui, fix, check, check-fix, review, review-fix,
+                                       plan, investigate, investigate-ui, review-improve) or by roles; Mom shows
+                                       it and waits for a go (--auto: no stop after the plan)
   family brief <task> <role> <token> [--dirty-ok]
                                        the brief for the next child (--dirty-ok: the human allowed the
                                        coder to start on uncommitted changes)
@@ -21,7 +23,10 @@ Usage (run inside the project):
   family stop [<task>] [--reason "…"]  the human stopped Mom: pause the task (latest open one by default)
   family note "<text>" [<task>]        a family-level problem for the Improver's inbox
   family improve                       a task for the improver: a proposal from the open inbox notes
-  family improve start <task>          (owner) after the human's yes: a worktree of the family repo to build it in
+  family improve start <task> [--human-ok]
+                                       (owner) a worktree of the family repo to build the proposal in; a big one
+                                       needs the human's yes first (--human-ok)
+  family improve check                 (in the build worktree) is the change still small enough for Mom's PR?
   family inbox [close <note-id>...]    the open notes of the family inbox; close marks them done
   family resume [<task>]               continue a paused task, or one waiting for the human after they answered
   family done <task> --yes             deletes the task folder; role memory stays
@@ -125,14 +130,24 @@ def next_role(status: dict):
     return route[step] if step < len(route) else None
 
 
+def is_improvement(status: dict) -> bool:
+    return "improver" in (status.get("route") or [])
+
+
 def next_action(task: str, status: dict) -> str:
     state = status.get("state")
     if state == "briefed" and status.get("route") == ["improver"]:
         return f"next: improver, no route question (family brief {task} improver <token>, spawn family:improver, family report {task} improver <token>)."
-    if state == "finished" and status.get("route") == ["improver"] and not status.get("improve_started"):
-        if status.get("improve", {}).get("owner"):
-            return (f"next: show the human the proposal ({tasks_dir() / task / 'proposal.md'}): its Cause, Change and "
-                    f"Files in a few lines, and ask for permission to build it. On a yes: family improve start {task}.")
+    if state == "finished" and is_improvement(status) and not status.get("improve_started") \
+            and (status.get("history") or [{}])[-1].get("role") == "improver":
+        improve = status.get("improve", {})
+        if improve.get("owner") and improve.get("needs_human"):
+            return (f"next: this proposal needs the human ({'; '.join(improve['needs_human'])}). Show them the "
+                    f"proposal ({tasks_dir() / task / 'proposal.md'}): its Cause, Change and Files in a few lines, and "
+                    f"ask for permission to build it. On a yes: family improve start {task} --human-ok.")
+        if improve.get("owner"):
+            return (f"next: a small improvement: you approve it. Tell the human in one line what it changes, run "
+                    f"family improve start {task} now, and give them the build command it prints.")
         return (f"next: show the human the issue draft in {tasks_dir() / task / 'proposal.md'}; they decide whether to "
                 f"send it to the family's owner. Then /family:mom done {task}.")
     if state == "finished":
@@ -253,8 +268,14 @@ def role_notes_of(role: str, status: dict) -> str:
                 f"- `status: done` means the Verdict is `approve` (nits only); any finding above nit means `status: changes`.\n"
                 f"- Run only the commands in `{family_dir() / 'stack.md'}` and read-only git, never in a write mode.\n")
     if role == "coder":
+        no_plan = bool(status.get("task")) and not (tasks_dir() / status["task"] / "plan.md").is_file()
         return (f"\n## For the coder\n\n"
-                f"- Follow the plan's steps in order; a change outside its Files table is a deviation: say why in changes.md.\n"
+                + (("- There is no plan: fix exactly what the review or test report in your brief names, and nothing else.\n"
+                    if any(h.get("role") in roles.VERDICTS for h in status.get("history") or []) else
+                    "- There is no plan: do what brief.md asks with the smallest change, in the project's own style.\n")
+                   if no_plan else
+                   "- Follow the plan's steps in order; a change outside its Files table is a deviation: say why in changes.md.\n")
+                +
                 f"- Write `changes.md` from the template `{TEMPLATES / 'changes.md'}`. Name every file you changed.\n"
                 f"- Run only the commands in `{family_dir() / 'stack.md'}` and read-only git; never commit, stash or switch branches.\n")
     if role == "tester":
@@ -343,24 +364,36 @@ def cmd_route(args) -> int:
     auto = "--auto" in args
     args = [a for a in args if a != "--auto"]
     if len(args) < 2:
-        raise Fail("Usage: family route <task> <role>... [--auto]")
-    require_gate()
+        raise Fail("Usage: family route <task> <mode>|<role>... [--auto]")
+    fields = require_gate()
     folder, status = load(args[0])
-    route = args[1:]
+    mode = args[1] if len(args) == 2 and args[1] in roles.MODES else ""
+    route = list(roles.MODES[mode]) if mode else args[1:]
     unknown = [r for r in route if r not in roles.ROLES]
     if unknown:
-        raise Fail(f"Unknown role(s): {', '.join(unknown)}. Roles: {', '.join(roles.ROLES)}.")
-    if "improver" in route:
-        raise Fail("The improver works only on a task from family improve.")
-    if len(set(route)) != len(route):
-        raise Fail("A route names each role at most once; fix loops are added by family itself.")
+        raise Fail(f"Unknown role(s): {', '.join(unknown)}. Roles: {', '.join(roles.ROLES)}; "
+                   f"modes: {', '.join(roles.MODES)}.")
+    if "improver" in route and route != list(roles.MODES["review-improve"]):
+        raise Fail("The improver works only on a task from family improve, or after a reviewer (review-improve).")
+    repeated = sorted({r for r in route if route.count(r) > 1 and r not in roles.CHECK_ROLES})
+    if repeated:
+        raise Fail(f"Only the tester and the reviewer may appear twice in a route ({', '.join(repeated)} does); "
+                   "fix loops are added by family itself.")
     if status.get("history"):
         raise Fail(f"Task {args[0]} has already started; its route can no longer change.")
-    status.update(route=route, step=0, round=0, state="briefed", waiting=None, rounds_used_up=False, auto=auto)
+    if "improver" in route:
+        open_one = [t for t, st in open_tasks() if is_improvement(st) and not st.get("improve_started")
+                    and st.get("state") != "finished" and t != args[0]]
+        if open_one:
+            raise Fail(f"An improvement is already open ({open_one[0]}): one at a time.")
+        status["improve"] = {"owner": fields.get("scope") == "owner", "notes": []}
+    status.update(route=route, step=0, round=0, state="briefed", waiting=None, rounds_used_up=False, auto=auto,
+                  mode=mode)
     for role in route:
         (folder / role).mkdir(exist_ok=True)
     save(folder, status)
-    print(f"route: {' -> '.join(route)}" + (" (auto: no stop after the plan)" if auto else ""))
+    print(f"route: {' -> '.join(route)}" + (f" (mode {mode})" if mode else "")
+          + (" (auto: no stop after the plan)" if auto else ""))
     stack = family_dir() / "stack.md"
     if "planner" not in route and set(route) & set(roles.SHELL_ROLES) \
             and recorded_fingerprint(stack) != stack_fingerprint(root()):
@@ -815,6 +848,12 @@ def cmd_report(args) -> int:
             status["step"] = route.index("coder")
     else:
         status["step"] += 1
+        if role in roles.VERDICTS and verdict == "done" and next_role(status) == "coder":
+            status["step"] = len(route)  # the checker before the fix approved: nothing to fix
+        if role == "reviewer" and next_role(status) == "improver":
+            review_to_inbox(folder, status, task)
+        if role == "improver" and verdict == "done":
+            status.setdefault("improve", {})["needs_human"] = size_improvement(folder)
         if status["step"] >= len(route):
             status["state"] = "finished"
         elif role == "planner" and not status.get("auto"):
@@ -849,7 +888,8 @@ def cmd_status(args) -> int:
         route = status.get("route") or []
         step = f"step {min(status.get('step', 0) + 1, len(route))}/{len(route)}" if route else "no route"
         print(f"{task}  {status.get('state')}  {step}  round {status.get('round', 0)}  "
-              f"next {next_role(status) or '-'}{'  auto' if status.get('auto') else ''}  \"{status.get('title', '')}\"")
+              f"next {next_role(status) or '-'}{'  ' + status['mode'] if status.get('mode') else ''}"
+              f"{'  auto' if status.get('auto') else ''}  \"{status.get('title', '')}\"")
         if args:
             print(next_action(task, status))
     return 0
@@ -932,10 +972,12 @@ def notes_text(notes: list, owner: bool) -> str:
 def cmd_improve(args) -> int:
     if args[:1] == ["start"]:
         return improve_start(args[1:])
+    if args == ["check"]:
+        return improve_check()
     if args:
-        raise Fail("Usage: family improve | family improve start <task>")
+        raise Fail("Usage: family improve | family improve start <task> [--human-ok] | family improve check")
     fields = require_gate()
-    running = [t for t, st in open_tasks() if st.get("route") == ["improver"] and not st.get("improve_started")]
+    running = [t for t, st in open_tasks() if is_improvement(st) and not st.get("improve_started")]
     if running:
         raise Fail(f"An improvement is already open ({running[0]}): one at a time. /family:mom resume {running[0]} or done.")
     notes = [n for n in inbox.read() if n.get("state") == "open"]
@@ -957,15 +999,21 @@ def cmd_improve(args) -> int:
 
 
 def improve_start(args) -> int:
+    human_ok = "--human-ok" in args
+    args = [a for a in args if a != "--human-ok"]
     if len(args) != 1:
-        raise Fail("Usage: family improve start <task>")
+        raise Fail("Usage: family improve start <task> [--human-ok]")
     fields = require_gate()
     if fields.get("scope") != "owner":
         raise Fail("Only the family's owner builds improvements; send the issue draft instead.")
     task = args[0]
     folder, status = load(task)
-    if status.get("route") != ["improver"] or status.get("state") != "finished":
+    if not is_improvement(status) or status.get("state") != "finished" or not (folder / "proposal.md").is_file():
         raise Fail(f"{task} is not a finished improvement proposal.")
+    needs_human = status.get("improve", {}).get("needs_human") or []
+    if needs_human and not human_ok:
+        raise Fail(f"this proposal needs the human's yes ({'; '.join(needs_human)}); after it: "
+                   f"family improve start {task} --human-ok")
     if status.get("improve_started"):
         raise Fail(f"{task} was already started in {status['improve_started']}.")
     repo = family_repo()
@@ -991,10 +1039,108 @@ def improve_start(args) -> int:
     proposal = place / ".family" / "improve" / "proposal.md"
     proposal.parent.mkdir(parents=True, exist_ok=True)
     proposal.write_text((folder / "proposal.md").read_text())
+    (proposal.parent / "approval.md").write_text(
+        f"approved by: {'the human' if needs_human or human_ok else 'mom'}\n"
+        + (f"needs the human: {'; '.join(needs_human)}\n" if needs_human else "small: Mom may open the PR if the change stays small\n"))
     notes = " ".join(status.get("improve", {}).get("notes", []))
     print(f"family: worktree {place} on {branch} (from {base}).")
     print(f"next: tell the human to open a session in {place} and run:")
     print(f'  /family:mom Build the family improvement in .family/improve/proposal.md (inbox notes: {notes})')
+    return 0
+
+
+CHANGE_KINDS = {
+    "dependency": re.compile(r"(?i)(package\.json|requirements[\w.-]*\.txt|pyproject\.toml|setup\.(py|cfg)|"
+                             r"\b(npm|pnpm|yarn|pip|uv) (install|add)\b|new (package|dependency|library)|\bdependenc)"),
+    "permissions": re.compile(r"(?i)(\btools:|disallowedTools|SHELL_ROLES|CHECK_ROLES|GIT_READ|BROWSER_READ|"
+                              r"COMPUTER_READ|may_write|may_run|may_browse|\bpermission)"),
+}
+SMALL_FILES = 4  # family files a change may touch for Mom to approve it alone (tests and docs aside)
+
+
+def counted(path: str) -> bool:
+    """Whether a family file counts toward an improvement's size (tests and docs do not)."""
+    path = roles.repo_path(path, str(PLUGIN_ROOT))
+    return not (path.startswith(("docs/", "scripts/test_")) or path.endswith(("CHANGELOG.md", "ROADMAP.md", "README.md")))
+
+
+def new_role_or_skill(paths) -> list:
+    """Files under agents/ or skills/ that this plugin does not have yet."""
+    found = []
+    for p in paths:
+        rel = roles.repo_path(p, str(PLUGIN_ROOT))
+        if rel.startswith(("plugins/family/agents/", "plugins/family/skills/")) \
+                and not (PLUGIN_ROOT / rel[len(roles.PLUGIN_PREFIX):]).exists():
+            found.append(p)
+    return found
+
+
+def size_reasons(paths, text: str) -> list:
+    """Why a change needs the human rather than Mom; empty when it is small."""
+    reasons = []
+    core = sorted({p for p in paths if counted(p)})
+    if len(core) > SMALL_FILES:
+        reasons.append(f"it changes {len(core)} family files (more than {SMALL_FILES})")
+    if CHANGE_KINDS["dependency"].search(text) or any(CHANGE_KINDS["dependency"].search(p) for p in paths):
+        reasons.append("it adds a dependency")
+    if CHANGE_KINDS["permissions"].search(text):
+        reasons.append("it changes what a child may do")
+    added = new_role_or_skill(paths)
+    if added:
+        reasons.append(f"it adds a role or a skill ({', '.join(added[:3])})")
+    return reasons
+
+
+def size_improvement(folder: Path) -> list:
+    """After an accepted proposal: why it needs the human; empty when Mom approves it."""
+    parts = dict(sections((folder / "proposal.md").read_text()))
+    paths = re.findall(r"`([^`\s]+)`", plain(parts.get("Files", "")))
+    text = " ".join(plain(parts.get(k, "")) for k in ("Change", "Files", "Task for the family"))
+    return size_reasons(paths, text)
+
+
+def review_to_inbox(folder: Path, status: dict, task: str) -> None:
+    """review-improve: the review's findings above nit become inbox notes, and the improver gets the open ones."""
+    review = folder / "review.md"
+    findings = review_findings(dict(sections(review.read_text())).get("Findings", "")) if review.is_file() else []
+    for line, _, sev in findings:
+        if sev != "nit":
+            inbox.add("review", re.sub(r"^[0-9.)*-]+[ ]*", "", line), project=root().name, task=task, role="reviewer")
+    improve = status.setdefault("improve", {"owner": False, "notes": []})
+    notes = [n for n in inbox.read() if n.get("state") == "open"]
+    improve["notes"] = [n["id"] for n in notes]
+    (folder / "inbox.md").write_text(notes_text(notes, improve.get("owner")))
+
+
+def improve_check() -> int:
+    """In the build worktree: is the real change still the small one Mom approved?"""
+    require_gate()
+    top = root()
+    improve = top / ".family" / "improve"
+    if not (improve / "proposal.md").is_file():
+        raise Fail("Run this in the improvement's worktree: there is no .family/improve/proposal.md here.")
+    approval = (improve / "approval.md").read_text() if (improve / "approval.md").is_file() else ""
+    base = "origin/main"
+    if subprocess.run(["git", "-C", str(top), "rev-parse", "--verify", "--quiet", base],
+                      capture_output=True, text=True, timeout=10).returncode != 0:
+        base = "main"
+    committed = subprocess.run(["git", "-C", str(top), "diff", "-z", "--name-only", f"{base}...HEAD"],
+                               capture_output=True, text=True, timeout=30).stdout.split("\0")
+    changed = sorted({f for f in [*committed, *(changed_files(top) or [])] if f and not f.startswith(".family/")})
+    planned = {roles.repo_path(p, str(PLUGIN_ROOT)) for p in
+               re.findall(r"`([^`\s]+)`", plain(dict(sections((improve / "proposal.md").read_text())).get("Files", "")))}
+    diff = subprocess.run(["git", "-C", str(top), "diff", base], capture_output=True, text=True, timeout=30).stdout
+    added = "\n".join(line for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
+    reasons = size_reasons(changed, added)
+    outside = [f for f in changed if counted(f) and f not in planned]
+    if outside:
+        reasons.append(f"it changes files the proposal did not name ({', '.join(outside[:3])})")
+    if "approved by: mom" not in approval:
+        reasons.insert(0, "the human approved the proposal, so the human approves the PR")
+    if reasons:
+        print(f"ask the human before the PR: {'; '.join(reasons)}.")
+        return 1
+    print(f"small: {len(changed)} file(s), all in the proposal; Mom may commit, push and open the PR.")
     return 0
 
 
