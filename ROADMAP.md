@@ -34,7 +34,7 @@ Mom creates these files in the target project from the templates in `plugins/fam
       tokens.json     ← Designer: tokens in W3C DTCG format ($value/$type)
       screens/*.png   ← Designer: reference screenshots from Figma (for the Tester)
     changes.md        ← Coder: what changed, where, deviations from the plan
-    test-report.md    ← Tester: commands, results, visual comparison
+    test-report.md    ← Tester: commands, a result per requirement, browser steps, failures, verdict
     review.md         ← Reviewer: file:line findings + verdict approve | changes
     status.json       ← Mom: current stage, round, who is next, permission ID
     <role>/           ← each child's drafts for this task
@@ -50,8 +50,8 @@ Mom creates these files in the target project from the templates in `plugins/fam
 | 2 | **Planner** | agent: detects the stack (`stack.md`), writes `plan.md`, read-only | a plan for a real task needs no manual rewrite |
 | 3 | **Coder** | agent with write access, optionally in a worktree; writes `changes.md`. Mom starts the **family inbox**: every rejected report, fix-loop limit, guard denial and stop with a reason becomes a note there | Mom → Planner → Coder finish a small task end to end; the inbox holds a note for each failure of the run |
 | 4 | **Tester** | agent: lint, type-check, tests, run in the browser; writes `test-report.md` | catches a deliberately planted bug |
-| 5 | **Reviewer** | based on `fresh-code-reviewer` + plan review; verdict in `review.md` | the Reviewer → Coder fix loop works and stops |
-| 5b | **Improver** | agent that reads the family inbox and role incidents, finds what in the family caused them and proposes changes; Mom approves, asks the human, then runs planner → coder → tester → reviewer on the family repo in a worktree and opens a PR | a failure seen in a real run becomes a PR that fixes its cause, and the owner merges it after review |
+| 5 | **Reviewer** | based on `fresh-code-reviewer`, checked against the plan's requirements and scope; verdict in `review.md` | the Reviewer → Coder fix loop works and stops |
+| 5b | **Improver** | agent that reads the family inbox, finds what in the family caused them and proposes changes; Mom approves, asks the human, then runs planner → coder → tester → reviewer on the family repo in a worktree and opens a PR | a failure seen in a real run becomes a PR that fixes its cause, and the owner merges it after review |
 | 6 | **Designer** | agent using Claude in Chrome on Figma Dev Mode: `design.md`, `tokens.json`, screenshots | the Coder builds a screen 1:1 with no hardcoded value where a token exists |
 | 7 | **Strict pipeline** | `/family:mom auto <task>`: the same roles and output checks, one go for the whole route (a Workflow script was weighed and dropped, see the module spec) | one command runs the whole path |
 | 8 | **Hooks, CI and release** | guarding writes made through Bash, CI on GitHub, pinned versions | a release installs on another machine and CI guards `main` |
@@ -71,7 +71,7 @@ The family learns twice: **project lessons** stay in the project's role memory (
 
 **The loop**
 1. **Notice.** Mom sees a family-level failure during a run, or the human runs `/family:mom improve`.
-2. **Propose.** The Improver reads the inbox, the role incidents it may see and the family's own code, groups repeated failures, and writes a proposal: the failure with evidence, its cause in the family (a prompt, a template, the CLI, a check), the change, and how a test will show it fixed.
+2. **Propose.** The Improver reads the inbox and the family's own code, groups repeated failures, and writes a proposal: the failure with evidence, its cause in the family (a prompt, a template, the CLI, a check), the change, and how a test will show it fixed.
 3. **Approve.** Mom checks the proposal: it fixes a real, repeated cause; it stays within the module specs; it touches no protected file.
 4. **Ask.** Mom asks the human for permission. Nothing runs without a yes.
 5. **Build, in parallel.** The improvement runs as its own task on the family repo, in a git worktree on a branch `improve/<slug>`, beside the task the human is working on: planner → coder → tester (`scripts/check.sh`) → reviewer. It runs in its own session, because the write guard takes the project from the session's folder.
@@ -81,12 +81,9 @@ The family learns twice: **project lessons** stay in the project's role memory (
 - The Improver never touches the license, the permission gate, the signers, the revocation list, `INTEGRITY*`, the write guard or the ownership checks in `check.sh`. A proposal that needs one goes to the owner as an issue, not a branch.
 - No auto-merge and no signing: only the owner signs, through ssh-agent.
 - Owner only: an improvement modifies the family, which the license forbids to grantees. On a grantee's machine `/family:mom improve` only drafts an issue for the owner, and the grantee decides whether to send it.
-- One improvement at a time, at most one per day unless the human asks for more: the family's cost is tokens.
+- One improvement at a time: the family's cost is tokens.
 
-**To decide in the module 5b spec**
-- How many repeats make a failure worth a proposal (one is a bug, three are a pattern).
-- Whether Mom can start the improvement session herself (a background session on the family repo) or prints the command for the human to run.
-- What a grantee's issue draft may contain: never code or paths from their projects, only the family-level failure.
+**Decided in the module 5b spec:** the improver judges how many repeats are enough and cites them; Mom prints the command for the build session instead of starting it; a grantee's issue draft carries no project, task or path.
 
 ## Stack and styles
 

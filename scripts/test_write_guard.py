@@ -32,10 +32,10 @@ class WriteGuardTest(SignedPluginCase):
         self.permit(scope="owner")  # skips the integrity hash on every call; one test covers it
         self.root = self.project()
 
-    def guard(self, agent, path, tool="Write", cwd=None, raw=None):
+    def guard(self, agent, path, tool="Write", cwd=None, raw=None, tool_input=None):
         key = {"NotebookEdit": "notebook_path", "Bash": "command"}.get(tool, "file_path")
         event = {"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": tool,
-                 "cwd": str(cwd or self.root), "tool_input": {key: str(path)}}
+                 "cwd": str(cwd or self.root), "tool_input": tool_input or {key: str(path)}}
         if agent is not None:
             event["agent_type"] = agent
         result = subprocess.run(["python3", str(self.plugin / "hooks" / "write_guard.py")],
@@ -85,12 +85,21 @@ class WriteGuardTest(SignedPluginCase):
                 self.assertIn("one command at a time", self.run_cmd("family:coder", command))
 
     def test_checking_roles_cannot_use_write_flags(self):
-        self.stack(("lint", "`pnpm lint`"), ("test", "`pnpm test`"))
+        self.stack(("install", "`pnpm install`"), ("dev", "`pnpm dev`"), ("lint", "`pnpm -w run lint`"),
+                   ("test", "`pnpm test`"))
         for role in ("tester", "reviewer"):
-            for command in ("pnpm lint --fix", "pnpm test -u", "pnpm lint --fix=true"):
+            for command in ("pnpm -w run lint --fix", "pnpm test -u", "pnpm test -uw", "pnpm -w run lint --fix=true",
+                            "pnpm test --update-snapshots=all", "pnpm test --updateSnapshot=true", "pnpm test -- -u",
+                            "pnpm -w run lint --apply"):
                 with self.subTest(role=role, command=command):
                     self.assertIn("only checks", self.run_cmd(f"family:{role}", command))
-        self.assertIsNone(self.run_cmd("family:coder", "pnpm lint --fix"))
+            for command in ("pnpm install", "pnpm dev"):
+                with self.subTest(role=role, command=command):
+                    self.assertIn("only the commands", self.run_cmd(f"family:{role}", command))
+            self.assertIsNone(self.run_cmd(f"family:{role}", "pnpm -w run lint"))
+            self.assertIsNone(self.run_cmd(f"family:{role}", "pnpm test src/a.test.ts -t login"))
+        self.assertIsNone(self.run_cmd("family:coder", "pnpm -w run lint --fix"))
+        self.assertIsNone(self.run_cmd("family:coder", "pnpm install"))
 
     def test_git_is_read_only(self):
         for command in ("git commit -m x", "git push", "git checkout main", "git stash", "git diff --output=/tmp/x", "git"):
@@ -110,11 +119,26 @@ class WriteGuardTest(SignedPluginCase):
         self.assertIsNone(self.run_cmd(None, "rm -rf build"))
         self.assertIsNone(self.run_cmd("Explore", "git push"))
 
-    def test_denials_land_in_the_inbox(self):
-        self.run_cmd("family:coder", "git push")
+    def test_denials_land_in_the_inbox_without_arguments(self):
+        self.run_cmd("family:coder", "git push https://user:SECRET@example.com")
         self.assertDenied("family:reviewer", self.root / "src/a.ts")
+        self.assertDenied("family:tester", self.root / ".family/roles/coder/notes/selftest-from-tester.md")
         notes = [json.loads(line) for line in (self.perm_dir / "inbox/notes.jsonl").read_text().splitlines()]
-        self.assertEqual([(n["kind"], n["role"]) for n in notes], [("guard-denial", "coder"), ("guard-denial", "reviewer")])
+        self.assertEqual([(n["kind"], n["role"], n["project"]) for n in notes],
+                         [("guard-denial", "coder", "project"), ("guard-denial", "reviewer", "project")])
+        self.assertNotIn("SECRET", (self.perm_dir / "inbox/notes.jsonl").read_text())
+
+    def test_checking_roles_cannot_point_commands_at_their_files(self):
+        self.stack(("lint", "`pnpm lint`"), ("test", "`pnpm test`"))
+        for command in ("pnpm lint --config .family/tasks/t/reviewer/evil.mjs", "pnpm test -- --config x.ts",
+                        "pnpm test -c x.ts", "pnpm test --require ./hook.js"):
+            with self.subTest(command=command):
+                self.assertIn("may not point a command", self.run_cmd("family:reviewer", command))
+        self.assertIsNone(self.run_cmd("family:coder", "pnpm lint --config eslint.strict.mjs"))
+
+    def test_none_in_backticks_is_not_a_command(self):
+        self.stack(("install", "`none`"), ("lint", "`pnpm lint`"))
+        self.assertNotIn("none", self.run_cmd("family:coder", "rm x").split("(", 1)[1].split(")")[0].split("; "))
 
     # the family's own repo
     def test_protected_files_of_the_family_repo(self):
@@ -125,12 +149,39 @@ class WriteGuardTest(SignedPluginCase):
                     "plugins/family/lib/roles.py", "scripts/check.sh", ".github/workflows/check.yml"):
             with self.subTest(path=rel):
                 self.assertDenied("family:coder", self.root / rel, "changed only by the owner")
+        for rel in ("license", "PLUGINS/family/security/gate.py", "plugins/family/LICENSE", "plugins/family/lib/inbox.py"):
+            with self.subTest(path=rel):
+                self.assertDenied("family:coder", self.root / rel, "changed only by the owner")
         self.assertAllowed("family:coder", self.root / "plugins/family/agents/coder.md")
-        self.assertAllowed("family:coder", self.root / "plugins/family/lib/inbox.py")
+        self.assertAllowed("family:coder", self.root / "plugins/family/lib/other.py")
 
     def test_the_same_paths_are_free_in_other_projects(self):
         self.assertAllowed("family:coder", self.root / "LICENSE")
         self.assertAllowed("family:coder", self.root / "scripts/check.sh")
+
+    # the designer's browser
+    def browse(self, agent, tool, **tool_input):
+        return self.guard(agent, None, tool=f"mcp__claude-in-chrome__{tool}", tool_input=tool_input or {"x": 1})
+
+    def test_the_designer_reads_figma_only(self):
+        for tool, kw in (("get_page_text", {}), ("read_page", {}), ("find", {"query": "Inspect"}),
+                         ("tabs_create_mcp", {}), ("tabs_close_mcp", {"tabId": "1"}),
+                         ("navigate", {"url": "https://www.figma.com/design/abc/F?node-id=1-2&m=dev"}),
+                         ("computer", {"action": "zoom", "region": [0, 0, 10, 10]}), ("computer", {"action": "screenshot"})):
+            with self.subTest(tool=tool, kw=kw):
+                self.assertIsNone(self.browse("family:designer", tool, **kw))
+        for tool, kw, words in (("navigate", {"url": "https://evil.example/figma.com/"}, "only figma.com"),
+                                ("computer", {"action": "left_click", "coordinate": [1, 1]}, "no left_click"),
+                                ("computer", {"action": "type", "text": "x"}, "no type"),
+                                ("computer", {"action": "key", "text": "Delete"}, "no key"),
+                                ("form_input", {"ref": "r", "value": "x"}, "reads Figma only"),
+                                ("javascript_tool", {"text": "x"}, "reads Figma only")):
+            with self.subTest(tool=tool, kw=kw):
+                self.assertIn(words, self.browse("family:designer", tool, **kw))
+
+    def test_other_children_do_not_browse(self):
+        self.assertIn("does not use the browser", self.browse("family:coder", "get_page_text"))
+        self.assertIsNone(self.browse(None, "computer", action="left_click"))
 
     # who the guard ignores
     def test_main_session_writes_anything(self):
@@ -173,6 +224,11 @@ class WriteGuardTest(SignedPluginCase):
                 self.assertDenied("family:coder", self.root / rel)
 
     # path tricks
+    def test_case_variants_of_protected_folders_are_denied(self):
+        for rel in (".GIT/hooks/pre-commit", ".Claude/settings.json", ".FAMILY/tasks/t/status.json"):
+            with self.subTest(path=rel):
+                self.assertDenied("family:coder", self.root / rel)
+
     def test_relative_paths_resolve_against_cwd(self):
         self.assertAllowed("family:planner", f"{TASK}/plan.md")
         self.assertAllowed("family:coder", "src/app.ts", cwd=self.root)
