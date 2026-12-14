@@ -1,13 +1,20 @@
 # Test report: <task title>
 
-<!-- Written by the Tester. Filled in by module 4. -->
+## Commands
+<!-- Every command from stack.md you ran (lint, type-check, test, build), exactly as run. -->
+| Command | Exit | Result |
+|---|---|---|
 
-## Commands and results
+## Requirements
+<!-- One line per requirement of the plan, using its Checks: pass | fail | not checked, and how. -->
+- R1 — pass — <how it was proved>
 
 ## In the browser
+<!-- What you checked in the running app, or "not needed" / "for the human: <steps>". Against design/screens/ when the task has a design. -->
 
-## Visual comparison
-<!-- Against design/screens/ when the task has a design. -->
+## Failures
+<!-- For the coder: what fails, where (file:line or command output), how to reproduce. "none" when it passes. -->
+- none
 
 ## Verdict
-<!-- pass | fail -->
+pass

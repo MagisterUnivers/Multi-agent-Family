@@ -53,10 +53,15 @@ STACK_CONFIGS = tuple(f"{tool}.config.{ext}" for tool in ("next", "nuxt", "vite"
                       for ext in ("js", "mjs", "cjs", "ts", "mts"))
 # Sections the coder's changes.md must have.
 CHANGES_SECTIONS = ("Steps", "Deviations", "Commands", "For the tester")
+# Sections the tester's test-report.md must have, in this order.
+TEST_SECTIONS = ("Commands", "Requirements", "In the browser", "Failures", "Verdict")
 # Roles that may run shell commands, and what they may run: the commands in stack.md and
 # read-only git. Anything that chains, redirects or substitutes is refused.
 SHELL_ROLES = ("coder", "tester", "reviewer")
 SHELL_METACHARS = (";", "&", "|", ">", "<", "`", "$(", "\n", "\r")
+# Flags that make a check tool write (fix, format, update snapshots): refused for the roles that only check.
+WRITE_FLAGS = ("--fix", "--write", "-w", "-u", "--update", "--update-snapshots", "--updateSnapshot")
+CHECK_ROLES = ("tester", "reviewer")
 GIT_READ = ("status", "diff", "log", "show", "rev-parse", "ls-files", "blame")
 # Folders no child ever writes, the coder included: git internals and Claude Code's own settings.
 NEVER = (".git", ".claude")
@@ -154,6 +159,8 @@ def may_run(role: str, command: str, allowed: list) -> str:
         if len(words) > 1 and words[1] in GIT_READ and not any(w.startswith("--output") for w in words):
             return ""
         return f"git is read-only for family children ({', '.join(GIT_READ)})"
+    if role in CHECK_ROLES and any(w in WRITE_FLAGS or w.startswith(("--fix=", "--write=")) for w in words):
+        return f"the {role} only checks: no fix, write or snapshot-update flags"
     for known in allowed:
         if command == known or command.startswith(known + " "):
             return ""
