@@ -2,7 +2,7 @@
 
 > © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission and a permission ID: email andrii.shaposhnikov.dev@gmail.com or [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
 
-Status: **spec agreed in chat, building** · Branch: `module/02-planner`
+Status: **built; the real-project check is the owner's** · Branch: `module/02-planner`
 
 ## Goal
 
@@ -129,11 +129,17 @@ docs/modules/02-planner.md              this file
 - [x] `needs-human` from the planner waits for the human; `resume` briefs the planner again
 
 **Live:**
-- [ ] in this repo: Mom → planner on a real task; the plan has every section, `stack.md` is written once and left alone on a second task
+- [x] in this repo (2026-12-14): Mom → planner on a real task (a `family doctor` command). The plan passed every check: 4 requirements, 5 out-of-scope items, 3 options weighed on all four criteria, a decision that says why B and C lose, 4 steps with files and `Done when`, risks, and a check per requirement. `stack.md` was written with `fingerprint: none`; the next task's brief called it current
 - [ ] in a real front-end project (portfolio-production: Next.js, pnpm), from a session opened there: `stack.md` names the right tools and commands, and the owner accepts the plan without rewriting it
 
 **Release:**
 - [ ] `scripts/sign-release.sh` as the last commit; `check.sh` passes
+
+## Found while building
+
+- **The planner reads deeply.** The live plan took 34 tool calls, ~91k tokens and ~3.5 minutes. The steps are detailed enough for the coder to follow without rereading the code (exact check names, fakes for tests, a hand check for each requirement).
+- **It kept to the brief.** What the brief left open (how users reach the command) went to "Out of scope, for the human", not into the plan.
+- **The `doctor` task stays as the first real task for the coder** (module 3).
 
 ## Out of scope
 
