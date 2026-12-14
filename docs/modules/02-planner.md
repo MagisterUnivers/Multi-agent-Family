@@ -28,6 +28,8 @@ Everything after it (coder, tester, reviewer) works from that plan, so a plan th
 | D10 | An unclear brief makes the planner return **`needs-human`** with at most three concrete questions, instead of guessing | Mom asks the human, then `resume` runs the planner again |
 | D11 | The planner keeps **project facts that the code does not show** in its memory (e.g. "deploys from `release/*`, not `main`") | a lesson the next task needs, not a log |
 | D12 | Children **return** their report and **Mom saves it** to `<role>/report.md` before `family report` | Claude Code refuses report files written by subagents (found in module 1's dry run) |
+| D13 | After the planner, **the run waits for the human's go**: `family report` puts the task in `waiting-human` with "show the Decision and Out of scope", unless the route ends with the planner | the owner approves the decision before the coder spends tokens on it |
+| D14 | **Mom stays on until the human stops her.** `stop` (or another slash command) runs `family stop`, which pauses the task (`paused`, remembering the state it had); `family resume` restores that state; `family tasks` lists ids, states and titles | the human can leave a task and come back to it, also from a new session, without losing where it was |
 
 ## `plan.md`
 
@@ -109,11 +111,11 @@ A missing tool is written as `none` (for example `test | none`), never guessed. 
 plugins/family/
   agents/planner.md                     the real planner
   lib/roles.py                          + required sections, stack manifests
-  bin/family                            + fingerprint in the planner's brief; plan and stack checks in report
+  bin/family                            + fingerprint in the planner's brief; plan and stack checks in report; the go after the plan; stop, tasks
   skills/mom/templates/plan.md          the structure above
   skills/mom/templates/stack.md         the structure above
   skills/mom/templates/child-brief.md   + a role-specific section; the report is returned, not written
-  skills/mom/SKILL.md                   session started through Bash (the `!` line never ran); Mom saves each report
+  skills/mom/SKILL.md                   session started through Bash (the `!` line never ran); Mom saves each report; stays on until stop; tasks, stop
   agents/{designer,coder,tester,reviewer}.md   dummies return their report instead of writing it
   security/INTEGRITY*                   re-signed as the last commit
 scripts/test_family_cli.py              + planner brief and report checks
@@ -127,6 +129,7 @@ docs/modules/02-planner.md              this file
 - [x] the planner's brief says current or stale correctly: no stack, a matching fingerprint, a changed `package.json`, no manifests at all
 - [x] `report` rejects a plan without a section, without an option, without a decision, without steps or requirements, and a `stack.md` with a wrong fingerprint; it accepts a complete plan
 - [x] `needs-human` from the planner waits for the human; `resume` briefs the planner again
+- [x] the run waits for a go after the plan (not on a plan-only route); `stop` pauses from any open state and `resume` restores it, the question after the plan included; `tasks` lists ids and titles
 
 **Live:**
 - [x] in this repo (2026-12-14): Mom → planner on a real task (a `family doctor` command). The plan passed every check: 4 requirements, 5 out-of-scope items, 3 options weighed on all four criteria, a decision that says why B and C lose, 4 steps with files and `Done when`, risks, and a check per requirement. `stack.md` was written with `fingerprint: none`; the next task's brief called it current
@@ -145,13 +148,13 @@ docs/modules/02-planner.md              this file
 
 - Running commands to detect the stack (the planner has no Bash; the tester runs the commands in module 4)
 - Monorepo packages beyond naming them
-- A human gate between plan and code (see open question 1)
 
 ## Risks
 
 - **Mom must run in a session opened in the target project.** The write guard takes the project from the session's folder; a planner started from another folder cannot write the target's `.family/`. Mom says so when `family init` runs outside a git repo she did not expect.
 - **Plans grow long.** Options are two or three lines each, and the report stays under 150 words; the coder reads the plan, Mom does not.
 
-## Open questions (defaults in bold)
+## Answered by the owner
 
-1. Stop after the plan: **no extra stop**, Mom shows the decision in her final report; or Mom shows the decision and waits for a go before the coder?
+1. **Mom stops after the plan** and waits for a go before the coder (D13).
+2. **Mom stays on until told to stop** (D14): every next message is about her task; "stop" (or any other slash command) pauses the task and switches her off; `/family:mom resume <id>` brings her back and `/family:mom tasks` lists the ids.
