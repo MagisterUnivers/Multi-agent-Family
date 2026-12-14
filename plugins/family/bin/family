@@ -11,7 +11,8 @@ token from `gate.py session`.
 Usage (run inside the project):
   family init                          role folders, .family/ in git's info/exclude
   family new "<title>"                 a task folder with brief.md and status.json; prints the id
-  family route <task> <role>...        the route; Mom shows it and waits for a go
+  family route <task> <role>... [--auto]
+                                       the route; Mom shows it and waits for a go (--auto: no stop after the plan)
   family brief <task> <role> <token> [--dirty-ok]
                                        the brief for the next child (--dirty-ok: the human allowed the
                                        coder to start on uncommitted changes)
@@ -310,8 +311,10 @@ def create_task(title: str, fields: dict) -> str:
 
 
 def cmd_route(args) -> int:
+    auto = "--auto" in args
+    args = [a for a in args if a != "--auto"]
     if len(args) < 2:
-        raise Fail("Usage: family route <task> <role>...")
+        raise Fail("Usage: family route <task> <role>... [--auto]")
     require_gate()
     folder, status = load(args[0])
     route = args[1:]
@@ -324,11 +327,11 @@ def cmd_route(args) -> int:
         raise Fail("A route names each role at most once; fix loops are added by family itself.")
     if status.get("history"):
         raise Fail(f"Task {args[0]} has already started; its route can no longer change.")
-    status.update(route=route, step=0, round=0, state="briefed", waiting=None, rounds_used_up=False)
+    status.update(route=route, step=0, round=0, state="briefed", waiting=None, rounds_used_up=False, auto=auto)
     for role in route:
         (folder / role).mkdir(exist_ok=True)
     save(folder, status)
-    print(f"route: {' -> '.join(route)}")
+    print(f"route: {' -> '.join(route)}" + (" (auto: no stop after the plan)" if auto else ""))
     stack = family_dir() / "stack.md"
     if "planner" not in route and set(route) & set(roles.SHELL_ROLES) \
             and recorded_fingerprint(stack) != stack_fingerprint(root()):
@@ -653,7 +656,7 @@ def cmd_report(args) -> int:
         status["step"] += 1
         if status["step"] >= len(route):
             status["state"] = "finished"
-        elif role == "planner":
+        elif role == "planner" and not status.get("auto"):
             wait_for_human(status, f"The plan is ready in {folder / 'plan.md'}. Show the human its Decision and "
                                    f"Out of scope in a few lines and wait for a go before the {next_role(status)}.")
     save(folder, status)

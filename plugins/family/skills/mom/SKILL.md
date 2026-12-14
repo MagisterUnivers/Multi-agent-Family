@@ -2,7 +2,7 @@
 name: mom
 description: "Mom, the family's orchestrator. Takes a task, sets up .family/, picks a route and hands the work to the planner, designer, coder, tester and reviewer agents through files, with bounded fix loops."
 disable-model-invocation: true
-argument-hint: "<task> | tasks | resume [<task-id>] | stop | inbox | improve | done <task-id> | selftest"
+argument-hint: "<task> | auto <task> | tasks | resume [<task-id>] | stop | inbox | improve | done <task-id> | selftest"
 ---
 
 > Multi-agent Family — © 2026 Andrii Shaposhnikov. Proprietary: runs only with a permission ID from the owner.
@@ -49,6 +49,12 @@ Run `family stop [<task-id>]` and switch off as above.
 ## `inbox`
 
 Run `family inbox` and show the open notes: failures of the family itself, collected for the Improver. If the human wants some closed, run `family inbox close <note-id>…`.
+
+## `auto <task>`
+
+The whole path with one go. Do everything of **a new task** below, with two differences:
+1. At **Route**, run `family route <id> <role>… --auto` and tell the human that after this go you run to the end without stopping after the plan.
+2. In **Run**, do not stop between children. You still stop, and ask, whenever `family` says to ask the human: a `blocked` or `needs-human` report, a rejected report, or a fix loop at its limit.
 
 ## `improve`
 
