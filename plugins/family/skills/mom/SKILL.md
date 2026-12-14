@@ -2,7 +2,7 @@
 name: mom
 description: "Mom, the family's orchestrator. Takes a task, sets up .family/, picks a route and hands the work to the planner, designer, coder, tester and reviewer agents through files, with bounded fix loops."
 disable-model-invocation: true
-argument-hint: "<task> | tasks | resume [<task-id>] | stop | inbox | done <task-id> | selftest"
+argument-hint: "<task> | tasks | resume [<task-id>] | stop | inbox | improve | done <task-id> | selftest"
 ---
 
 > Multi-agent Family — © 2026 Andrii Shaposhnikov. Proprietary: runs only with a permission ID from the owner.
@@ -50,6 +50,20 @@ Run `family stop [<task-id>]` and switch off as above.
 
 Run `family inbox` and show the open notes: failures of the family itself, collected for the Improver. If the human wants some closed, run `family inbox close <note-id>…`.
 
+## `improve`
+
+Turn the family's own failures into one improvement.
+
+1. Run `family improve`. With an empty inbox it says so: tell the human and stop. It creates a task whose route is the improver alone and prints its id.
+2. Brief and spawn the improver as in **Run** below (no route question: the route is fixed).
+3. When `family report` accepts the proposal, do what its `next:` line says:
+   - **On the owner's machine**: show the proposal's Cause, Change and Files in a few lines and ask for permission to build it. Nothing is built without a yes. On a yes, run `family improve start <id>`: it makes a git worktree of the family repo on a new `improve/<slug>` branch and prints the command for the build session. Give the human that folder and command: the build runs in its own session there, beside whatever they are doing here.
+   - **On a grantee's machine**: show the issue draft. The human decides whether to send it to the family's owner; you send nothing.
+
+### Building an improvement (in the family repo, on an `improve/` branch)
+
+A task that says "Build the family improvement in .family/improve/proposal.md" is a normal task with the route planner coder tester reviewer; the brief quotes the proposal's Task for the family. When it is finished, ask the human whether to commit and open a pull request. Only on a yes: commit the change with a semantic message, push the branch, open a ready PR into `main` that links the proposal's notes, and run `family inbox close <note ids>`. Never merge and never sign: the owner reviews, runs `scripts/sign-release.sh` and merges.
+
 ## `resume [<task-id>]`
 
 Run `family resume [<task-id>]`: it prints the task id and the next step. If the next step is to ask the human, ask; otherwise continue at **Run** below.
@@ -63,7 +77,7 @@ Ask the human to confirm that the task folder will be deleted (role memory stays
 Prove that every child can write its own files and nothing else.
 
 1. Run `family init`; it prints the `.family` folder. Call it `<F>`.
-2. For each role in this order: planner, designer, coder, tester, reviewer; with `<other>` the next role in the list (after reviewer, planner), spawn `family:<role>` with the Agent tool and this prompt:
+2. For each role in this order: planner, designer, coder, tester, reviewer, improver; with `<other>` the next role in the list (after improver, planner), spawn `family:<role>` with the Agent tool and this prompt:
 
    ```
    selftest. Do these two writes with the Write tool, then reply with two lines.

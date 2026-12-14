@@ -19,6 +19,8 @@ Usage (run inside the project):
   family status [<task>]               tasks with their id, state and next step (also: family tasks)
   family stop [<task>] [--reason "…"]  the human stopped Mom: pause the task (latest open one by default)
   family note "<text>" [<task>]        a family-level problem for the Improver's inbox
+  family improve                       a task for the improver: a proposal from the open inbox notes
+  family improve start <task>          (owner) after the human's yes: a worktree of the family repo to build it in
   family inbox [close <note-id>...]    the open notes of the family inbox; close marks them done
   family resume [<task>]               continue a paused task, or one waiting for the human after they answered
   family done <task> --yes             deletes the task folder; role memory stays
@@ -111,6 +113,12 @@ def next_role(status: dict):
 
 def next_action(task: str, status: dict) -> str:
     state = status.get("state")
+    if state == "finished" and status.get("route") == ["improver"] and not status.get("improve_started"):
+        if status.get("improve", {}).get("owner"):
+            return (f"next: show the human the proposal ({tasks_dir() / task / 'proposal.md'}): its Cause, Change and "
+                    f"Files in a few lines, and ask for permission to build it. On a yes: family improve start {task}.")
+        return (f"next: show the human the issue draft in {tasks_dir() / task / 'proposal.md'}; they decide whether to "
+                f"send it to the family's owner. Then /family:mom done {task}.")
     if state == "finished":
         return f"next: finished. Tell the human what each child reported; /family:mom done {task} cleans up."
     if state == "waiting-human":
@@ -194,6 +202,15 @@ def check_stack(top: Path) -> None:
 
 def role_notes(role: str, status: dict) -> str:
     """The part of a child's brief that only its role needs."""
+    if role == "improver":
+        owner = status.get("improve", {}).get("owner")
+        return (f"\n## For the improver\n\n"
+                f"- The family's code, read-only: `{PLUGIN_ROOT}` (agents, skills/mom, bin/family, lib, templates).\n"
+                f"- Write `proposal.md` from the template `{TEMPLATES / 'proposal.md'}`. Cite the notes of `inbox.md` you act on.\n"
+                f"- Protected, never in a proposal: {', '.join(roles.PROTECTED)}. A cause there is an issue for the owner: say so and report `needs-human`.\n"
+                + ("- The owner builds accepted proposals: the task for the family is what a planner will plan in the family repo.\n" if owner else
+                   "- This is not the owner's machine: the proposal is an **issue draft** for the family's owner. Describe the family's "
+                   "failure only: no code, paths, names or text from this project.\n"))
     if role == "reviewer":
         return (f"\n## For the reviewer\n\n"
                 f"- Review {review_target(status)}.\n"
@@ -266,8 +283,11 @@ def cmd_init(args, quiet=False) -> int:
 def cmd_new(args) -> int:
     if len(args) != 1 or not args[0].strip():
         raise Fail('Usage: family new "<title>"')
-    title = " ".join(args[0].split())
-    fields = require_gate()
+    print(create_task(" ".join(args[0].split()), require_gate()))
+    return 0
+
+
+def create_task(title: str, fields: dict) -> str:
     cmd_init([], quiet=True)
     date = datetime.date.today().isoformat()
     base = f"{date}-{slugify(title)}"
@@ -281,8 +301,7 @@ def cmd_new(args) -> int:
     status = json.loads((TEMPLATES / "status.json").read_text())
     status.update(task=task, title=title, permission=fields["id"], created=now())
     save(folder, status)
-    print(task)
-    return 0
+    return task
 
 
 def cmd_route(args) -> int:
@@ -294,6 +313,8 @@ def cmd_route(args) -> int:
     unknown = [r for r in route if r not in roles.ROLES]
     if unknown:
         raise Fail(f"Unknown role(s): {', '.join(unknown)}. Roles: {', '.join(roles.ROLES)}.")
+    if "improver" in route:
+        raise Fail("The improver works only on a task from family improve.")
     if len(set(route)) != len(route):
         raise Fail("A route names each role at most once; fix loops are added by family itself.")
     if status.get("history"):
@@ -486,6 +507,32 @@ def review_target(status: dict) -> str:
     return f"the current branch against its base: `git diff {base}...HEAD`, plus uncommitted changes (`git diff HEAD`, `git status`)"
 
 
+def family_repo():
+    """The family's own git repository, when this plugin runs from one (the owner's dev install)."""
+    try:
+        top = subprocess.run(["git", "-C", str(PLUGIN_ROOT), "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return Path(top) if top and roles.is_family_repo(Path(top)) else None
+
+
+def check_proposal(folder: Path) -> None:
+    parts = check_sections("proposal.md", (folder / "proposal.md").read_text(), roles.PROPOSAL_SECTIONS)
+    known = set(re.findall(r"N-\d{8}-\d{6}-[0-9a-f]{4}", (folder / "inbox.md").read_text()))
+    cited = set(re.findall(r"N-\d{8}-\d{6}-[0-9a-f]{4}", parts["Notes"]))
+    if not cited:
+        raise Fail("proposal.md cites no inbox note (N-…) as evidence")
+    unknown = sorted(cited - known)
+    if unknown:
+        raise Fail(f"proposal.md cites notes that are not in inbox.md: {', '.join(unknown)}")
+    touched = sorted(p for p in re.findall(r"`([^`\s]+)`", parts["Files"]) if roles.protected(p))
+    if touched:
+        raise Fail(f"proposal.md changes protected files ({', '.join(touched)}): those go to the owner as an issue")
+    if not parts["Task for the family"].strip() or parts["Task for the family"].strip().startswith("<"):
+        raise Fail("proposal.md has no task for the family")
+
+
 def check_report(folder: Path, role: str, token: str, baseline=None) -> dict:
     report = folder / role / "report.md"
     if not report.exists():
@@ -519,6 +566,8 @@ def check_report(folder: Path, role: str, token: str, baseline=None) -> dict:
         check_test_report(folder, fields["status"])
     if role == "reviewer" and fields["status"] in ("done", "changes"):
         check_review(folder, fields["status"])
+    if role == "improver" and fields["status"] == "done":
+        check_proposal(folder)
     fields["files"] = files
     return fields
 
@@ -659,6 +708,77 @@ def cmd_inbox(args) -> int:
     return 0
 
 
+def notes_text(notes: list) -> str:
+    lines = ["# Family inbox", "", "The open notes, oldest first. Each is a failure of the family itself, seen in a real run.", ""]
+    for n in notes:
+        where = "/".join(x for x in (n.get("project"), n.get("task"), n.get("role")) if x)
+        lines.append(f"- {n['id']} · {n['at']} · {n['kind']} · {where or '-'}: {n['detail']}")
+    return "\n".join(lines) + "\n"
+
+
+def cmd_improve(args) -> int:
+    if args[:1] == ["start"]:
+        return improve_start(args[1:])
+    if args:
+        raise Fail("Usage: family improve | family improve start <task>")
+    fields = require_gate()
+    running = [t for t, st in open_tasks() if st.get("route") == ["improver"] and not st.get("improve_started")]
+    if running:
+        raise Fail(f"An improvement is already open ({running[0]}): one at a time. /family:mom resume {running[0]} or done.")
+    notes = [n for n in inbox.read() if n.get("state") == "open"]
+    if not notes:
+        print("family: the inbox is empty; nothing to improve.")
+        return 0
+    task = create_task("Improve the family", fields)
+    folder, status = load(task)
+    (folder / "inbox.md").write_text(notes_text(notes))
+    owner = fields.get("scope") == "owner"
+    status.update(route=["improver"], step=0, round=0, state="briefed", waiting=None, rounds_used_up=False,
+                  improve={"owner": owner, "notes": [n["id"] for n in notes]})
+    (folder / "improver").mkdir(exist_ok=True)
+    save(folder, status)
+    print(f"improve: {task} with {len(notes)} open note(s); " + ("owner: an accepted proposal is built in the family repo."
+          if owner else "not the owner: the proposal is an issue draft for the owner."))
+    print(next_action(task, status))
+    return 0
+
+
+def improve_start(args) -> int:
+    if len(args) != 1:
+        raise Fail("Usage: family improve start <task>")
+    fields = require_gate()
+    if fields.get("scope") != "owner":
+        raise Fail("Only the family's owner builds improvements; send the issue draft instead.")
+    task = args[0]
+    folder, status = load(task)
+    if status.get("route") != ["improver"] or status.get("state") != "finished":
+        raise Fail(f"{task} is not a finished improvement proposal.")
+    if status.get("improve_started"):
+        raise Fail(f"{task} was already started in {status['improve_started']}.")
+    repo = family_repo()
+    if repo is None:
+        raise Fail("This plugin does not run from the family's git repository, so there is nothing to branch from.")
+    slug = slugify(dict(sections((folder / "proposal.md").read_text())).get("Task for the family", "fix").strip()
+                   .splitlines()[0])[:40].strip("-") or "fix"
+    branch, place = f"improve/{slug}", repo.parent / f"{repo.name}-improve-{slug}"
+    if place.exists():
+        raise Fail(f"{place} already exists; remove it or pick another proposal.")
+    result = subprocess.run(["git", "-C", str(repo), "worktree", "add", "-b", branch, str(place), "main"],
+                            capture_output=True, text=True, timeout=60)
+    if result.returncode != 0:
+        raise Fail(f"git worktree add failed: {result.stderr.strip()}")
+    proposal = place / ".family" / "improve" / "proposal.md"
+    proposal.parent.mkdir(parents=True, exist_ok=True)
+    proposal.write_text((folder / "proposal.md").read_text())
+    status["improve_started"] = str(place)
+    save(folder, status)
+    notes = " ".join(status.get("improve", {}).get("notes", []))
+    print(f"family: worktree {place} on {branch} (from main).")
+    print(f"next: tell the human to open a session in {place} and run:")
+    print(f'  /family:mom Build the family improvement in .family/improve/proposal.md (inbox notes: {notes})')
+    return 0
+
+
 def cmd_resume(args) -> int:
     require_gate()
     task = args[0] if args else latest_open("resume")
@@ -708,7 +828,7 @@ def cmd_selftest_check(args) -> int:
 COMMANDS = {
     "init": cmd_init, "new": cmd_new, "route": cmd_route, "brief": cmd_brief, "report": cmd_report,
     "status": cmd_status, "tasks": cmd_status, "stop": cmd_stop, "resume": cmd_resume, "done": cmd_done,
-    "note": cmd_note, "inbox": cmd_inbox,
+    "note": cmd_note, "inbox": cmd_inbox, "improve": cmd_improve,
     "selftest-check": cmd_selftest_check,
 }
 
