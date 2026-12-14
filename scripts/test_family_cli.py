@@ -88,6 +88,15 @@ def review(verdict="approve", findings="- none"):
             f"## Verdict\n{verdict}\n")
 
 
+TOKENS = '{"color": {"$type": "color", "primary": {"$value": "#0d6efd"}}, "spacing": {"md": {"$value": "16px", "$type": "dimension"}}}'
+
+
+def design(mapping="- `color.primary` → `--color-primary`\n- `spacing/md` → `--space-4`",
+           source="- https://www.figma.com/design/abc/File?node-id=1-2&m=dev — the header"):
+    return (f"# Design\n\n## Source\n{source}\n\n## Component tree\n- Header\n\n## States\n- default\n\n"
+            f"## Spacing and layout\n- gap md\n\n## Assets\n- none\n\n## Token mapping\n{mapping}\n\n## For the tester\n- the link\n")
+
+
 def stack_text(fingerprint):
     return f"# Stack\n\nfingerprint: {fingerprint}\n" + "".join(f"\n## {s}\nnone\n" for s in STACK_SECTIONS)
 
@@ -134,6 +143,9 @@ class FamilyCliTest(SignedPluginCase):
                 header.write_text((header.read_text() if header.exists() else "") + "// change\n")
             if role == "planner":
                 (self.root / ".family/stack.md").write_text(stack_text(self.fingerprint()))
+            if role == "designer":
+                (folder / main).write_text(design())
+                (folder / "design" / "tokens.json").write_text(TOKENS)
         (folder / role).mkdir(exist_ok=True)
         (folder / role / "report.md").write_text(
             f"status: {status}\ntoken: {token or self.token}\nfiles: {main if files is None else files}\n---\nsummary\n")
@@ -666,6 +678,45 @@ class FamilyCliTest(SignedPluginCase):
         self.assertIn("closed 1 note", self.family("inbox", "close", note_id))
         self.assertIn("the inbox is empty", self.family("inbox"))
         self.assertIn("not open", self.family("inbox", "close", note_id, ok=False))
+
+    # designer
+    def assert_designer_rejects(self, words, text=None, tokens=TOKENS):
+        task = self.task("designer")
+        self.family("brief", task, "designer", self.token)
+        self.child(task, "designer")
+        folder = self.root / ".family/tasks" / task / "design"
+        if text is not None:
+            (folder / "design.md").write_text(text)
+        if tokens is None:
+            (folder / "tokens.json").unlink()
+        else:
+            (folder / "tokens.json").write_text(tokens)
+        self.assertIn(words, self.family("report", task, "designer", self.token, ok=False))
+
+    def test_a_complete_design_is_accepted(self):
+        task = self.task("designer")
+        brief = self.family("brief", task, "designer", self.token)
+        self.assertIn("## For the designer", brief)
+        self.child(task, "designer")
+        self.assertIn("accepted: designer done", self.family("report", task, "designer", self.token))
+
+    def test_design_without_a_section_is_rejected(self):
+        self.assert_designer_rejects("no section States", design().replace("## States", "## Variants"))
+
+    def test_design_needs_a_figma_node_link(self):
+        self.assert_designer_rejects("no Figma link with a node-id", design(source="- the header"))
+
+    def test_tokens_must_exist_parse_and_be_typed(self):
+        self.assert_designer_rejects("wrote no design/tokens.json", tokens=None)
+
+    def test_tokens_must_parse(self):
+        self.assert_designer_rejects("not valid JSON", tokens="{")
+
+    def test_tokens_need_a_type(self):
+        self.assert_designer_rejects("without a $type: radius.sm", tokens='{"radius": {"sm": {"$value": "4px"}}}')
+
+    def test_every_token_is_mapped(self):
+        self.assert_designer_rejects("does not map spacing.md", design(mapping="- `color.primary` → `--color-primary`"))
 
     # improver
     def proposal(self, note_id, files="- `plugins/family/agents/coder.md`", task="Make the coder name every file."):
