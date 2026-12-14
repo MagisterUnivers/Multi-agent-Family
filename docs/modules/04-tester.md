@@ -45,4 +45,4 @@ docs/modules/04-tester.md                this file
 ## Out of scope
 
 - Writing new tests (the coder writes tests when the plan asks for them)
-- Visual diffing against Figma screens beyond what the tester can see (module 6 adds the screens)
+- Visual diffing against Figma beyond what the tester can see (module 6 gives the tester the Figma links)

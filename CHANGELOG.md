@@ -1,0 +1,17 @@
+# Changelog
+
+> © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission and a permission ID: email andrii.shaposhnikov.dev@gmail.com or [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
+
+## v0.1.0 — the whole family (unreleased until the owner tags it)
+
+The first complete family. Every module of the roadmap is built and unit-tested; the live checks run on real tasks from here on ([the list](docs/modules/08-release.md#live-checks-on-real-data)).
+
+- **Mom** (`/family:mom`): task, route, briefs, bounded fix loops; stays on until stopped; `tasks`, `stop`, `resume`, `done`, `auto`, `inbox`, `improve`, `selftest`.
+- **Planner**: `stack.md` with a fingerprint, `plan.md` with requirements, out of scope, options, decision, steps, files, risks and checks; the run waits for a go after it.
+- **Designer**: Figma Dev Mode through Claude in Chrome, `design.md` and DTCG `tokens.json`, every token mapped.
+- **Coder**: builds the plan in the project's style, never commits; `changes.md` is checked against git.
+- **Tester**: the project's commands, a result for every requirement, `test-report.md` with a verdict.
+- **Reviewer**: fresh review with verified `file:line` findings; the verdict must follow them.
+- **Improver**: proposals from the family inbox; on the owner's yes, a worktree and a PR.
+- **Protection**: signed, machine-bound permissions; a signed integrity manifest; the write guard and the command guard; protected files in the family's own repo.
+- **CI**: `scripts/check.sh` on every pull request into `main` and every push to it, with pinned actions and a signed plugin required.

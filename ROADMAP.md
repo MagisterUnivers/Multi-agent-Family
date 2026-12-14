@@ -32,9 +32,9 @@ Mom creates these files in the target project from the templates in `plugins/fam
     design/
       design.md       ← Designer: screens → components, states, spacing, assets
       tokens.json     ← Designer: tokens in W3C DTCG format ($value/$type)
-      screens/*.png   ← Designer: reference screenshots from Figma (for the Tester)
     changes.md        ← Coder: what changed, where, deviations from the plan
     test-report.md    ← Tester: commands, results, visual comparison
+    proposal.md, inbox.md ← Improver (improvement tasks only): the open inbox notes and the proposal
     review.md         ← Reviewer: file:line findings + verdict approve | changes
     status.json       ← Mom: current stage, round, who is next, permission ID
     <role>/           ← each child's drafts for this task
@@ -46,15 +46,17 @@ Mom creates these files in the target project from the templates in `plugins/fam
 |---|---|---|---|
 | 0 ✓ | **Repo skeleton** | the repo as a plugin marketplace, plugin `family` with stub agents and a stub `/family:mom`, `.family/` templates, `scripts/check.sh`, `CLAUDE.md` | the plugin installs with two commands and `/family:mom selftest` reaches every child |
 | 0b ✓ | **Permission gate** | proprietary license, signed machine-bound permission IDs, signed integrity manifest, gate in Mom and a hook on every `family:*` spawn | the family refuses to start without a valid permission or on a modified copy |
-| 1 | **Mom v0** | `/family:mom` + the `family` CLI: role folders, task folders, routes, fix loops, write guard, session token in every report | a dummy run in a real session goes brief → route → children → clean-up, and children cannot write outside their paths |
-| 2 | **Planner** | agent: detects the stack (`stack.md`), writes `plan.md`, read-only | a plan for a real task needs no manual rewrite |
-| 3 | **Coder** | agent with write access, optionally in a worktree; writes `changes.md`. Mom starts the **family inbox**: every rejected report, fix-loop limit, guard denial and stop with a reason becomes a note there | Mom → Planner → Coder finish a small task end to end; the inbox holds a note for each failure of the run |
-| 4 | **Tester** | agent: lint, type-check, tests, run in the browser; writes `test-report.md` | catches a deliberately planted bug |
-| 5 | **Reviewer** | based on `fresh-code-reviewer` + plan review; verdict in `review.md` | the Reviewer → Coder fix loop works and stops |
-| 5b | **Improver** | agent that reads the family inbox and role incidents, finds what in the family caused them and proposes changes; Mom approves, asks the human, then runs planner → coder → tester → reviewer on the family repo in a worktree and opens a PR | a failure seen in a real run becomes a PR that fixes its cause, and the owner merges it after review |
-| 6 | **Designer** | agent using Claude in Chrome on Figma Dev Mode: `design.md`, `tokens.json`, screenshots | the Coder builds a screen 1:1 with no hardcoded value where a token exists |
-| 7 | **Strict pipeline** | `/family:mom auto <task>`: the same roles and output checks, one go for the whole route (a Workflow script was weighed and dropped, see the module spec) | one command runs the whole path |
-| 8 | **Hooks, CI and release** | guarding writes made through Bash, CI on GitHub, pinned versions | a release installs on another machine and CI guards `main` |
+| 1 ✓ | **Mom v0** | `/family:mom` + the `family` CLI: role folders, task folders, routes, fix loops, write guard, session token in every report | a dummy run in a real session goes brief → route → children → clean-up, and children cannot write outside their paths |
+| 2 ✓ | **Planner** | agent: detects the stack (`stack.md`), writes `plan.md`, read-only | a plan for a real task needs no manual rewrite |
+| 3 ✓ | **Coder** | agent with write access, optionally in a worktree; writes `changes.md`. Mom starts the **family inbox**: every rejected report, fix-loop limit, guard denial and stop with a reason becomes a note there | Mom → Planner → Coder finish a small task end to end; the inbox holds a note for each failure of the run |
+| 4 ✓ | **Tester** | agent: lint, type-check, tests, run in the browser; writes `test-report.md` | catches a deliberately planted bug |
+| 5 ✓ | **Reviewer** | based on `fresh-code-reviewer` + plan review; verdict in `review.md` | the Reviewer → Coder fix loop works and stops |
+| 5b ✓ | **Improver** | agent that reads the family inbox and role incidents, finds what in the family caused them and proposes changes; Mom approves, asks the human, then runs planner → coder → tester → reviewer on the family repo in a worktree and opens a PR | a failure seen in a real run becomes a PR that fixes its cause, and the owner merges it after review |
+| 6 ✓ | **Designer** | agent using Claude in Chrome on Figma Dev Mode: `design.md`, `tokens.json` (Figma links for the Tester instead of saved screenshots) | the Coder builds a screen 1:1 with no hardcoded value where a token exists |
+| 7 ✓ | **Strict pipeline** | `/family:mom auto <task>`: the same roles and output checks, one go for the whole route (a Workflow script was weighed and dropped, see the module spec) | one command runs the whole path |
+| 8 ✓ | **Hooks, CI and release** | guarding writes made through Bash, CI on GitHub, pinned versions | a release installs on another machine and CI guards `main` |
+
+**v0 (2026-12-14):** every module is built and unit-tested; the live checks run on real tasks ([the list](docs/modules/08-release.md#live-checks-on-real-data)).
 
 This order gives a working Mom → Planner → Coder loop soonest. The Improver comes right after the Reviewer: it needs a coder, a tester and a reviewer that really work, and the inbox has been collecting since module 3.
 The Designer can move earlier if it is needed sooner.
