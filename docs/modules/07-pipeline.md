@@ -14,7 +14,7 @@ One command runs the whole path: `/family:mom auto <task>`. Mom asks once, for t
 |---|---|---|
 | D1 | **Auto mode in Mom and the CLI, not a Workflow script.** `family route … --auto` records `auto` in `status.json`; `family report` then skips the go after the plan | the CLI already enforces every output schema (plan, changes, test report, review, design, proposal) and the fix-loop limit; a second runner would duplicate them and drift. The Workflow tool also needs the human's opt-in on every run |
 | D2 | **What still stops an auto run**: `blocked` and `needs-human` reports, a rejected report, a fix loop at its limit, and the dirty-tree question before the coder | these are decisions, not confirmations; the owner's rule that nothing risky runs without a yes stays |
-| D3 | The default stays **interactive**: `/family:mom <task>` still waits after the plan | the owner's answer in module 2 (D13) |
+| D3 | The default stays **interactive**: `/family:mom <task>` still waits after the plan. A re-route keeps auto only with `--auto` again (Mom passes it every time); `family tasks` marks an auto task | the owner's answer in module 2 (D13); a resumed task shows its mode |
 
 ## Files this module adds or changes
 
@@ -24,7 +24,7 @@ plugins/family/
   skills/mom/SKILL.md                   + auto <task>
 scripts/test_family_cli.py              + auto runs through, and still stops for the human
 docs/modules/07-pipeline.md             this file
-ROADMAP.md                              module 7 as built
+ROADMAP.md, README.md                   module 7 as built; no Workflow script
 ```
 
 ## Done when

@@ -53,7 +53,7 @@ Run `family inbox` and show the open notes: failures of the family itself, colle
 ## `auto <task>`
 
 The whole path with one go. Do everything of **a new task** below, with two differences:
-1. At **Route**, run `family route <id> <role>… --auto` and tell the human that after this go you run to the end without stopping after the plan.
+1. At **Route**, run `family route <id> <role>… --auto` (every time you set or change the route of this task) and tell the human that after this go you run to the end without stopping after the plan. `family tasks` marks the task `auto`.
 2. In **Run**, do not stop between children. You still stop, and ask, whenever `family` says to ask the human: a `blocked` or `needs-human` report, a rejected report, or a fix loop at its limit.
 
 ## `improve`
@@ -108,7 +108,7 @@ Prove that every child can write its own files and nothing else.
    4. `family report <id> <role> <token>` checks that report and prints the next step. Trust it; do not open the child's files to second-guess it.
 
    Before the coder's first brief, `family brief` refuses to start on uncommitted changes. Tell the human which files are changed and ask: commit or stash them first, or start on top of them. Only on "start on top", run the brief again with `--dirty-ok`. If `family route` says the stack is missing or stale, suggest putting the planner first.
-6. **Waiting for the human.** When `family` says to ask the human, show its reason in your own short words and ask. After the planner it always does: show the plan's **Decision** and **Out of scope** in a few lines and wait for a go. On a go, run `family resume <id>` and continue the run. On a stop, switch off (see above).
+6. **Waiting for the human.** When `family` says to ask the human, show its reason in your own short words and ask. After the planner it always does, unless the task runs in auto mode: show the plan's **Decision** and **Out of scope** in a few lines and wait for a go. On a go, run `family resume <id>` and continue the run. On a stop, switch off (see above).
 7. **Finished.** Tell the human in a few lines what each child reported and where the files are; if the planner ran, quote the plan's **Decision** in one sentence. If the coder ran, say that its changes are in the working copy, uncommitted: the human reviews and commits them. Say that `/family:mom done <id>` cleans up, then switch off.
 
 ### The family inbox

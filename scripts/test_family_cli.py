@@ -456,6 +456,7 @@ class FamilyCliTest(SignedPluginCase):
     def test_an_auto_route_does_not_stop_after_the_plan(self):
         task = self.task()
         self.assertIn("(auto: no stop after the plan)", self.family("route", task, "planner", "coder", "tester", "--auto"))
+        self.assertIn("next planner  auto", self.family("tasks"))
         out = self.step(task, "planner")
         self.assertIn("next: coder", out)
         self.step(task, "coder")

@@ -774,7 +774,7 @@ def cmd_status(args) -> int:
         route = status.get("route") or []
         step = f"step {min(status.get('step', 0) + 1, len(route))}/{len(route)}" if route else "no route"
         print(f"{task}  {status.get('state')}  {step}  round {status.get('round', 0)}  "
-              f"next {next_role(status) or '-'}  \"{status.get('title', '')}\"")
+              f"next {next_role(status) or '-'}{'  auto' if status.get('auto') else ''}  \"{status.get('title', '')}\"")
         if args:
             print(next_action(task, status))
     return 0
