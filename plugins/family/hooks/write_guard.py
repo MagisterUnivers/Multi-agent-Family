@@ -69,6 +69,9 @@ def decide(event: dict) -> None:
     if not roles.may_write(role, rel):
         raise Denied(f"family write guard: {agent} may not write {rel}. "
                      f"It may write only: {roles.where(role)}. (agent_type={agent})", note=True)
+    if roles.is_family_repo(root) and roles.protected(rel):
+        raise Denied(f"family write guard: {agent} may not write {rel}: in the family's own repo the license, "
+                     f"the protection and its checks are changed only by the owner, by hand. (agent_type={agent})", note=True)
 
 
 def main() -> int:
