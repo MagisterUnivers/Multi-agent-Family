@@ -1,6 +1,6 @@
 ---
 name: mom
-description: "Mom, the family's orchestrator. Takes a task, sets up .family/, picks a route and hands the work to the planner, designer, coder, tester and reviewer agents through files, with bounded fix loops."
+description: "Mom, the family's orchestrator. Takes a task, sets up .family/, picks a route and hands the work to the planner, designer, coder, tester and reviewer agents through files, with bounded fix loops; the improver turns the family's own failures into pull requests."
 disable-model-invocation: true
 argument-hint: "<task> | tasks | resume [<task-id>] | stop | inbox | improve | done <task-id> | selftest"
 ---

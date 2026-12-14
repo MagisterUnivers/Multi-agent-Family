@@ -784,6 +784,7 @@ class FamilyCliTest(SignedPluginCase):
     def test_improve_makes_an_improver_task_with_the_notes(self):
         task, note, out = self.improve()
         self.assertIn("owner: an accepted proposal is built in the family repo", out)
+        self.assertIn("no route question", out)
         self.assertEqual(self.status(task)["route"], ["improver"])
         self.assertIn(note, (self.root / ".family/tasks" / task / "inbox.md").read_text())
         brief = self.family("brief", task, "improver", self.token)
@@ -803,8 +804,19 @@ class FamilyCliTest(SignedPluginCase):
 
     def test_a_proposal_may_not_touch_protected_files(self):
         task, note, _ = self.improve()
-        out = self.propose(task, self.proposal(note, files="- `plugins/family/security/gate.py`"))
-        self.assertIn("changes protected files (plugins/family/security/gate.py)", out)
+        for files in ("- `plugins/family/security/gate.py`", f"- `{self.plugin}/hooks/write_guard.py`", "- `lib/roles.py`",
+                      "- `plugins/family/agents/coder.md` and plugins/family/LICENSE", "- `License`",
+                      "- `plugins/family/agents/coder.md`\n- also hooks/hooks.json"):
+            with self.subTest(files=files):
+                self.assertIn("changes protected files", self.propose(task, self.proposal(note, files=files)))
+                self.family("resume", task)
+
+    def test_a_proposal_needs_a_file_and_may_keep_template_comments(self):
+        task, note, _ = self.improve()
+        self.assertIn("names no file", self.propose(task, self.proposal(note, files="- the coder's prompt")))
+        self.family("resume", task)
+        out = self.propose(task, self.proposal(note, task="<!-- one paragraph -->\nMake the coder name every file."))
+        self.assertIn("accepted: improver done", out)
 
     def test_an_accepted_proposal_asks_the_owner(self):
         task, note, _ = self.improve()
@@ -839,6 +851,27 @@ class FamilyCliTest(SignedPluginCase):
         again = subprocess.run(["python3", str(repo / "plugins/family/bin/family"), "improve", "start", task],
                                cwd=self.root, capture_output=True, text=True, env=self.env())
         self.assertIn("already started", again.stdout + again.stderr)
+
+    def test_a_grantee_draft_carries_no_project(self):
+        self.family("note", f"the coder failed on {self.root}/src/a.ts in this project")
+        task, note, out = self.improve(owner=False)
+        inbox_md = (self.root / ".family/tasks" / task / "inbox.md").read_text()
+        self.assertNotIn(str(self.root), inbox_md)
+        self.assertNotIn("project/", inbox_md)
+        out = self.propose(task, self.proposal(note, task=f"Fix the coder in {self.root.name}."))
+        self.assertIn("names this machine's paths or this project", out)
+
+    def test_the_coder_may_not_change_protected_files_of_the_family_repo(self):
+        (self.root / "LICENSE").write_text("x")
+        (self.root / "plugins/family/security").mkdir(parents=True)
+        (self.root / "plugins/family/security/gate.py").write_text("x")
+        self.commit()
+        task = self.task("coder")
+        self.family("brief", task, "coder", self.token)
+        self.child(task, "coder")
+        (self.root / "plugins/family/security/gate.py").write_text("changed by a script")
+        self.assertIn("protected files of the family repo changed (plugins/family/security/gate.py)",
+                      self.family("report", task, "coder", self.token, ok=False))
 
     def test_a_grantee_gets_an_issue_draft(self):
         task, note, out = self.improve(owner=False)

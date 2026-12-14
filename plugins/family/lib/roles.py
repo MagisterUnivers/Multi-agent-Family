@@ -65,8 +65,12 @@ SEVERITIES = ("bug", "rule", "perf", "leftover", "docs", "scope", "nit")
 PROPOSAL_SECTIONS = ("Notes", "Cause", "Change", "Files", "Test", "Task for the family")
 # Files of the family repo that only the owner changes, by hand: the license, the protection and
 # the checks that enforce it. No family child writes them there, and no proposal may name them.
-PROTECTED = ("LICENSE", "plugins/family/security/", "plugins/family/hooks/", "plugins/family/lib/roles.py",
+PROTECTED = ("LICENSE", "plugins/family/LICENSE", "plugins/family/security/", "plugins/family/hooks/",
+             "plugins/family/lib/roles.py", "plugins/family/lib/inbox.py",  # both run inside the guard
              "scripts/check.sh", "scripts/sign-release.sh", "scripts/issue-permission.sh", ".github/")
+# The plugin's own folders, as a proposal may name them relative to the plugin.
+PLUGIN_PREFIX = "plugins/family/"
+PLUGIN_TOP = ("LICENSE", "security/", "hooks/", "lib/", "bin/", "agents/", "skills/", ".claude-plugin/")
 # Roles that may run shell commands, and what they may run: the commands in stack.md and
 # read-only git. Anything that chains, redirects or substitutes is refused.
 SHELL_ROLES = ("coder", "tester", "reviewer")
@@ -213,6 +217,20 @@ def is_family_repo(root: Path) -> bool:
 
 
 def protected(rel) -> bool:
-    """Whether a path of the family repo is one only the owner changes."""
-    rel = str(PurePosixPath(str(rel)))
-    return any(rel == p.rstrip("/") or (p.endswith("/") and rel.startswith(p)) for p in PROTECTED)
+    """Whether a path of the family repo is one only the owner changes (case ignored: macOS ignores it too)."""
+    rel = str(PurePosixPath(str(rel))).casefold()
+    return any(rel == p.rstrip("/").casefold() or (p.endswith("/") and rel.startswith(p.casefold())) for p in PROTECTED)
+
+
+def repo_path(name: str, plugin_root: str = "") -> str:
+    """A family path as a proposal may write it (absolute, plugin-relative, ./), as a path of the repo."""
+    name = name.strip().strip("`'\"")
+    if plugin_root and name.startswith(plugin_root.rstrip("/") + "/"):
+        name = PLUGIN_PREFIX + name[len(plugin_root.rstrip("/")) + 1:]
+    elif "/" + PLUGIN_PREFIX in name:
+        name = PLUGIN_PREFIX + name.split("/" + PLUGIN_PREFIX, 1)[1]
+    name = name[2:] if name.startswith("./") else name
+    if not name.casefold().startswith(PLUGIN_PREFIX) and name.casefold().startswith(tuple(t.casefold() for t in PLUGIN_TOP)) \
+            and name.casefold() != "license":
+        name = PLUGIN_PREFIX + name
+    return name

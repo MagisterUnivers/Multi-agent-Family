@@ -113,6 +113,8 @@ def next_role(status: dict):
 
 def next_action(task: str, status: dict) -> str:
     state = status.get("state")
+    if state == "briefed" and status.get("route") == ["improver"]:
+        return f"next: improver, no route question (family brief {task} improver <token>, spawn family:improver, family report {task} improver <token>)."
     if state == "finished" and status.get("route") == ["improver"] and not status.get("improve_started"):
         if status.get("improve", {}).get("owner"):
             return (f"next: show the human the proposal ({tasks_dir() / task / 'proposal.md'}): its Cause, Change and "
@@ -431,6 +433,11 @@ def check_changes(folder: Path, top: Path, baseline) -> None:
     if changed is None:
         return  # not a git repo: nothing to compare against
     changed -= set(baseline or [])
+    if roles.is_family_repo(top):
+        # a script the coder may edit can write anywhere when a stack command runs it: catch it here
+        touched = sorted(f for f in changed if roles.protected(f))
+        if touched:
+            raise Fail(f"protected files of the family repo changed ({', '.join(touched)}): only the owner changes them")
     if not changed:
         raise Fail("the coder reported done but changed no project file")
     unnamed = sorted(f for f in changed if not mentions(text, f))
@@ -576,7 +583,7 @@ def family_repo():
     return Path(top) if top and roles.is_family_repo(Path(top)) else None
 
 
-def check_proposal(folder: Path) -> None:
+def check_proposal(folder: Path, status_owner: bool) -> None:
     parts = check_sections("proposal.md", (folder / "proposal.md").read_text(), roles.PROPOSAL_SECTIONS)
     known = set(re.findall(r"N-\d{8}-\d{6}-[0-9a-f]{4}", (folder / "inbox.md").read_text()))
     cited = set(re.findall(r"N-\d{8}-\d{6}-[0-9a-f]{4}", parts["Notes"]))
@@ -585,11 +592,22 @@ def check_proposal(folder: Path) -> None:
     unknown = sorted(cited - known)
     if unknown:
         raise Fail(f"proposal.md cites notes that are not in inbox.md: {', '.join(unknown)}")
-    touched = sorted(p for p in re.findall(r"`([^`\s]+)`", parts["Files"]) if roles.protected(p))
+    files = plain(parts["Files"])
+    named = re.findall(r"`([^`\s]+)`", files)
+    if not named:
+        raise Fail("proposal.md names no file in backticks under Files")
+    # every path-like word counts, in backticks or not: a protected file may not hide outside them
+    words = set(named) | {w.strip("`*,.;:()") for w in files.split() if "/" in w or w.strip("`*,.;:()").casefold() == "license"}
+    touched = sorted(w for w in words if roles.protected(roles.repo_path(w, str(PLUGIN_ROOT))))
     if touched:
         raise Fail(f"proposal.md changes protected files ({', '.join(touched)}): those go to the owner as an issue")
-    if not parts["Task for the family"].strip() or parts["Task for the family"].strip().startswith("<"):
+    task = plain(parts["Task for the family"]).strip()
+    if not task or task.startswith("<"):
         raise Fail("proposal.md has no task for the family")
+    if not status_owner:
+        leaks = [w for w in (str(Path.home()), root().name) if w and w in (folder / "proposal.md").read_text()]
+        if leaks:
+            raise Fail("the issue draft names this machine's paths or this project; describe the family's failure only")
 
 
 def check_report(folder: Path, role: str, token: str, baseline=None) -> dict:
@@ -626,7 +644,7 @@ def check_report(folder: Path, role: str, token: str, baseline=None) -> dict:
     if role == "reviewer" and fields["status"] in ("done", "changes"):
         check_review(folder, fields["status"])
     if role == "improver" and fields["status"] == "done":
-        check_proposal(folder)
+        check_proposal(folder, bool(json.loads((folder / "status.json").read_text()).get("improve", {}).get("owner")))
     fields["files"] = files
     return fields
 
@@ -769,11 +787,18 @@ def cmd_inbox(args) -> int:
     return 0
 
 
-def notes_text(notes: list) -> str:
+def notes_text(notes: list, owner: bool) -> str:
     lines = ["# Family inbox", "", "The open notes, oldest first. Each is a failure of the family itself, seen in a real run.", ""]
     for n in notes:
-        where = "/".join(x for x in (n.get("project"), n.get("task"), n.get("role")) if x)
-        lines.append(f"- {n['id']} · {n['at']} · {n['kind']} · {where or '-'}: {n['detail']}")
+        if owner:
+            where = "/".join(x for x in (n.get("project"), n.get("task"), n.get("role")) if x)
+            detail = n["detail"]
+        else:  # an issue draft leaves this machine: no project, task or path
+            where = n.get("role") or ""
+            detail = re.sub(r"(/[^\s/`]+){2,}", "<path>", n["detail"])
+            for word in (n.get("project"), n.get("task")):
+                detail = detail.replace(word, "<project>") if word else detail
+        lines.append(f"- {n['id']} · {n['at']} · {n['kind']} · {where or '-'}: {detail}")
     return "\n".join(lines) + "\n"
 
 
@@ -792,8 +817,8 @@ def cmd_improve(args) -> int:
         return 0
     task = create_task("Improve the family", fields)
     folder, status = load(task)
-    (folder / "inbox.md").write_text(notes_text(notes))
     owner = fields.get("scope") == "owner"
+    (folder / "inbox.md").write_text(notes_text(notes, owner))
     status.update(route=["improver"], step=0, round=0, state="briefed", waiting=None, rounds_used_up=False,
                   improve={"owner": owner, "notes": [n["id"] for n in notes]})
     (folder / "improver").mkdir(exist_ok=True)
@@ -819,22 +844,28 @@ def improve_start(args) -> int:
     repo = family_repo()
     if repo is None:
         raise Fail("This plugin does not run from the family's git repository, so there is nothing to branch from.")
-    slug = slugify(dict(sections((folder / "proposal.md").read_text())).get("Task for the family", "fix").strip()
-                   .splitlines()[0])[:40].strip("-") or "fix"
+    task_text = plain(dict(sections((folder / "proposal.md").read_text())).get("Task for the family", "")).strip()
+    slug = slugify((task_text.splitlines() or ["fix"])[0])[:40].strip("-") or "fix"
     branch, place = f"improve/{slug}", repo.parent / f"{repo.name}-improve-{slug}"
     if place.exists():
         raise Fail(f"{place} already exists; remove it or pick another proposal.")
-    result = subprocess.run(["git", "-C", str(repo), "worktree", "add", "-b", branch, str(place), "main"],
-                            capture_output=True, text=True, timeout=60)
+    known = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", "origin/main"],
+                           capture_output=True, text=True, timeout=10).returncode == 0
+    base = "origin/main" if known else "main"  # the published main when there is one
+    try:
+        result = subprocess.run(["git", "-C", str(repo), "worktree", "add", "-b", branch, str(place), base],
+                                capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        raise Fail("git worktree add took more than two minutes; check the family repo and try again.")
     if result.returncode != 0:
         raise Fail(f"git worktree add failed: {result.stderr.strip()}")
+    status["improve_started"] = str(place)  # saved first: a retry must not try a second worktree
+    save(folder, status)
     proposal = place / ".family" / "improve" / "proposal.md"
     proposal.parent.mkdir(parents=True, exist_ok=True)
     proposal.write_text((folder / "proposal.md").read_text())
-    status["improve_started"] = str(place)
-    save(folder, status)
     notes = " ".join(status.get("improve", {}).get("notes", []))
-    print(f"family: worktree {place} on {branch} (from main).")
+    print(f"family: worktree {place} on {branch} (from {base}).")
     print(f"next: tell the human to open a session in {place} and run:")
     print(f'  /family:mom Build the family improvement in .family/improve/proposal.md (inbox notes: {notes})')
     return 0

@@ -149,8 +149,11 @@ class WriteGuardTest(SignedPluginCase):
                     "plugins/family/lib/roles.py", "scripts/check.sh", ".github/workflows/check.yml"):
             with self.subTest(path=rel):
                 self.assertDenied("family:coder", self.root / rel, "changed only by the owner")
+        for rel in ("license", "PLUGINS/family/security/gate.py", "plugins/family/LICENSE", "plugins/family/lib/inbox.py"):
+            with self.subTest(path=rel):
+                self.assertDenied("family:coder", self.root / rel, "changed only by the owner")
         self.assertAllowed("family:coder", self.root / "plugins/family/agents/coder.md")
-        self.assertAllowed("family:coder", self.root / "plugins/family/lib/inbox.py")
+        self.assertAllowed("family:coder", self.root / "plugins/family/lib/other.py")
 
     def test_the_same_paths_are_free_in_other_projects(self):
         self.assertAllowed("family:coder", self.root / "LICENSE")
