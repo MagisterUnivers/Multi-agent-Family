@@ -14,7 +14,7 @@ import unittest
 
 from testkit import SignedPluginCase
 
-ROLES = ("planner", "designer", "coder", "tester", "reviewer")
+ROLES = ("planner", "designer", "coder", "tester", "reviewer", "improver")
 TASK = ".family/tasks/2026-12-11-login"
 OWN = {
     "planner": [f"{TASK}/plan.md", ".family/stack.md"],
@@ -22,6 +22,7 @@ OWN = {
     "coder": [f"{TASK}/changes.md", "src/app.ts", "README.md"],
     "tester": [f"{TASK}/test-report.md"],
     "reviewer": [f"{TASK}/review.md"],
+    "improver": [f"{TASK}/proposal.md"],
 }
 
 
@@ -114,6 +115,22 @@ class WriteGuardTest(SignedPluginCase):
         self.assertDenied("family:reviewer", self.root / "src/a.ts")
         notes = [json.loads(line) for line in (self.perm_dir / "inbox/notes.jsonl").read_text().splitlines()]
         self.assertEqual([(n["kind"], n["role"]) for n in notes], [("guard-denial", "coder"), ("guard-denial", "reviewer")])
+
+    # the family's own repo
+    def test_protected_files_of_the_family_repo(self):
+        (self.root / "LICENSE").write_text("x")
+        (self.root / "plugins/family/security").mkdir(parents=True)
+        (self.root / "plugins/family/security/gate.py").write_text("x")
+        for rel in ("LICENSE", "plugins/family/security/gate.py", "plugins/family/hooks/write_guard.py",
+                    "plugins/family/lib/roles.py", "scripts/check.sh", ".github/workflows/check.yml"):
+            with self.subTest(path=rel):
+                self.assertDenied("family:coder", self.root / rel, "changed only by the owner")
+        self.assertAllowed("family:coder", self.root / "plugins/family/agents/coder.md")
+        self.assertAllowed("family:coder", self.root / "plugins/family/lib/inbox.py")
+
+    def test_the_same_paths_are_free_in_other_projects(self):
+        self.assertAllowed("family:coder", self.root / "LICENSE")
+        self.assertAllowed("family:coder", self.root / "scripts/check.sh")
 
     # who the guard ignores
     def test_main_session_writes_anything(self):

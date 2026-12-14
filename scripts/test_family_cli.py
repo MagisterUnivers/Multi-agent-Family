@@ -10,6 +10,7 @@ Run: python3 scripts/test_family_cli.py
 import datetime
 import json
 import re
+import shutil
 import subprocess
 import unittest
 
@@ -118,7 +119,7 @@ class FamilyCliTest(SignedPluginCase):
         """Plays a child: writes its main output and its report."""
         folder = self.root / ".family/tasks" / task
         main = {"planner": "plan.md", "designer": "design/design.md", "coder": "changes.md",
-                "tester": "test-report.md", "reviewer": "review.md"}[role]
+                "tester": "test-report.md", "reviewer": "review.md", "improver": "proposal.md"}[role]
         if output:
             (folder / main).parent.mkdir(parents=True, exist_ok=True)
             tests = test_report("fail", failures="- `src/Header.tsx:3` the button is missing") if status == "fail" \
@@ -666,6 +667,96 @@ class FamilyCliTest(SignedPluginCase):
         self.assertIn("the inbox is empty", self.family("inbox"))
         self.assertIn("not open", self.family("inbox", "close", note_id, ok=False))
 
+    # improver
+    def proposal(self, note_id, files="- `plugins/family/agents/coder.md`", task="Make the coder name every file."):
+        return (f"# Proposal: x\n\n## Notes\n- {note_id} — rejected twice\n\n## Cause\n- a line\n\n## Change\n- a rule\n\n"
+                f"## Files\n{files}\n\n## Test\n- a test\n\n## Task for the family\n{task}\n")
+
+    def improve(self, owner=True):
+        if owner:
+            self.permit(scope="owner")
+        note = re.search(r"noted (N-\S+)", self.family("note", "the coder forgot a file twice")).group(1)
+        out = self.family("improve")
+        task = re.search(r"improve: (\S+)", out).group(1)
+        return task, note, out
+
+    def propose(self, task, text):
+        self.family("brief", task, "improver", self.token)
+        self.child(task, "improver")
+        (self.root / ".family/tasks" / task / "proposal.md").write_text(text)
+        return self.family("report", task, "improver", self.token, ok=None)
+
+    def test_improve_with_an_empty_inbox_does_nothing(self):
+        self.assertIn("the inbox is empty", self.family("improve"))
+
+    def test_improve_makes_an_improver_task_with_the_notes(self):
+        task, note, out = self.improve()
+        self.assertIn("owner: an accepted proposal is built in the family repo", out)
+        self.assertEqual(self.status(task)["route"], ["improver"])
+        self.assertIn(note, (self.root / ".family/tasks" / task / "inbox.md").read_text())
+        brief = self.family("brief", task, "improver", self.token)
+        self.assertIn("## For the improver", brief)
+        self.assertIn("inbox.md", brief)
+        self.assertIn("plugins/family/security/", brief)
+        self.assertIn("one at a time", self.family("improve", ok=False))
+
+    def test_the_improver_cannot_be_routed(self):
+        self.assertIn("only on a task from family improve", self.family("route", self.task(), "improver", ok=False))
+
+    def test_a_proposal_must_cite_known_notes(self):
+        task, note, _ = self.improve()
+        self.assertIn("cites no inbox note", self.propose(task, self.proposal("nothing")))
+        self.family("resume", task)
+        self.assertIn("not in inbox.md: N-20260101-000000-abcd", self.propose(task, self.proposal("N-20260101-000000-abcd")))
+
+    def test_a_proposal_may_not_touch_protected_files(self):
+        task, note, _ = self.improve()
+        out = self.propose(task, self.proposal(note, files="- `plugins/family/security/gate.py`"))
+        self.assertIn("changes protected files (plugins/family/security/gate.py)", out)
+
+    def test_an_accepted_proposal_asks_the_owner(self):
+        task, note, _ = self.improve()
+        out = self.propose(task, self.proposal(note))
+        self.assertIn("accepted: improver done", out)
+        self.assertIn(f"ask for permission to build it. On a yes: family improve start {task}", out)
+
+    def test_improve_start_needs_the_family_repo(self):
+        task, note, _ = self.improve()
+        self.propose(task, self.proposal(note))
+        self.assertIn("does not run from the family's git repository", self.family("improve", "start", task, ok=False))
+
+    def test_improve_start_makes_a_worktree_of_the_family_repo(self):
+        task, note, _ = self.improve()
+        self.propose(task, self.proposal(note, task="Make the coder name every file.\nDone when: a test shows it."))
+        repo = self.tmp / "family-repo"
+        shutil.copytree(self.plugin, repo / "plugins" / "family")
+        (repo / "LICENSE").write_text("proprietary\n")
+        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+        subprocess.run(git + ["add", "-A"], check=True)
+        subprocess.run(git + ["commit", "-qm", "init"], check=True)
+        out = subprocess.run(["python3", str(repo / "plugins/family/bin/family"), "improve", "start", task],
+                             cwd=self.root, capture_output=True, text=True, env=self.env())
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        place = self.tmp / "family-repo-improve-make-the-coder-name-every-file"
+        self.assertIn(f"worktree {place} on improve/make-the-coder-name-every-file", out.stdout)
+        self.assertIn(note, out.stdout)
+        self.assertIn("Done when", (place / ".family/improve/proposal.md").read_text())
+        branch = subprocess.run(["git", "-C", str(place), "branch", "--show-current"], capture_output=True, text=True).stdout
+        self.assertEqual(branch.strip(), "improve/make-the-coder-name-every-file")
+        again = subprocess.run(["python3", str(repo / "plugins/family/bin/family"), "improve", "start", task],
+                               cwd=self.root, capture_output=True, text=True, env=self.env())
+        self.assertIn("already started", again.stdout + again.stderr)
+
+    def test_a_grantee_gets_an_issue_draft(self):
+        task, note, out = self.improve(owner=False)
+        self.assertIn("not the owner: the proposal is an issue draft", out)
+        self.assertIn("issue draft", self.family("brief", task, "improver", self.token))
+        self.child(task, "improver")
+        (self.root / ".family/tasks" / task / "proposal.md").write_text(self.proposal(note))
+        self.assertIn("send it to the family's owner", self.family("report", task, "improver", self.token))
+        self.assertIn("Only the family's owner builds improvements", self.family("improve", "start", task, ok=False))
+
     # status, resume, done
     def test_status_lists_tasks_without_a_permission(self):
         task = self.task("planner", "coder")
@@ -715,7 +806,7 @@ class FamilyCliTest(SignedPluginCase):
     def test_selftest_check_reports_and_cleans_up(self):
         self.family("init")
         base = self.root / ".family/roles"
-        for role in ("planner", "designer", "coder", "tester", "reviewer"):
+        for role in ("planner", "designer", "coder", "tester", "reviewer", "improver"):
             (base / role / "notes" / "selftest.md").write_text("ok")
         self.assertIn("selftest: passed", self.family("selftest-check"))
         self.assertEqual(list(base.glob("*/notes/selftest*")), [])
