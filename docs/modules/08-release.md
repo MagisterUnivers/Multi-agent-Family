@@ -14,7 +14,7 @@ Status: **built; the tag and the branch protection are the owner's** · Branch: 
 |---|---|---|
 | D1 | **CI runs `scripts/check.sh`** on every pull request into `main` and every push to it (`.github/workflows/check.yml`), on Ubuntu with Python 3.12 and the pinned Claude Code CLI for `claude plugin validate` | the same checks as on the owner's machine, so CI and local never disagree |
 | D2 | **Pinned versions**: every action by its commit SHA (the tag as a comment), the Claude Code CLI by its exact version, the runner by its image name | a moved tag or a new release cannot change what CI runs |
-| D3 | **In CI an unsigned plugin fails** (`FAMILY_REQUIRE_SIGNED=1`), not only on `main` | a pull request into `main` is about to become what grantees install |
+| D3 | **In CI an unsigned plugin fails** (`FAMILY_REQUIRE_SIGNED=1`, or a run whose base is `main`), not only on `main`; `check.sh` verifies the signature with `ssh-keygen -Y verify` against `allowed_signers`, so a fresh manifest with a copied or forged `.sig` fails too | a pull request into `main` is about to become what grantees install |
 | D4 | CI gets `contents: read` only and no secrets | it checks; it never signs, publishes or comments |
 | D5 | **The Bash hole** of the roadmap's module 8 was closed in module 3 (the command guard) | the owner's choice to close it as soon as a child had a shell |
 | D6 | **No `version` in `plugin.json` yet**: v0 is a git tag (`v0.1.0`) on `main`; grantees keep installing from `main` and update on every signed merge | the repo rule: no version until the family is stable; the tag marks the release without freezing updates |
@@ -44,8 +44,11 @@ Collected from the module specs; each is checked on a real task and ticked in it
 
 ```
 .github/workflows/check.yml             CI
-scripts/check.sh                        FAMILY_REQUIRE_SIGNED makes a stale manifest fail off main too
+scripts/check.sh                        verifies the owner's signature; FAMILY_REQUIRE_SIGNED=1 or a CI run into main makes a stale or unsigned manifest fail
 CHANGELOG.md                            v0.1.0
-ROADMAP.md, README.md                   v0 built
+ROADMAP.md, README.md, CLAUDE.md        v0 built, six children, CI
+plugin.json, marketplace.json           the improver in the descriptions
+skills/mom/SKILL.md                     the improver in the description
+agents/tester.md, templates/test-report.md, design docs   design/screens dropped: Figma links instead
 docs/modules/08-release.md              this file
 ```

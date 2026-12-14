@@ -58,7 +58,6 @@ Mom creates these files in the target project from the templates in `plugins/fam
 | 2 ✓ | **Planner** | agent: detects the stack (`stack.md`), writes `plan.md`, read-only | a plan for a real task needs no manual rewrite |
 
 This order gives a working Mom → Planner → Coder loop soonest. The Improver comes right after the Reviewer: it needs a coder, a tester and a reviewer that really work, and the inbox has been collecting since module 3.
-The Designer can move earlier if it is needed sooner.
 
 ## Improver in detail (module 5b)
 

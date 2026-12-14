@@ -1,7 +1,8 @@
 # Copyright (c) 2026 Andrii Shaposhnikov (MagisterUnivers). All rights reserved.
 # Use requires his written permission; see LICENSE.
 # Runs scripts/check.sh on every pull request into main and on every push to main.
-# A pull request must carry a signed plugin: grantees install from main.
+# A pull request must carry a plugin signed by the owner (check.sh verifies the signature against
+# security/allowed_signers): grantees install from main.
 name: check
 
 on:
