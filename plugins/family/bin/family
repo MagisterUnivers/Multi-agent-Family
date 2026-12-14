@@ -14,8 +14,9 @@ Usage (run inside the project):
   family route <task> <role>...        the route; Mom shows it and waits for a go
   family brief <task> <role> <token>   the brief for the next child
   family report <task> <role> <token>  checks the child's report, records it, prints the next step
-  family status [<task>]               open tasks
-  family resume [<task>]               continue a task after the human answered (latest open one by default)
+  family status [<task>]               tasks with their id, state and next step (also: family tasks)
+  family stop [<task>]                 the human stopped Mom: pause the task (latest open one by default)
+  family resume [<task>]               continue a paused task, or one waiting for the human after they answered
   family done <task> --yes             deletes the task folder; role memory stays
   family selftest-check                after /family:mom selftest: which writes landed; removes them
 """
@@ -109,6 +110,8 @@ def next_action(task: str, status: dict) -> str:
         return f"next: finished. Tell the human what each child reported; /family:mom done {task} cleans up."
     if state == "waiting-human":
         return f"next: ask the human. {status.get('waiting') or ''}".rstrip()
+    if state == "paused":
+        return f"next: nothing. Paused by the human; /family:mom resume {task} continues."
     if state == "new":
         return f"next: choose the route (family route {task} <role>...)."
     role = next_role(status)
@@ -399,6 +402,9 @@ def cmd_report(args) -> int:
         status["step"] += 1
         if status["step"] >= len(route):
             status["state"] = "finished"
+        elif role == "planner":
+            wait_for_human(status, f"The plan is ready in {folder / 'plan.md'}. Show the human its Decision and "
+                                   f"Out of scope in a few lines and wait for a go before the {next_role(status)}.")
     save(folder, status)
     print(f"accepted: {role} {verdict}")
     print(next_action(task, status))
@@ -427,23 +433,41 @@ def cmd_status(args) -> int:
     for task, status in tasks:
         route = status.get("route") or []
         step = f"step {min(status.get('step', 0) + 1, len(route))}/{len(route)}" if route else "no route"
-        print(f"{task}  {status.get('state')}  {step}  round {status.get('round', 0)}  next {next_role(status) or '-'}")
+        print(f"{task}  {status.get('state')}  {step}  round {status.get('round', 0)}  "
+              f"next {next_role(status) or '-'}  \"{status.get('title', '')}\"")
         if args:
             print(next_action(task, status))
     return 0
 
 
+def latest_open(verb: str) -> str:
+    candidates = [t for t, s in open_tasks() if s.get("state") != "finished"]
+    if not candidates:
+        raise Fail(f"family: no open task to {verb}.")
+    return candidates[-1]
+
+
+def cmd_stop(args) -> int:
+    require_gate()
+    task = args[0] if args else latest_open("stop")
+    folder, status = load(task)
+    if status.get("state") == "finished":
+        raise Fail(f"Task {task} is finished; nothing to stop.")
+    if status.get("state") != "paused":
+        status.update(paused_from=status.get("state"), state="paused")
+        save(folder, status)
+    print(f"family: paused {task}. Back with /family:mom resume {task}; /family:mom tasks lists the tasks.")
+    return 0
+
+
 def cmd_resume(args) -> int:
     require_gate()
-    if args:
-        task = args[0]
-    else:
-        candidates = [t for t, s in open_tasks() if s.get("state") != "finished"]
-        if not candidates:
-            raise Fail("family: no open task to resume.")
-        task = candidates[-1]
+    task = args[0] if args else latest_open("resume")
     folder, status = load(task)
-    if status.get("state") == "waiting-human":
+    if status.get("state") == "paused":
+        status["state"] = status.pop("paused_from", None) or "running"
+        save(folder, status)
+    elif status.get("state") == "waiting-human":
         if status.get("rounds_used_up"):
             status["round"] = 0
         status.update(state="running", waiting=None, rounds_used_up=False)
@@ -484,7 +508,8 @@ def cmd_selftest_check(args) -> int:
 
 COMMANDS = {
     "init": cmd_init, "new": cmd_new, "route": cmd_route, "brief": cmd_brief, "report": cmd_report,
-    "status": cmd_status, "resume": cmd_resume, "done": cmd_done, "selftest-check": cmd_selftest_check,
+    "status": cmd_status, "tasks": cmd_status, "stop": cmd_stop, "resume": cmd_resume, "done": cmd_done,
+    "selftest-check": cmd_selftest_check,
 }
 
 
