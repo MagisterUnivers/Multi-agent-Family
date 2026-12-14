@@ -9,12 +9,56 @@ Run: python3 scripts/test_family_cli.py
 """
 import datetime
 import json
+import re
 import subprocess
 import unittest
 
 from testkit import SignedPluginCase
 
 TODAY = datetime.date.today().isoformat()
+
+PLAN = """# Plan: Add a login button
+
+## Requirements
+- R1 A login button shows in the header
+
+## Out of scope
+- The login page itself
+
+## Options
+### A. Reuse the header's Button
+- Performance: no new code paths
+
+### B. A new LoginButton component
+- Maintainability: one more component
+
+## Decision
+A: the header already has a Button; B adds a component for one use.
+
+## Steps
+1. Add the button to the header — files: `src/Header.tsx` — covers R1
+   Done when: the button renders
+
+## Files
+| File | Change | Step |
+|---|---|---|
+| `src/Header.tsx` | edit | 1 |
+
+## Risks
+- none
+
+## Checks
+| Requirement | Step | How the tester proves it |
+|---|---|---|
+| R1 | 1 | the header shows the button |
+"""
+
+STACK_SECTIONS = ("Runtime and package manager", "Framework", "Language", "Styling", "UI building blocks",
+                  "Commands", "Conventions", "Style policy")
+
+
+def stack_text(fingerprint):
+    return f"# Stack\n\nfingerprint: {fingerprint}\n" + "".join(f"\n## {s}\nnone\n" for s in STACK_SECTIONS)
 
 
 class FamilyCliTest(SignedPluginCase):
@@ -47,10 +91,20 @@ class FamilyCliTest(SignedPluginCase):
                 "tester": "test-report.md", "reviewer": "review.md"}[role]
         if output:
             (folder / main).parent.mkdir(parents=True, exist_ok=True)
-            (folder / main).write_text("placeholder\n")
+            (folder / main).write_text(PLAN if role == "planner" else "placeholder\n")
+            if role == "planner":
+                (self.root / ".family/stack.md").write_text(stack_text(self.fingerprint()))
         (folder / role).mkdir(exist_ok=True)
         (folder / role / "report.md").write_text(
             f"status: {status}\ntoken: {token or self.token}\nfiles: {main if files is None else files}\n---\nsummary\n")
+
+    def fingerprint(self):
+        """The fingerprint the planner's brief asks for, as the CLI computes it."""
+        task = self.family("new", "probe").strip()
+        self.family("route", task, "planner")
+        brief = self.family("brief", task, "planner", self.token)
+        self.family("done", task, "--yes")
+        return re.search(r"fingerprint:? `?([0-9a-z]+)", brief).group(1)
 
     def step(self, task, role, **kw):
         self.family("brief", task, role, self.token)
@@ -128,7 +182,8 @@ class FamilyCliTest(SignedPluginCase):
         self.assertIn(f"Session token: `{self.token}`", brief)
         self.assertIn(f"`{folder / 'brief.md'}`", brief)
         self.assertIn(f"`{folder / 'plan.md'}`", brief)
-        self.assertIn(f"`{folder / 'planner' / 'report.md'}`", brief)
+        self.assertIn("Do not write a report file", brief)
+        self.assertIn("## For the planner", brief)
         self.assertIn("status: done | blocked | needs-human", brief)
         self.assertEqual(self.status(task)["state"], "running")
 
@@ -196,7 +251,7 @@ class FamilyCliTest(SignedPluginCase):
     def test_missing_report_is_rejected(self):
         task = self.task("coder")
         self.family("brief", task, "coder", self.token)
-        self.assertIn("wrote no report", self.family("report", task, "coder", self.token, ok=False))
+        self.assertIn("save the child's final answer there first", self.family("report", task, "coder", self.token, ok=False))
 
     def test_report_may_name_the_roles_memory(self):
         task = self.task("planner")
@@ -241,6 +296,94 @@ class FamilyCliTest(SignedPluginCase):
     def test_a_verdict_without_a_coder_finishes_the_task(self):
         task = self.task("reviewer")
         self.assertIn("finished", self.step(task, "reviewer", status="changes"))
+
+    # planner
+    def planner_brief(self):
+        task = self.task("planner")
+        return task, self.family("brief", task, "planner", self.token)
+
+    def test_planner_brief_asks_for_a_stack_when_there_is_none(self):
+        _, brief = self.planner_brief()
+        self.assertIn("is missing or stale", brief)
+        self.assertIn("fingerprint: none", brief)  # no manifests in an empty repo
+        self.assertIn("templates/plan.md", brief)
+
+    def test_planner_brief_keeps_a_current_stack(self):
+        (self.root / "package.json").write_text('{"name": "app"}')
+        self.family("init")
+        (self.root / ".family/stack.md").write_text(stack_text(self.fingerprint()))
+        _, brief = self.planner_brief()
+        self.assertIn("is current", brief)
+        self.assertIn("do not rewrite it", brief)
+
+    def test_a_changed_manifest_makes_the_stack_stale(self):
+        (self.root / "package.json").write_text('{"name": "app"}')
+        self.family("init")
+        (self.root / ".family/stack.md").write_text(stack_text(self.fingerprint()))
+        (self.root / "package.json").write_text('{"name": "app", "dependencies": {"next": "15"}}')
+        self.assertIn("is missing or stale", self.planner_brief()[1])
+        (self.root / ".family/stack.md").write_text(stack_text(self.fingerprint()))
+        (self.root / "tailwind.config.ts").write_text("export default {}")
+        self.assertIn("is missing or stale", self.planner_brief()[1])
+
+    def test_other_roles_get_no_planner_notes(self):
+        task = self.task("coder")
+        self.assertNotIn("For the planner", self.family("brief", task, "coder", self.token))
+
+    def plan_rejected(self, words, plan=None, stack=None):
+        task = self.task("planner")
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        if plan is not None:
+            (self.root / ".family/tasks" / task / "plan.md").write_text(plan)
+        if stack is not None:
+            (self.root / ".family/stack.md").write_text(stack)
+        out = self.family("report", task, "planner", self.token, ok=False)
+        self.assertIn("rejected", out)
+        self.assertIn(words, out)
+
+    def test_a_complete_plan_is_accepted(self):
+        task = self.task("planner")
+        self.assertIn("accepted: planner done", self.step(task, "planner"))
+
+    def test_a_plan_without_a_section_is_rejected(self):
+        for section in ("Requirements", "Out of scope", "Options", "Decision", "Steps", "Files", "Risks", "Checks"):
+            with self.subTest(section=section):
+                plan = re.sub(rf"^## {section}\n", "## Something else\n", PLAN, flags=re.MULTILINE)
+                self.plan_rejected(f"no section {section}", plan=plan)
+
+    def test_a_plan_with_sections_out_of_order_is_rejected(self):
+        plan = PLAN.replace("## Out of scope\n- The login page itself\n\n", "")
+        plan = plan.replace("## Risks", "## Out of scope\n- The login page itself\n\n## Risks")
+        self.plan_rejected("in this order", plan=plan)
+
+    def test_a_plan_without_requirements_options_decision_or_steps_is_rejected(self):
+        cases = {
+            "no requirement": PLAN.replace("- R1 A login button", "- A login button"),
+            "no option": PLAN.replace("### A. ", "A. ").replace("### B. ", "B. "),
+            "no decision": re.sub(r"## Decision\n.*?\n\n", "## Decision\n\n", PLAN, flags=re.DOTALL),
+            "no numbered step": PLAN.replace("1. Add the button", "- Add the button"),
+        }
+        for words, plan in cases.items():
+            with self.subTest(case=words):
+                self.plan_rejected(words, plan=plan)
+
+    def test_a_stack_with_a_wrong_fingerprint_or_section_is_rejected(self):
+        self.plan_rejected("current fingerprint", stack=stack_text("0123456789abcdef"))
+        self.plan_rejected("no section Commands", stack=stack_text("none").replace("## Commands", "## Scripts"))
+
+    def test_a_missing_stack_is_rejected(self):
+        task = self.task("planner")
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        (self.root / ".family/stack.md").unlink()
+        self.assertIn("no .family/stack.md", self.family("report", task, "planner", self.token, ok=False))
+
+    def test_planner_needs_human_then_resume_briefs_it_again(self):
+        task = self.task("planner", "coder")
+        self.assertIn("ask the human", self.step(task, "planner", status="needs-human", output=False, files="-"))
+        self.family("resume", task)
+        self.assertIn("# Family brief: planner", self.family("brief", task, "planner", self.token))
 
     # status, resume, done
     def test_status_lists_tasks_without_a_permission(self):
