@@ -63,6 +63,18 @@ def root() -> Path:
     return roles.project_root(Path.cwd())
 
 
+STYLE_ROLES = ("coder", "tester", "reviewer")  # the children that write or check code by the styleguide
+RULE_ID = re.compile(r"\bS-[A-Z]+-\d+\b")
+RULE_FILE = re.compile(r"(?i)(CLAUDE\.md|AGENTS\.md|CONTRIBUTING\.md|\.cursor/rules|\.editorconfig|eslint|prettier|"
+                       r"stylelint|biome|tsconfig|ruff|pyproject\.toml|rubocop|golangci|\.family/stack\.md|stack\.md)")
+
+
+def styleguide():
+    """The owner's (or grantee's) own styleguide, outside every repo; None when there is none."""
+    path = gate.permission_dir() / "styleguide" / "styleguide.md"
+    return path if path.is_file() else None
+
+
 def family_dir() -> Path:
     return root() / roles.FAMILY
 
@@ -206,6 +218,19 @@ def check_stack(top: Path) -> None:
 
 def role_notes(role: str, status: dict) -> str:
     """The part of a child's brief that only its role needs."""
+    notes = role_notes_of(role, status)
+    guide = styleguide()
+    if role in STYLE_ROLES and guide:
+        use = {"coder": "write by it; a rule you break on purpose is a deviation in changes.md, with its ID",
+               "tester": "run its Check lines that are a stack.md command or read-only git (`git grep` too); "
+                         "a broken rule goes under Failures with its ID",
+               "reviewer": "a `rule` finding names its rule: the styleguide ID (`S-TS-01`) or the project's rule file"}[role]
+        notes += (f"- Styleguide: `{guide}`: {use}. The project's own rule files (CLAUDE.md, AGENTS.md, lint and "
+                  f"format configs) win over it; a rule it lists under Conflicts is not enforced.\n")
+    return notes
+
+
+def role_notes_of(role: str, status: dict) -> str:
     if role == "designer":
         return (f"\n## For the designer\n\n"
                 f"- Write `design/design.md` from `{TEMPLATES / 'design.md'}` and `design/tokens.json` from `{TEMPLATES / 'tokens.json'}` (W3C DTCG).\n"
@@ -389,6 +414,8 @@ def cmd_brief(args) -> int:
     inputs = [folder / name for name in roles.INPUTS[role] if (folder / name.rstrip("/")).exists()]
     if (role in ("planner", "designer") or role in roles.SHELL_ROLES) and (family_dir() / "stack.md").exists():
         inputs.append(family_dir() / "stack.md")
+    if role in STYLE_ROLES and styleguide():
+        inputs.append(styleguide())
     last = (status.get("history") or [{}])[-1]
     if role == "coder" and last.get("status") in roles.VERDICTS.get(last.get("role"), ()):
         inputs.append(folder / roles.MAIN_OUTPUT[last["role"]])
@@ -544,14 +571,14 @@ def review_findings(body: str) -> list:
     for line in plain(body).splitlines():
         bullet = BULLET_FINDING.match(line)
         if bullet and bullet.group(2).lower() in roles.SEVERITIES:
-            found.append(("-", bullet.group(1).strip("`* "), bullet.group(2).lower()))
+            found.append((line.strip(), bullet.group(1).strip("`* "), bullet.group(2).lower()))
             continue
         if not NUMBERED.match(line):
             continue
         match = FINDING.match(line)
         if not match:
             raise Fail(f"review.md finding '{line.strip()[:60]}' is not `1. file:line — severity — problem — evidence — fix`")
-        found.append((match.group(1), match.group(2).strip("`* "), match.group(3).lower()))
+        found.append((line.strip(), match.group(2).strip("`* "), match.group(3).lower()))
     return found
 
 
@@ -571,6 +598,28 @@ def check_review(folder: Path, status: str) -> None:
         raise Fail("the reviewer asked for changes but review.md has no finding above nit (1. `file:line` — severity — …)")
     if status == "done" and blocking:
         raise Fail(f"the reviewer approved with findings above nit ({', '.join(blocking[:3])}); report changes instead")
+    rules = [(line, where) for line, where, sev in findings if sev == "rule"]
+    uncited = [where for line, where in rules if not RULE_ID.search(line) and not RULE_FILE.search(line.split(where, 1)[-1])]
+    if uncited:
+        raise Fail(f"rule findings must name their rule, a styleguide ID (S-TS-01) or the project's rule file: "
+                   f"{', '.join(uncited[:3])}")
+    note_candidates([line for line, _ in rules if not RULE_ID.search(line)])
+
+
+def note_candidates(lines: list) -> None:
+    """Keep the rules a reviewer found that the styleguide does not have yet, for the owner to promote."""
+    guide = styleguide()
+    if not guide or not lines:
+        return
+    path = guide.parent / "candidates.md"
+    known = path.read_text() if path.is_file() else (
+        "# Candidates\n\nRules a reviewer found that the styleguide does not have yet, one line per sighting. "
+        "The owner promotes them by learning-plan.md.\n\n")
+    today = datetime.date.today().isoformat()
+    new = [f"- {today} · {re.sub(r'^[0-9.)*-]+[ ]*', '', line)}" for line in lines
+           if re.sub(r'^[0-9.)*-]+[ ]*', '', line) not in known]
+    if new:
+        path.write_text(known.rstrip("\n") + "\n" + "\n".join(new) + "\n")
 
 
 def review_target(status: dict) -> str:

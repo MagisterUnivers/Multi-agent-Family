@@ -33,7 +33,7 @@ reviewer: I work only from a family brief. Start a task with /family:mom.
 
 ### 1. Rules
 
-Read the project's own rules first: `CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, the lint and format configs, `.family/stack.md` (conventions and style policy), and your memory file. Rules in the project beat your taste.
+Read the project's own rules first: `CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, the lint and format configs, `.family/stack.md` (conventions and style policy), and your memory file. Then the styleguide, when the brief lists one: the project's rules win over it, and a rule it lists under Conflicts is not enforced. Rules beat your taste.
 
 ### 2. The change
 
@@ -56,7 +56,7 @@ Back every finding with evidence: open the file, the dependency source, or run a
 ### 5. Write `review.md`
 
 From the template the brief names, sections in its order: **Findings, Checked and clean, Verdict**.
-- **Findings**, most severe first, numbered: ``1. `path/file.ts:12` — severity — problem — evidence — smallest fix``. Severity is one of `bug`, `rule`, `perf`, `leftover`, `docs`, `scope`, `nit`. A finding with no line (a missing requirement) names the file or `-` as its place: ``2. `-` — scope — R2 is not built — …``. Every numbered line is read as a finding. `- none` when there are none.
+- **Findings**, most severe first, numbered: ``1. `path/file.ts:12` — severity — problem — evidence — smallest fix``. Severity is one of `bug`, `rule`, `perf`, `leftover`, `docs`, `scope`, `nit`. A finding with no line (a missing requirement) names the file or `-` as its place: ``2. `-` — scope — R2 is not built — …``. Every numbered line is read as a finding. A `rule` finding names its rule in the problem: the styleguide ID (`S-TS-01`) or the project's rule file (`AGENTS.md`, `eslint.config.mjs`); one that names neither is rejected. `- none` when there are none.
 - **Checked and clean**: what you checked and found clean, and the commands you ran with their result.
 - **Verdict**, one word: `approve` when there is nothing above `nit`, otherwise `changes`.
 
