@@ -13,11 +13,11 @@ The reviewer judges the change fresh, like `fresh-code-reviewer`: it does not kn
 | # | Decision | Why |
 |---|---|---|
 | D1 | **The reviewer does not get `changes.md`**, and uses only Requirements, Out of scope and Files from `plan.md` | principle 5: one writes, a fresh one checks. The coder's reasons are not evidence |
-| D2 | The brief says **what to review**: after a coder, the uncommitted change (`git diff HEAD` + untracked, minus the baseline files); on a review-only route, the branch against `origin/HEAD` (or `main`) plus uncommitted changes | the reviewer has read-only git, not `gh`; it needs a concrete diff |
-| D3 | Findings are numbered `1. \`file:line\` — severity — problem — evidence — fix`; severities **bug, rule, perf, leftover, docs, scope, nit** | the CLI can read them, the coder can act on them, and `scope` catches work outside the plan |
+| D2 | The brief says **what to review**: after a coder, the uncommitted change (`git diff HEAD` + untracked, minus the baseline files); on a review-only route, the branch against `origin/HEAD`, else `main` or `master` if it exists, plus uncommitted changes; only the uncommitted change when there is no base or the branch is the base | the reviewer has read-only git, not `gh`; it needs a concrete diff that exists |
+| D3 | Findings are numbered `1. \`file:line\` — severity — problem — evidence — fix`; the place is free text (a range, a file, `-`), any dash works, the severity may be bold; **every numbered line must parse**, or the review is rejected; severities **bug, rule, perf, leftover, docs, scope, nit** | a finding the CLI cannot read must never let an approve through |
 | D4 | **Verdict follows the findings**: `approve` only with nothing above `nit`; `changes` needs at least one finding above `nit`. The CLI rejects a review that breaks this, or uses an unknown severity | a reviewer cannot approve a bug it found, nor send the coder back for nits |
 | D5 | Every finding is **verified** (file, dependency source or a command) before it is reported | the fresh-code-reviewer rule: no finding without evidence |
-| D6 | The tester and the reviewer also get `stack.md` in their brief | they run its commands |
+| D6 | Every child that runs commands (coder, tester, reviewer) gets `stack.md` in its brief | they run its commands |
 
 ## Files this module adds or changes
 
@@ -35,7 +35,9 @@ docs/modules/05-reviewer.md             this file
 
 **Unit tests (run by `check.sh`):**
 - [x] `report` rejects a review without a section, with a verdict that does not match the status, `changes` with only nits, `approve` with a real finding, and an unknown severity; it accepts an approve with nits
-- [x] the reviewer's brief does not list `changes.md` and names the diff to review in both routes
+- [x] findings with a range, no line, bold severity or an en dash are read; an unreadable numbered line is rejected
+- [x] the reviewer's brief does not list `changes.md` and names the diff to review: after a coder, against the remote's head, against a local `master`, and with no base at all
+- [x] a reviewer's `changes` sends `review.md` to the coder; the coder, tester and reviewer get `stack.md`
 
 **Live (v0: checked on real tasks):**
 - [ ] the reviewer → coder fix loop works and stops after two rounds with a question to the human

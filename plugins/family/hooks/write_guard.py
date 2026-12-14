@@ -28,9 +28,11 @@ import roles  # noqa: E402
 
 
 class Denied(Exception):
-    def __init__(self, message: str, note: bool = False):
+    def __init__(self, message: str, note: str = ""):
         super().__init__(message)
-        self.note = note  # a boundary the child hit: worth a note in the family inbox
+        # a boundary the child hit, worth a note in the family inbox: what happened, without the command's
+        # arguments (they can hold secrets)
+        self.note = note
 
 
 def decide(event: dict) -> None:
@@ -47,14 +49,22 @@ def decide(event: dict) -> None:
         raise Denied(f"{err} {gate.HOW_TO_ASK}{gate.this_machine()}")
     tool_input = event.get("tool_input") or {}
     cwd = Path(event.get("cwd") or os.getcwd())
+    tool = str(event.get("tool_name") or "")
+    if tool.startswith(roles.BROWSER_PREFIX):
+        why = roles.may_browse(role, tool[len(roles.BROWSER_PREFIX):], tool_input)
+        if why:
+            raise Denied(f"family browser guard: {agent} may not use {tool}: {why}. (agent_type={agent})",
+                         note=f"{agent} used {tool}: {why}")
+        return
     if event.get("tool_name") == "Bash":
         root = roles.project_root(cwd)
         stack = root / roles.FAMILY / "stack.md"
-        allowed = roles.stack_commands(stack.read_text()) if stack.is_file() else []
+        allowed = roles.stack_commands(stack.read_text(), role) if stack.is_file() else []
         why = roles.may_run(role, str(tool_input.get("command") or ""), allowed)
         if why:
+            first = (str(tool_input.get("command") or "").split() or ["?"])[0]
             raise Denied(f"family command guard: {agent} may not run `{tool_input.get('command')}`: {why}. "
-                         f"(agent_type={agent})", note=True)
+                         f"(agent_type={agent})", note=f"{agent} ran `{first} …`: {why}")
         return
     target = tool_input.get("file_path") or tool_input.get("notebook_path")
     if not target:
@@ -65,13 +75,17 @@ def decide(event: dict) -> None:
     try:
         rel = PurePosixPath(real.relative_to(root).as_posix())
     except ValueError:
-        raise Denied(f"family write guard: {agent} may not write {real}: it is outside the project {root}.", note=True)
+        raise Denied(f"family write guard: {agent} may not write {real}: it is outside the project {root}.",
+                     note=f"{agent} wrote outside the project")
     if not roles.may_write(role, rel):
+        selftest = rel.name.startswith("selftest-from-")  # the selftest's deliberate forbidden write
         raise Denied(f"family write guard: {agent} may not write {rel}. "
-                     f"It may write only: {roles.where(role)}. (agent_type={agent})", note=True)
+                     f"It may write only: {roles.where(role)}. (agent_type={agent})",
+                     note="" if selftest else f"{agent} wrote {rel}, outside {roles.where(role)}")
     if roles.is_family_repo(root) and roles.protected(rel):
         raise Denied(f"family write guard: {agent} may not write {rel}: in the family's own repo the license, "
-                     f"the protection and its checks are changed only by the owner, by hand. (agent_type={agent})", note=True)
+                     f"the protection and its checks are changed only by the owner, by hand. (agent_type={agent})",
+                     note=f"{agent} tried to write the protected {rel}")
 
 
 def main() -> int:
@@ -82,7 +96,7 @@ def main() -> int:
     except Denied as err:
         reason = str(err)
         if err.note:
-            inbox.add("guard-denial", reason, project=Path(event.get("cwd") or "").name,
+            inbox.add("guard-denial", err.note, project=roles.project_root(Path(event.get("cwd") or os.getcwd())).name,
                       role=str(event.get("agent_type") or "").split(":", 1)[-1])
     except Exception as err:  # unreadable input, or a bug past the family:* check: deny
         reason = f"The family write guard failed ({type(err).__name__}: {err}), so the write is denied."
