@@ -64,7 +64,7 @@ Write `.family/stack.md` from the template the brief names, with the exact `fing
 - **Language**: TypeScript or JavaScript, `strict`, path aliases from `tsconfig.json`.
 - **Styling**: Tailwind (v3: a `tailwind.config.*`; v4: `@import "tailwindcss"` and `@theme` in CSS), CSS modules, plain CSS, CSS-in-JS; where tokens and global styles live.
 - **UI building blocks**: component library, icons, fonts, images.
-- **Commands**: the `package.json` scripts, written exactly as they are run (`pnpm lint`, `pnpm exec tsc --noEmit`). A missing one is `none`.
+- **Commands**: the `package.json` scripts, written exactly as they are run, in backticks (`pnpm lint`, `pnpm exec tsc --noEmit`); a short note may follow. A missing one is `none`. The coder, tester and reviewer may run only these commands and read-only git, so list every one they will need.
 - **Conventions**: folder layout, naming, imports, where tests live, workspace packages.
 - **Style policy**: keep the template's text.
 

@@ -7,6 +7,8 @@ Shared by the write guard (hooks/write_guard.py) and the family CLI (bin/family)
 paths a child is told to write and the paths the guard lets it write never drift apart.
 All paths here are relative to the project root, with symlinks and '..' already resolved.
 """
+import re
+import shlex
 import subprocess
 from pathlib import Path, PurePosixPath
 
@@ -49,6 +51,13 @@ STACK_MANIFESTS = ("package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.
                    "pnpm-workspace.yaml", "tsconfig.json")
 STACK_CONFIGS = tuple(f"{tool}.config.{ext}" for tool in ("next", "nuxt", "vite", "astro", "svelte", "tailwind", "postcss")
                       for ext in ("js", "mjs", "cjs", "ts", "mts"))
+# Sections the coder's changes.md must have.
+CHANGES_SECTIONS = ("Steps", "Deviations", "Commands", "For the tester")
+# Roles that may run shell commands, and what they may run: the commands in stack.md and
+# read-only git. Anything that chains, redirects or substitutes is refused.
+SHELL_ROLES = ("coder", "tester", "reviewer")
+SHELL_METACHARS = (";", "&", "|", ">", "<", "`", "$(", "\n", "\r")
+GIT_READ = ("status", "diff", "log", "show", "rev-parse", "ls-files", "blame")
 # Folders no child ever writes, the coder included: git internals and Claude Code's own settings.
 NEVER = (".git", ".claude")
 
@@ -110,3 +119,43 @@ def where(role: str) -> str:
     if role == "coder":
         places.append("project files outside .family/, .git/ and .claude/")
     return ", ".join(places)
+
+
+def stack_commands(stack_text: str) -> list:
+    """The commands of the 'Commands' table in stack.md, without 'none' and empty cells."""
+    found = []
+    section = re.search(r"^## Commands\s*$(.*?)(?=^## |\Z)", stack_text, re.MULTILINE | re.DOTALL)
+    if not section:
+        return found
+    for line in section.group(1).splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 2 or not cells[1] or cells[1].lower().startswith(("none", "command")) or set(cells[1]) <= set("-: "):
+            continue
+        quoted = re.findall(r"`([^`]+)`", cells[1])  # the command, when the cell also explains it
+        found.append((quoted[0] if quoted else cells[1]).strip())
+    return found
+
+
+def may_run(role: str, command: str, allowed: list) -> str:
+    """'' when a family child in this role may run the command; otherwise why it may not."""
+    if role not in SHELL_ROLES:
+        return f"the {role} runs no shell commands"
+    command = (command or "").strip()
+    if not command:
+        return "the command is empty"
+    if any(mark in command for mark in SHELL_METACHARS):
+        return "chaining, pipes, redirection and substitution are not allowed; run one command at a time"
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return "the command cannot be parsed"
+    if words[0] == "git":
+        words = [w for w in words if w != "--no-pager"]
+        if len(words) > 1 and words[1] in GIT_READ and not any(w.startswith("--output") for w in words):
+            return ""
+        return f"git is read-only for family children ({', '.join(GIT_READ)})"
+    for known in allowed:
+        if command == known or command.startswith(known + " "):
+            return ""
+    listed = "; ".join(allowed) if allowed else "none yet: the planner records them in .family/stack.md"
+    return f"only the commands in .family/stack.md may run ({listed}), plus read-only git"

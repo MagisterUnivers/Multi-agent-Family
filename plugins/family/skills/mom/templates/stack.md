@@ -19,7 +19,8 @@ detected: <YYYY-MM-DD>
 <!-- Component library, icons, fonts, image handling. -->
 
 ## Commands
-<!-- Exactly as they are run, from package.json scripts. A missing one is `none`. -->
+<!-- Exactly as they are run, from package.json scripts, in backticks; a note may follow the command. A missing one is `none`.
+     Family children may run only these commands (and read-only git): the command guard reads this table. -->
 | Purpose | Command |
 |---|---|
 | install | |
