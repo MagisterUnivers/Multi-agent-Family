@@ -97,8 +97,8 @@ branch="$(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown
 current_manifest="$(python3 "$PLUGIN/security/gate.py" manifest)"
 if [ -f "$PLUGIN/security/INTEGRITY.sig" ] && [ "$current_manifest" = "$(cat "$PLUGIN/security/INTEGRITY" 2>/dev/null)" ]; then
   pass "integrity manifest matches the plugin"
-elif [ "$branch" = main ]; then
-  fail "integrity manifest is stale on main: run scripts/sign-release.sh"
+elif [ "$branch" = main ] || [ -n "${FAMILY_REQUIRE_SIGNED:-}" ]; then
+  fail "integrity manifest is stale on ${branch} (signed plugin required): run scripts/sign-release.sh"
 else
   echo "  ! integrity manifest is stale (fine on a branch; run scripts/sign-release.sh before merging)"
 fi
