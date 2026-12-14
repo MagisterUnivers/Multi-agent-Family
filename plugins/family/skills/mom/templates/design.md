@@ -1,17 +1,22 @@
 # Design: <screen or component>
 
-<!-- Written by the Designer into design/design.md. Filled in by module 6. -->
-
 ## Source
-<!-- Figma node links read in Dev Mode. -->
+<!-- Every Figma link you read (with node-id), and what each one is. -->
 
 ## Component tree
+<!-- The frame as a tree of components; an existing project component where one fits (from stack.md's UI building blocks). -->
 
 ## States
+<!-- Default, hover, focus, active, disabled, loading, empty, error: what changes in each. -->
 
 ## Spacing and layout
+<!-- Sizes, gaps, padding, alignment, breakpoints: as tokens where Figma uses variables, as exact values otherwise. -->
 
 ## Assets
+<!-- Icons and images: name, size, where it comes from (SVG from the Inspect panel, an existing asset, or "export needed: ask the human"). -->
 
 ## Token mapping
-<!-- Figma variable → project token from stack.md. -->
+<!-- One line per Figma variable used: `figma/name` → `project-token` (from stack.md), or "new: <value>" when the project has none. -->
+
+## For the tester
+<!-- The links to compare the built screen with, and what to look at. -->

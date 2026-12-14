@@ -61,6 +61,8 @@ TEST_SECTIONS = ("Commands", "Requirements", "In the browser", "Failures", "Verd
 # Sections of the reviewer's review.md, and the severities of a finding (only nits allow an approve).
 REVIEW_SECTIONS = ("Findings", "Checked and clean", "Verdict")
 SEVERITIES = ("bug", "rule", "perf", "leftover", "docs", "scope", "nit")
+# Sections of the designer's design/design.md.
+DESIGN_SECTIONS = ("Source", "Component tree", "States", "Spacing and layout", "Assets", "Token mapping", "For the tester")
 # Sections of the improver's proposal.md.
 PROPOSAL_SECTIONS = ("Notes", "Cause", "Change", "Files", "Test", "Task for the family")
 # Files of the family repo that only the owner changes, by hand: the license, the protection and

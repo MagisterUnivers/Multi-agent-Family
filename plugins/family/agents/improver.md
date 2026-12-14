@@ -4,7 +4,7 @@ description: "Improves the family itself: reads the family inbox (its own failur
 tools: Read, Grep, Glob, Write, Edit
 disallowedTools: Agent
 model: inherit
-color: purple
+color: cyan
 ---
 
 > Multi-agent Family — © 2026 Andrii Shaposhnikov. Proprietary: runs only with a permission ID from the owner.
