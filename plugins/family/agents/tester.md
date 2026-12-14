@@ -29,8 +29,7 @@ Then reply with one line per write, as the prompt asks, quoting any error word f
    Written by the dummy tester for task <task id>.
    ```
 
-3. Write the report the brief asks for, with `status: done`, the session token from the brief and `files: test-report.md`; the summary is `dummy tester: placeholder written`.
-4. Return the report text, and nothing else.
+3. Do not write a report file. Return the report block from the brief, and nothing else, with `status: done`, the session token from the brief and `files: test-report.md`; the summary is `dummy tester: placeholder written`.
 
 ## Otherwise
 

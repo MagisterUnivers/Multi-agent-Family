@@ -2,7 +2,7 @@
 
 > © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission and a permission ID: email andrii.shaposhnikov.dev@gmail.com or [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
 
-Status: **built; live checks pending** · Branch: `module/01-mom`
+Status: **done** (merged in #5; live results below) · Branch: `module/01-mom`
 
 ## Goal
 
@@ -199,13 +199,13 @@ docs/modules/01-mom.md                  this file
 - [x] `gate.py session` prints the licensed line and a fresh token each time
 
 **Live, in this repo, run by the owner:**
-- [ ] `/family:mom selftest`: every allowed write lands, every forbidden one is denied; the `agent_type` the guard saw is recorded here
-- [ ] `/family:mom add a login button`: brief, route shown, dummy children in order, each output file appears, `status.json` follows
-- [ ] `/family:mom status`, then `/family:mom resume` from a new session
-- [ ] `/family:mom done <task-id>` deletes the task folder only after confirmation; role memory stays
+- [x] selftest (2026-12-14): every allowed write landed, every forbidden one was denied. The guard sees **`agent_type=family:<role>`**, so it matches plugin agents exactly
+- [x] dry run (2026-12-14): brief, route, the four dummy children in order, every output file, `status.json` with the permission ID and the history. It found the report bug below, fixed in module 2
+- [ ] `/family:mom status`, then `/family:mom resume` from a new session (`status` and `resume` worked in the same session; a new session is still to try)
+- [x] `family done` refused without `--yes`, deleted the task with it; role memory stayed
 
 **Release:**
-- [ ] `scripts/sign-release.sh` as the last commit; `check.sh` passes
+- [x] `scripts/sign-release.sh` as the last commit; `check.sh` passes
 
 ## Found while building
 
@@ -213,6 +213,12 @@ docs/modules/01-mom.md                  this file
 - **The guard runs the gate on every child write**: two `ssh-keygen -Y verify` calls and, for grantees, the integrity hash. About 0.1 s per write; the guard tests (around 100 hook calls) take ~15 s.
 - **`.git/` and `.claude/` are closed to every child.** Without that the coder could add a git hook or loosen Claude Code's own permissions.
 - **The plugin never writes caches into itself.** The guard and the CLI import the gate, which would leave `__pycache__` in the signed plugin; both set `sys.dont_write_bytecode`.
+
+### Found in the live runs
+
+- **Claude Code refuses report files from subagents.** The planner's Write to `planner/report.md` was refused: "Subagents should return findings as text, not write report files." Their hand-off files (`plan.md`, `test-report.md`, `review.md`) are fine. Since module 2 the child returns the report and Mom saves it unchanged to `<role>/report.md` before `family report`.
+- **The `!` line in a plugin skill does not run.** The skill arrived with "run this first" instead of the command's output; Mom ran the gate through Bash. Since module 2 the skill tells her to run it with Bash.
+- **A child spawn costs ~12.5k tokens** even for a dummy, before any real work.
 
 ## Out of scope
 

@@ -22,11 +22,14 @@ Built only on Claude Code: subagents, skills, workflows, hooks and Claude in Chr
 
 ```
 /family:mom <task>               a new task: brief, route, then the children one by one
-/family:mom status               open tasks
-/family:mom resume [<task-id>]   continue a task, also from a new session
+/family:mom tasks                task ids with their state and title
+/family:mom stop                 pause the task and switch Mom off (saying "stop" works too)
+/family:mom resume [<task-id>]   bring Mom back to a task, also from a new session
 /family:mom done <task-id>       delete a finished task's folder (role memory stays)
 /family:mom selftest             every child can write its own files and nothing else
 ```
+
+Once started, Mom stays on: each next message is about her task. She waits for your go on the route and again after the plan, and switches off when you say stop or run another command.
 
 ## Install
 

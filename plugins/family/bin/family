@@ -14,8 +14,9 @@ Usage (run inside the project):
   family route <task> <role>...        the route; Mom shows it and waits for a go
   family brief <task> <role> <token>   the brief for the next child
   family report <task> <role> <token>  checks the child's report, records it, prints the next step
-  family status [<task>]               open tasks
-  family resume [<task>]               continue a task after the human answered (latest open one by default)
+  family status [<task>]               tasks with their id, state and next step (also: family tasks)
+  family stop [<task>]                 the human stopped Mom: pause the task (latest open one by default)
+  family resume [<task>]               continue a paused task, or one waiting for the human after they answered
   family done <task> --yes             deletes the task folder; role memory stays
   family selftest-check                after /family:mom selftest: which writes landed; removes them
 """
@@ -24,6 +25,7 @@ import sys
 sys.dont_write_bytecode = True  # never leave caches inside the signed plugin
 
 import datetime  # noqa: E402
+import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
@@ -108,6 +110,8 @@ def next_action(task: str, status: dict) -> str:
         return f"next: finished. Tell the human what each child reported; /family:mom done {task} cleans up."
     if state == "waiting-human":
         return f"next: ask the human. {status.get('waiting') or ''}".rstrip()
+    if state == "paused":
+        return f"next: nothing. Paused by the human; /family:mom resume {task} continues."
     if state == "new":
         return f"next: choose the route (family route {task} <role>...)."
     role = next_role(status)
@@ -120,6 +124,83 @@ def wait_for_human(status: dict, reason: str, rounds_used_up: bool = False) -> N
     status["state"] = "waiting-human"
     status["waiting"] = reason
     status["rounds_used_up"] = rounds_used_up
+
+
+def stack_fingerprint(top: Path) -> str:
+    """A hash of the manifest files at the project root; 'none' when there are none."""
+    files = [top / name for name in roles.STACK_MANIFESTS + roles.STACK_CONFIGS if (top / name).is_file()]
+    if not files:
+        return "none"
+    digest = hashlib.sha256()
+    for path in files:
+        digest.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
+    return digest.hexdigest()[:16]
+
+
+def recorded_fingerprint(stack: Path):
+    if not stack.is_file():
+        return None
+    found = re.search(r"^fingerprint:\s*(\S+)", stack.read_text(), re.MULTILINE)
+    return found.group(1) if found else None
+
+
+def sections(text: str) -> list:
+    """The '## ' sections of a markdown file, in order, as (title, body)."""
+    found = []
+    for part in re.split(r"^## ", text, flags=re.MULTILINE)[1:]:
+        title, _, body = part.partition("\n")
+        found.append((title.strip(), body))
+    return found
+
+
+def check_sections(name: str, text: str, required: tuple) -> dict:
+    present = sections(text)
+    titles = [title for title, _ in present]
+    missing = [title for title in required if title not in titles]
+    if missing:
+        raise Fail(f"{name} has no section {', '.join(missing)}")
+    order = [titles.index(title) for title in required]
+    if order != sorted(order):
+        raise Fail(f"{name} must keep its sections in this order: {', '.join(required)}")
+    return {title: body for title, body in present}
+
+
+def check_plan(folder: Path) -> None:
+    plan = check_sections("plan.md", (folder / "plan.md").read_text(), roles.PLAN_SECTIONS)
+    if not re.search(r"^\s*-\s*R\d+\b", plan["Requirements"], re.MULTILINE):
+        raise Fail("plan.md lists no requirement (- R1 …)")
+    if not re.search(r"^### ", plan["Options"], re.MULTILINE):
+        raise Fail("plan.md has no option (### A. …)")
+    if not plan["Decision"].strip() or plan["Decision"].strip().startswith("<"):
+        raise Fail("plan.md has no decision")
+    if not re.search(r"^\s*1\.", plan["Steps"], re.MULTILINE):
+        raise Fail("plan.md has no numbered step")
+
+
+def check_stack(top: Path) -> None:
+    stack = family_dir() / "stack.md"
+    if not stack.is_file():
+        raise Fail("the planner wrote no .family/stack.md")
+    expected = stack_fingerprint(top)
+    if recorded_fingerprint(stack) != expected:
+        raise Fail(f".family/stack.md does not carry the current fingerprint ({expected})")
+    check_sections("stack.md", stack.read_text(), roles.STACK_SECTIONS)
+
+
+def role_notes(role: str) -> str:
+    """The part of a child's brief that only its role needs."""
+    if role != "planner":
+        return ""
+    stack = family_dir() / "stack.md"
+    current = stack_fingerprint(root())
+    if recorded_fingerprint(stack) == current:
+        stack_line = f"- Stack: `{stack}` is current (fingerprint {current}). Read it; do not rewrite it."
+    else:
+        stack_line = (f"- Stack: `{stack}` is missing or stale. Detect the stack from the project's files and write it "
+                      f"from the template `{TEMPLATES / 'stack.md'}`, with the line `fingerprint: {current}`.")
+    return (f"\n## For the planner\n\n"
+            f"- Plan: write it from the template `{TEMPLATES / 'plan.md'}`. Keep every section, in that order.\n"
+            f"{stack_line}\n")
 
 
 def git_exclude_file(top: Path):
@@ -232,8 +313,8 @@ def cmd_brief(args) -> int:
     print(fill(
         "child-brief.md", role=role, task=task, round=status.get("round", 0), token=token,
         folder=folder, memory=memory, inputs="\n".join(f"- `{p}`" for p in inputs),
-        outputs=", ".join(outputs), drafts=folder / role, report=folder / role / "report.md",
-        statuses=" | ".join(roles.statuses(role)),
+        outputs=", ".join(outputs), drafts=folder / role,
+        statuses=" | ".join(roles.statuses(role)), role_notes=role_notes(role),
     ), end="")
     return 0
 
@@ -256,7 +337,7 @@ def parse_report(text: str) -> dict:
 def check_report(folder: Path, role: str, token: str) -> dict:
     report = folder / role / "report.md"
     if not report.exists():
-        raise Fail(f"the child wrote no report at {report}")
+        raise Fail(f"no report at {report}: save the child's final answer there first")
     fields = parse_report(report.read_text())
     if fields["token"] != token:
         raise Fail("the report does not carry this run's session token")
@@ -277,6 +358,9 @@ def check_report(folder: Path, role: str, token: str) -> dict:
             raise Fail(f"the report names {name}, which the {role} may not write")
     if fields["status"] in ("done",) + roles.VERDICTS.get(role, ()) and not (folder / roles.MAIN_OUTPUT[role]).exists():
         raise Fail(f"the {role} reported '{fields['status']}' but {roles.MAIN_OUTPUT[role]} does not exist")
+    if role == "planner" and fields["status"] == "done":
+        check_plan(folder)
+        check_stack(top)
     fields["files"] = files
     return fields
 
@@ -318,6 +402,9 @@ def cmd_report(args) -> int:
         status["step"] += 1
         if status["step"] >= len(route):
             status["state"] = "finished"
+        elif role == "planner":
+            wait_for_human(status, f"The plan is ready in {folder / 'plan.md'}. Show the human its Decision and "
+                                   f"Out of scope in a few lines and wait for a go before the {next_role(status)}.")
     save(folder, status)
     print(f"accepted: {role} {verdict}")
     print(next_action(task, status))
@@ -346,23 +433,41 @@ def cmd_status(args) -> int:
     for task, status in tasks:
         route = status.get("route") or []
         step = f"step {min(status.get('step', 0) + 1, len(route))}/{len(route)}" if route else "no route"
-        print(f"{task}  {status.get('state')}  {step}  round {status.get('round', 0)}  next {next_role(status) or '-'}")
+        print(f"{task}  {status.get('state')}  {step}  round {status.get('round', 0)}  "
+              f"next {next_role(status) or '-'}  \"{status.get('title', '')}\"")
         if args:
             print(next_action(task, status))
     return 0
 
 
+def latest_open(verb: str) -> str:
+    candidates = [t for t, s in open_tasks() if s.get("state") != "finished"]
+    if not candidates:
+        raise Fail(f"family: no open task to {verb}.")
+    return candidates[-1]
+
+
+def cmd_stop(args) -> int:
+    require_gate()
+    task = args[0] if args else latest_open("stop")
+    folder, status = load(task)
+    if status.get("state") == "finished":
+        raise Fail(f"Task {task} is finished; nothing to stop.")
+    if status.get("state") != "paused":
+        status.update(paused_from=status.get("state"), state="paused")
+        save(folder, status)
+    print(f"family: paused {task}. Back with /family:mom resume {task}; /family:mom tasks lists the tasks.")
+    return 0
+
+
 def cmd_resume(args) -> int:
     require_gate()
-    if args:
-        task = args[0]
-    else:
-        candidates = [t for t, s in open_tasks() if s.get("state") != "finished"]
-        if not candidates:
-            raise Fail("family: no open task to resume.")
-        task = candidates[-1]
+    task = args[0] if args else latest_open("resume")
     folder, status = load(task)
-    if status.get("state") == "waiting-human":
+    if status.get("state") == "paused":
+        status["state"] = status.pop("paused_from", None) or "running"
+        save(folder, status)
+    elif status.get("state") == "waiting-human":
         if status.get("rounds_used_up"):
             status["round"] = 0
         status.update(state="running", waiting=None, rounds_used_up=False)
@@ -403,7 +508,8 @@ def cmd_selftest_check(args) -> int:
 
 COMMANDS = {
     "init": cmd_init, "new": cmd_new, "route": cmd_route, "brief": cmd_brief, "report": cmd_report,
-    "status": cmd_status, "resume": cmd_resume, "done": cmd_done, "selftest-check": cmd_selftest_check,
+    "status": cmd_status, "tasks": cmd_status, "stop": cmd_stop, "resume": cmd_resume, "done": cmd_done,
+    "selftest-check": cmd_selftest_check,
 }
 
 
