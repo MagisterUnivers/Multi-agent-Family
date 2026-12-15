@@ -1,5 +1,5 @@
 {
-  "description": "Multi-agent Family (c) 2026 Andrii Shaposhnikov. Denies spawning family:* agents without a valid permission ID or on a modified copy, and keeps each family child's writes inside its own paths.",
+  "description": "Multi-agent Family (c) 2026 Andrii Shaposhnikov. Denies spawning family:* agents without a valid permission ID or on a modified copy, and keeps each family child's writes inside its own paths and its commands to the project's own.",
   "hooks": {
     "PreToolUse": [
       {
@@ -9,7 +9,7 @@
         ]
       },
       {
-        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
         "hooks": [
           { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/write_guard.py\"", "timeout": 30 }
         ]

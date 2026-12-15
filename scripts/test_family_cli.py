@@ -57,6 +57,24 @@ STACK_SECTIONS = ("Runtime and package manager", "Framework", "Language", "Styli
                   "Commands", "Conventions", "Style policy")
 
 
+CHANGES = """# Changes
+
+## Steps
+1. Add the button — done
+   - `src/Header.tsx`: the login button
+
+## Deviations
+- none
+
+## Commands
+| Command | Result |
+|---|---|
+
+## For the tester
+- look at the header
+"""
+
+
 def stack_text(fingerprint):
     return f"# Stack\n\nfingerprint: {fingerprint}\n" + "".join(f"\n## {s}\nnone\n" for s in STACK_SECTIONS)
 
@@ -91,7 +109,11 @@ class FamilyCliTest(SignedPluginCase):
                 "tester": "test-report.md", "reviewer": "review.md"}[role]
         if output:
             (folder / main).parent.mkdir(parents=True, exist_ok=True)
-            (folder / main).write_text(PLAN if role == "planner" else "placeholder\n")
+            (folder / main).write_text({"planner": PLAN, "coder": CHANGES}.get(role, "placeholder\n"))
+            if role == "coder":
+                (self.root / "src").mkdir(exist_ok=True)
+                header = self.root / "src" / "Header.tsx"
+                header.write_text((header.read_text() if header.exists() else "") + "// change\n")
             if role == "planner":
                 (self.root / ".family/stack.md").write_text(stack_text(self.fingerprint()))
         (folder / role).mkdir(exist_ok=True)
@@ -437,6 +459,137 @@ class FamilyCliTest(SignedPluginCase):
         self.step(task, "coder")
         self.assertIn("nothing to stop", self.family("stop", task, ok=False))
 
+    # coder
+    def coder_task(self):
+        task = self.task("coder", "tester")
+        self.family("brief", task, "coder", self.token)
+        return task, self.root / ".family/tasks" / task
+
+    def coder_rejected(self, task, words, changes=CHANGES):
+        (self.root / ".family/tasks" / task / "coder").mkdir(exist_ok=True)
+        (self.root / ".family/tasks" / task / "changes.md").write_text(changes)
+        (self.root / ".family/tasks" / task / "coder" / "report.md").write_text(
+            f"status: done\ntoken: {self.token}\nfiles: changes.md\n---\nsummary\n")
+        out = self.family("report", task, "coder", self.token, ok=False)
+        self.assertIn(words, out)
+
+    def test_coder_brief_stops_on_uncommitted_changes(self):
+        (self.root / "notes.txt").write_text("work in progress")
+        task = self.task("coder")
+        out = self.family("brief", task, "coder", self.token, ok=False)
+        self.assertIn("uncommitted changes (notes.txt)", out)
+        self.assertIn("--dirty-ok", out)
+        self.assertIn("# Family brief: coder", self.family("brief", task, "coder", self.token, "--dirty-ok"))
+        self.assertEqual(self.status(task)["baseline"], ["notes.txt"])
+        self.child(task, "coder")
+        self.assertIn("accepted: coder done", self.family("report", task, "coder", self.token))
+
+    def test_coder_brief_has_its_notes(self):
+        task, _ = self.coder_task()
+        brief = self.family("brief", task, "coder", self.token)
+        self.assertIn("## For the coder", brief)
+        self.assertIn("templates/changes.md", brief)
+
+    def test_changes_without_a_section_are_rejected(self):
+        task, _ = self.coder_task()
+        (self.root / "src").mkdir()
+        (self.root / "src/Header.tsx").write_text("x")
+        self.coder_rejected(task, "no section Commands", CHANGES.replace("## Commands", "## Ran"))
+
+    def test_a_changed_file_missing_from_changes_is_rejected(self):
+        task, _ = self.coder_task()
+        (self.root / "src").mkdir()
+        (self.root / "src/Header.tsx").write_text("x")
+        (self.root / "src/Header.tsx.bak").write_text("x")
+        self.coder_rejected(task, "does not name src/Header.tsx.bak")
+
+    def test_a_longer_path_does_not_name_a_changed_file(self):
+        task, _ = self.coder_task()
+        (self.root / "src").mkdir()
+        (self.root / "src/Header.tsx").write_text("x")
+        (self.root / "src/Header").write_text("x")
+        self.coder_rejected(task, "does not name src/Header")
+
+    def test_non_ascii_paths_are_matched(self):
+        task, _ = self.coder_task()
+        (self.root / "src").mkdir()
+        (self.root / "src/Header.tsx").write_text("x")
+        (self.root / "src/шапка.tsx").write_text("x")
+        self.coder_rejected(task, "does not name src/шапка.tsx")
+        self.family("resume", task)
+        (self.root / ".family/tasks" / task / "changes.md").write_text(CHANGES.replace(
+            "## Deviations\n- none", "## Deviations\n- `src/шапка.tsx`: the plan missed it"))
+        self.assertIn("accepted: coder done", self.family("report", task, "coder", self.token))
+
+    def test_done_without_any_change_is_rejected(self):
+        task, _ = self.coder_task()
+        self.coder_rejected(task, "changed no project file")
+
+    def test_a_change_outside_the_plan_needs_a_deviation(self):
+        task = self.task("planner", "coder")
+        self.step(task, "planner")
+        self.family("resume", task)
+        self.family("brief", task, "coder", self.token)
+        (self.root / "src").mkdir()
+        (self.root / "src/Header.tsx").write_text("x")
+        (self.root / "src/Footer.tsx").write_text("x")
+        named = CHANGES + "- also `src/Footer.tsx`\n"
+        self.coder_rejected(task, "src/Footer.tsx changed outside the plan's Files", named)
+        status = self.status(task)
+        self.family("resume", task)
+        ok = CHANGES.replace("## Deviations\n- none", "## Deviations\n- `src/Footer.tsx`: the plan missed the footer link")
+        (self.root / ".family/tasks" / task / "changes.md").write_text(ok)
+        self.assertIn("accepted: coder done", self.family("report", task, "coder", self.token))
+
+    def test_route_without_planner_warns_about_the_stack(self):
+        task = self.task()
+        self.assertIn("put the planner first", self.family("route", task, "coder", "tester"))
+        self.assertNotIn("put the planner first", self.family("route", task, "planner", "coder"))
+
+    # inbox
+    def inbox(self):
+        path = self.perm_dir / "inbox" / "notes.jsonl"
+        return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
+
+    def test_a_rejected_report_lands_in_the_inbox(self):
+        self.rejected(self.task("coder"), "coder", "session token", token="f" * 32)
+        note = self.inbox()[-1]
+        self.assertEqual((note["kind"], note["role"], note["state"], note["project"]), ("rejected-report", "coder", "open", "project"))
+
+    def test_blocked_and_loop_limit_land_in_the_inbox(self):
+        task = self.task("coder", "tester")
+        self.step(task, "coder", status="blocked", output=False, files="-")
+        self.assertEqual(self.inbox()[-1]["kind"], "blocked")
+        self.family("resume", task)
+        self.step(task, "coder")
+        for _ in range(2):
+            self.step(task, "tester", status="fail")
+            self.step(task, "coder")
+        self.step(task, "tester", status="fail")
+        self.assertEqual(self.inbox()[-1]["kind"], "fix-loop-limit")
+
+    def test_stop_with_a_reason_lands_in_the_inbox(self):
+        task = self.task("coder")
+        self.family("stop", task, "--reason", "the plan ignored the design system")
+        note = self.inbox()[-1]
+        self.assertEqual((note["kind"], note["detail"], note["task"]), ("stopped", "the plan ignored the design system", task))
+        self.family("stop", task)
+        self.assertEqual(len(self.inbox()), 1)
+
+    def test_stop_with_an_empty_reason_is_refused(self):
+        task = self.task("coder")
+        self.assertIn("--reason", self.family("stop", task, "--reason", ok=False))
+        self.assertEqual(self.inbox(), [])
+
+    def test_note_inbox_and_close(self):
+        self.assertIn("the inbox is empty", self.family("inbox"))
+        out = self.family("note", "Mom asked twice for the same go")
+        note_id = re.search(r"noted (N-\S+)", out).group(1)
+        self.assertIn(f"{note_id}  human  project  Mom asked twice", self.family("inbox"))
+        self.assertIn("closed 1 note", self.family("inbox", "close", note_id))
+        self.assertIn("the inbox is empty", self.family("inbox"))
+        self.assertIn("not open", self.family("inbox", "close", note_id, ok=False))
+
     # status, resume, done
     def test_status_lists_tasks_without_a_permission(self):
         task = self.task("planner", "coder")
@@ -472,7 +625,7 @@ class FamilyCliTest(SignedPluginCase):
         task = self.task("coder")
         (self.perm_dir / "permission.txt").unlink()
         for args in (["init"], ["new", "x"], ["route", task, "coder"], ["brief", task, "coder", self.token],
-                     ["report", task, "coder", self.token], ["stop", task], ["resume", task], ["done", task, "--yes"], ["selftest-check"]):
+                     ["report", task, "coder", self.token], ["stop", task], ["note", "x"], ["inbox"], ["resume", task], ["done", task, "--yes"], ["selftest-check"]):
             with self.subTest(command=args[0]):
                 self.assertIn("family: blocked.", self.family(*args, ok=False))
         self.assertTrue((self.root / ".family/tasks" / task).exists())

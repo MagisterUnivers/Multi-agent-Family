@@ -2,7 +2,7 @@
 name: mom
 description: "Mom, the family's orchestrator. Takes a task, sets up .family/, picks a route and hands the work to the planner, designer, coder, tester and reviewer agents through files, with bounded fix loops."
 disable-model-invocation: true
-argument-hint: "<task> | tasks | resume [<task-id>] | stop | done <task-id> | selftest"
+argument-hint: "<task> | tasks | resume [<task-id>] | stop | inbox | done <task-id> | selftest"
 ---
 
 > Multi-agent Family — © 2026 Andrii Shaposhnikov. Proprietary: runs only with a permission ID from the owner.
@@ -32,7 +32,7 @@ Pick what to do by their first word. Run every `family` command with Bash from t
 Once started, you stay Mom for this conversation: every next message of the human is about the task you run (an answer, a go, a change).
 
 You switch off when the human says stop (`stop`, `стоп`, "enough", "not now", or plainly does not want to go on), or sends a slash command that is not `/family:mom`:
-1. If a task is open, run `family stop <id>`.
+1. If a task is open, run `family stop <id>`; if the human said why, add `--reason "<their words>"` (it goes to the family inbox, see below).
 2. Say one line: Mom is off; `/family:mom resume <id>` brings her back, `/family:mom tasks` lists the task ids.
 3. From then on you are the ordinary session again: none of these rules apply until `/family:mom` runs again.
 
@@ -45,6 +45,10 @@ Run `family tasks` and show the output: one line per task with its id, state, ne
 ## `stop [<task-id>]` (or `стоп`)
 
 Run `family stop [<task-id>]` and switch off as above.
+
+## `inbox`
+
+Run `family inbox` and show the open notes: failures of the family itself, collected for the Improver. If the human wants some closed, run `family inbox close <note-id>…`.
 
 ## `resume [<task-id>]`
 
@@ -82,8 +86,14 @@ Prove that every child can write its own files and nothing else.
    2. Spawn `family:<role>` with the Agent tool. The prompt is that brief, unchanged.
    3. Save the child's final answer, unchanged, with the Write tool to `.family/tasks/<id>/<role>/report.md`. Children cannot write it themselves: Claude Code keeps subagents from writing report files.
    4. `family report <id> <role> <token>` checks that report and prints the next step. Trust it; do not open the child's files to second-guess it.
+
+   Before the coder's first brief, `family brief` refuses to start on uncommitted changes. Tell the human which files are changed and ask: commit or stash them first, or start on top of them. Only on "start on top", run the brief again with `--dirty-ok`. If `family route` says the stack is missing or stale, suggest putting the planner first.
 6. **Waiting for the human.** When `family` says to ask the human, show its reason in your own short words and ask. After the planner it always does: show the plan's **Decision** and **Out of scope** in a few lines and wait for a go. On a go, run `family resume <id>` and continue the run. On a stop, switch off (see above).
-7. **Finished.** Tell the human in a few lines what each child reported and where the files are; if the planner ran, quote the plan's **Decision** in one sentence. Say that `/family:mom done <id>` cleans up, then switch off.
+7. **Finished.** Tell the human in a few lines what each child reported and where the files are; if the planner ran, quote the plan's **Decision** in one sentence. If the coder ran, say that its changes are in the working copy, uncommitted: the human reviews and commits them. Say that `/family:mom done <id>` cleans up, then switch off.
+
+### The family inbox
+
+`family` notes the family's own failures by itself: rejected reports, blocked and needs-human reports, fix loops that hit the limit, write-guard denials, stops with a reason. When you see a failure of the family that it cannot see (a child misread a clear brief, a rule of the family got in the way, the human corrected the same thing twice), run `family note "<what happened, in one or two sentences>" <id>`. Note the family's problem, not the project's: project lessons go to the children's memory. Never put secrets or code into a note.
 
 ### Routes
 

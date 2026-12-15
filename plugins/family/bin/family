@@ -12,10 +12,14 @@ Usage (run inside the project):
   family init                          role folders, .family/ in git's info/exclude
   family new "<title>"                 a task folder with brief.md and status.json; prints the id
   family route <task> <role>...        the route; Mom shows it and waits for a go
-  family brief <task> <role> <token>   the brief for the next child
+  family brief <task> <role> <token> [--dirty-ok]
+                                       the brief for the next child (--dirty-ok: the human allowed the
+                                       coder to start on uncommitted changes)
   family report <task> <role> <token>  checks the child's report, records it, prints the next step
   family status [<task>]               tasks with their id, state and next step (also: family tasks)
-  family stop [<task>]                 the human stopped Mom: pause the task (latest open one by default)
+  family stop [<task>] [--reason "…"]  the human stopped Mom: pause the task (latest open one by default)
+  family note "<text>" [<task>]        a family-level problem for the Improver's inbox
+  family inbox [close <note-id>...]    the open notes of the family inbox; close marks them done
   family resume [<task>]               continue a paused task, or one waiting for the human after they answered
   family done <task> --yes             deletes the task folder; role memory stays
   family selftest-check                after /family:mom selftest: which writes landed; removes them
@@ -37,6 +41,7 @@ PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(PLUGIN_ROOT / "security"), str(PLUGIN_ROOT / "lib")]
 
 import gate  # noqa: E402
+import inbox  # noqa: E402
 import roles  # noqa: E402
 
 TEMPLATES = PLUGIN_ROOT / "skills" / "mom" / "templates"
@@ -189,6 +194,11 @@ def check_stack(top: Path) -> None:
 
 def role_notes(role: str) -> str:
     """The part of a child's brief that only its role needs."""
+    if role == "coder":
+        return (f"\n## For the coder\n\n"
+                f"- Follow the plan's steps in order; a change outside its Files table is a deviation: say why in changes.md.\n"
+                f"- Write `changes.md` from the template `{TEMPLATES / 'changes.md'}`. Name every file you changed.\n"
+                f"- Run only the commands in `{family_dir() / 'stack.md'}` and read-only git; never commit, stash or switch branches.\n")
     if role != "planner":
         return ""
     stack = family_dir() / "stack.md"
@@ -282,13 +292,39 @@ def cmd_route(args) -> int:
         (folder / role).mkdir(exist_ok=True)
     save(folder, status)
     print(f"route: {' -> '.join(route)}")
+    stack = family_dir() / "stack.md"
+    if "planner" not in route and set(route) & set(roles.SHELL_ROLES) \
+            and recorded_fingerprint(stack) != stack_fingerprint(root()):
+        print("note: .family/stack.md is missing or stale, so the children can run no project commands; "
+              "put the planner first in the route to record them.")
     print(next_action(args[0], status))
     return 0
 
 
+def changed_files(top: Path):
+    """Files changed against HEAD plus untracked ones, outside .family/; None outside git."""
+    try:
+        # -z: real names, not C-quoted ones (non-ASCII paths, quotes, tabs)
+        tracked = subprocess.run(["git", "-C", str(top), "diff", "-z", "--name-only", "HEAD"],
+                                 capture_output=True, text=True, timeout=30)
+        untracked = subprocess.run(["git", "-C", str(top), "ls-files", "-z", "--others", "--exclude-standard"],
+                                   capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if tracked.returncode != 0 or untracked.returncode != 0:
+        # a repo without commits: everything is untracked
+        if untracked.returncode == 0:
+            return {f for f in untracked.stdout.split("\0") if f and not f.startswith(roles.FAMILY + "/")}
+        return None
+    names = set(tracked.stdout.split("\0")) | set(untracked.stdout.split("\0"))
+    return {f for f in names if f and not f.startswith(roles.FAMILY + "/")}
+
+
 def cmd_brief(args) -> int:
+    dirty_ok = "--dirty-ok" in args
+    args = [a for a in args if a != "--dirty-ok"]
     if len(args) != 3:
-        raise Fail("Usage: family brief <task> <role> <token>")
+        raise Fail("Usage: family brief <task> <role> <token> [--dirty-ok]")
     task, role, token = args
     require_gate(token)
     folder, status = load(task)
@@ -296,6 +332,13 @@ def cmd_brief(args) -> int:
         raise Fail(f"Task {task} is {status.get('state')}. {next_action(task, status)}")
     if role != next_role(status):
         raise Fail(f"The next child of {task} is {next_role(status)}, not {role}.")
+    if role == "coder" and "baseline" not in status:
+        dirty = changed_files(root())
+        if dirty and not dirty_ok:
+            raise Fail(f"The project has uncommitted changes ({', '.join(sorted(dirty)[:5])}"
+                       f"{', …' if len(dirty) > 5 else ''}). Ask the human to commit or stash them, "
+                       f"or to allow starting on top of them: family brief {task} coder <token> --dirty-ok")
+        status["baseline"] = sorted(dirty or [])
     status["state"] = "running"
     save(folder, status)
     memory = family_dir() / "roles" / role / "MEMORY.md"
@@ -334,7 +377,40 @@ def parse_report(text: str) -> dict:
     return fields
 
 
-def check_report(folder: Path, role: str, token: str) -> dict:
+def plan_files(folder: Path) -> set:
+    """The paths in backticks in the plan's Files section."""
+    plan = folder / "plan.md"
+    if not plan.is_file():
+        return set()
+    body = dict(sections(plan.read_text())).get("Files", "")
+    return set(re.findall(r"`([^`\s]+)`", body))
+
+
+def mentions(text: str, path: str) -> bool:
+    """Whether text names this exact path (not a longer one that starts with it)."""
+    return re.search(r"(?<![\w./-])" + re.escape(path) + r"(?![\w./-]*\w)", text) is not None
+
+
+def check_changes(folder: Path, top: Path, baseline) -> None:
+    text = (folder / "changes.md").read_text()
+    parts = check_sections("changes.md", text, roles.CHANGES_SECTIONS)
+    changed = changed_files(top)
+    if changed is None:
+        return  # not a git repo: nothing to compare against
+    changed -= set(baseline or [])
+    if not changed:
+        raise Fail("the coder reported done but changed no project file")
+    unnamed = sorted(f for f in changed if not mentions(text, f))
+    if unnamed:
+        raise Fail(f"changes.md does not name {', '.join(unnamed)}")
+    planned = plan_files(folder)
+    if planned:
+        off_plan = sorted(f for f in changed if f not in planned and not mentions(parts["Deviations"], f))
+        if off_plan:
+            raise Fail(f"{', '.join(off_plan)} changed outside the plan's Files without a word in Deviations")
+
+
+def check_report(folder: Path, role: str, token: str, baseline=None) -> dict:
     report = folder / role / "report.md"
     if not report.exists():
         raise Fail(f"no report at {report}: save the child's final answer there first")
@@ -361,6 +437,8 @@ def check_report(folder: Path, role: str, token: str) -> dict:
     if role == "planner" and fields["status"] == "done":
         check_plan(folder)
         check_stack(top)
+    if role == "coder" and fields["status"] == "done":
+        check_changes(folder, top, baseline)
     fields["files"] = files
     return fields
 
@@ -375,8 +453,9 @@ def cmd_report(args) -> int:
         raise Fail(f"No report from {role} is expected for {task} now. {next_action(task, status)}")
     entry = {"role": role, "round": status.get("round", 0), "at": now()}
     try:
-        report = check_report(folder, role, token)
+        report = check_report(folder, role, token, status.get("baseline"))
     except Fail as err:
+        inbox.add("rejected-report", str(err), project=root().name, task=task, role=role)
         entry.update(status="rejected", reason=str(err))
         status["history"].append(entry)
         wait_for_human(status, f"The {role}'s report was rejected: {err}.")
@@ -389,9 +468,12 @@ def cmd_report(args) -> int:
     status["history"].append(entry)
     route = status["route"]
     if verdict in ("blocked", "needs-human"):
+        inbox.add(verdict, report["summary"], project=root().name, task=task, role=role)
         wait_for_human(status, f"The {role} reported {verdict}: {report['summary'][:300]}")
     elif verdict in roles.VERDICTS.get(role, ()) and "coder" in route:
         if status.get("round", 0) >= MAX_ROUNDS:
+            inbox.add("fix-loop-limit", f"{role} still reported '{verdict}' after {MAX_ROUNDS} fix rounds: "
+                      f"{report['summary']}", project=root().name, task=task, role=role)
             status["step"] = route.index("coder")
             wait_for_human(status, f"The {role} reported '{verdict}' after {MAX_ROUNDS} fix rounds; "
                                    "decide whether to continue (family resume) or stop.", rounds_used_up=True)
@@ -448,6 +530,13 @@ def latest_open(verb: str) -> str:
 
 
 def cmd_stop(args) -> int:
+    reason = ""
+    if "--reason" in args:
+        at = args.index("--reason")
+        reason = " ".join(args[at + 1:at + 2]).strip()
+        if not reason:
+            raise Fail('Usage: family stop [<task>] --reason "<why>"')
+        args = args[:at] + args[at + 2:]
     require_gate()
     task = args[0] if args else latest_open("stop")
     folder, status = load(task)
@@ -456,7 +545,39 @@ def cmd_stop(args) -> int:
     if status.get("state") != "paused":
         status.update(paused_from=status.get("state"), state="paused")
         save(folder, status)
+    if reason:
+        inbox.add("stopped", reason, project=root().name, task=task, role=next_role(status) or "")
     print(f"family: paused {task}. Back with /family:mom resume {task}; /family:mom tasks lists the tasks.")
+    return 0
+
+
+def cmd_note(args) -> int:
+    if not args or not args[0].strip() or len(args) > 2:
+        raise Fail('Usage: family note "<text>" [<task>]')
+    require_gate()
+    note = inbox.add("human", args[0], project=root().name, task=args[1] if len(args) > 1 else "")
+    print(f"family: noted {note} in {inbox.notes_file()}")
+    return 0
+
+
+def cmd_inbox(args) -> int:
+    require_gate()
+    if args[:1] == ["close"]:
+        if len(args) < 2:
+            raise Fail("Usage: family inbox close <note-id>...")
+        found = inbox.close(args[1:])
+        missing = sorted(set(args[1:]) - set(found))
+        print(f"family: closed {len(found)} note(s)" + (f"; not open: {', '.join(missing)}" if missing else ""))
+        return 0 if not missing else 1
+    if args:
+        raise Fail("Usage: family inbox [close <note-id>...]")
+    notes = [n for n in inbox.read() if n.get("state") == "open"]
+    if not notes:
+        print("family: the inbox is empty")
+        return 0
+    for n in notes:
+        where = "/".join(x for x in (n.get("project"), n.get("task"), n.get("role")) if x)
+        print(f"{n['id']}  {n['kind']}  {where}  {n['detail']}")
     return 0
 
 
@@ -509,6 +630,7 @@ def cmd_selftest_check(args) -> int:
 COMMANDS = {
     "init": cmd_init, "new": cmd_new, "route": cmd_route, "brief": cmd_brief, "report": cmd_report,
     "status": cmd_status, "tasks": cmd_status, "stop": cmd_stop, "resume": cmd_resume, "done": cmd_done,
+    "note": cmd_note, "inbox": cmd_inbox,
     "selftest-check": cmd_selftest_check,
 }
 

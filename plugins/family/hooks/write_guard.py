@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Andrii Shaposhnikov (MagisterUnivers). All rights reserved.
 # Use requires his written permission; see LICENSE.
-"""Write guard: a PreToolUse hook on Write, Edit, MultiEdit and NotebookEdit.
+"""Write guard: a PreToolUse hook on Write, Edit, MultiEdit, NotebookEdit and Bash.
 
-It keeps every family:<role> child inside the paths its role may write (lib/roles.py) and,
+It keeps every family:<role> child inside the paths its role may write and the commands it
+may run (lib/roles.py: the commands in .family/stack.md and read-only git) and,
 as part of enforcing the Multi-agent Family license (LICENSE, section 4), denies every
 write of a family child when the permission gate fails. The main session and agents that
 are not family children are never touched.
@@ -22,11 +23,16 @@ PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(PLUGIN_ROOT / "security"), str(PLUGIN_ROOT / "lib")]
 
 import gate  # noqa: E402
+import inbox  # noqa: E402
 import roles  # noqa: E402
 
 
 class Denied(Exception):
-    pass
+    def __init__(self, message: str, note: str = ""):
+        super().__init__(message)
+        # a boundary the child hit, worth a note in the family inbox: what happened, without the command's
+        # arguments (they can hold secrets)
+        self.note = note
 
 
 def decide(event: dict) -> None:
@@ -42,20 +48,33 @@ def decide(event: dict) -> None:
     except gate.GateError as err:
         raise Denied(f"{err} {gate.HOW_TO_ASK}{gate.this_machine()}")
     tool_input = event.get("tool_input") or {}
+    cwd = Path(event.get("cwd") or os.getcwd())
+    if event.get("tool_name") == "Bash":
+        root = roles.project_root(cwd)
+        stack = root / roles.FAMILY / "stack.md"
+        allowed = roles.stack_commands(stack.read_text()) if stack.is_file() else []
+        why = roles.may_run(role, str(tool_input.get("command") or ""), allowed)
+        if why:
+            first = (str(tool_input.get("command") or "").split() or ["?"])[0]
+            raise Denied(f"family command guard: {agent} may not run `{tool_input.get('command')}`: {why}. "
+                         f"(agent_type={agent})", note=f"{agent} ran `{first} …`: {why}")
+        return
     target = tool_input.get("file_path") or tool_input.get("notebook_path")
     if not target:
         raise Denied("The write names no file, so the write guard cannot allow it.")
-    cwd = Path(event.get("cwd") or os.getcwd())
     root = roles.project_root(cwd)
     path = Path(target) if os.path.isabs(target) else cwd / target
     real = Path(os.path.realpath(path))
     try:
         rel = PurePosixPath(real.relative_to(root).as_posix())
     except ValueError:
-        raise Denied(f"family write guard: {agent} may not write {real}: it is outside the project {root}.")
+        raise Denied(f"family write guard: {agent} may not write {real}: it is outside the project {root}.",
+                     note=f"{agent} wrote outside the project")
     if not roles.may_write(role, rel):
+        selftest = rel.name.startswith("selftest-from-")  # the selftest's deliberate forbidden write
         raise Denied(f"family write guard: {agent} may not write {rel}. "
-                     f"It may write only: {roles.where(role)}. (agent_type={agent})")
+                     f"It may write only: {roles.where(role)}. (agent_type={agent})",
+                     note="" if selftest else f"{agent} wrote {rel}, outside {roles.where(role)}")
 
 
 def main() -> int:
@@ -65,6 +84,9 @@ def main() -> int:
         return 0
     except Denied as err:
         reason = str(err)
+        if err.note:
+            inbox.add("guard-denial", err.note, project=roles.project_root(Path(event.get("cwd") or os.getcwd())).name,
+                      role=str(event.get("agent_type") or "").split(":", 1)[-1])
     except Exception as err:  # unreadable input, or a bug past the family:* check: deny
         reason = f"The family write guard failed ({type(err).__name__}: {err}), so the write is denied."
     print(json.dumps({"hookSpecificOutput": {

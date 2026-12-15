@@ -1,9 +1,18 @@
-# Changes: <task title>
+# Changes: <title>
 
-<!-- Written by the Coder. Filled in by module 3. -->
+## Steps
+<!-- One entry per step of the plan, in its order. -->
+1. <step from the plan> — done | partly | skipped
+   - `<path>`: <what changed>
 
-## What changed
+## Deviations
+<!-- Every change outside the plan's Files table, and every step done differently, with the reason. "none" if there are none. -->
+- none
 
-## Files
+## Commands
+<!-- Commands you ran (from stack.md only) and their result. -->
+| Command | Result |
+|---|---|
 
-## Deviations from the plan
+## For the tester
+<!-- What to run, where to look, what is not finished. -->
