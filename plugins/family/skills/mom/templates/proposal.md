@@ -1,7 +1,7 @@
 # Proposal: <one line: what the family will do better>
 
 ## Notes
-<!-- The inbox notes this acts on, by id, and what they show together. -->
+<!-- The inbox notes this acts on, by id, and what they show together; a trace finding as `traces.md:` and its line. -->
 - N-… — <what happened>
 
 ## Cause
