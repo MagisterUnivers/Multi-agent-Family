@@ -3,7 +3,7 @@
 > © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission and a permission ID: email andrii.shaposhnikov.dev@gmail.com or [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
 
 The family: **Mom** (orchestrator) → Planner → Designer → Coder → Tester → Reviewer, and the **Improver**, who turns the family's own failures into improvements of the family.
-Built only on Claude Code: subagents, skills, workflows, hooks and Claude in Chrome, shipped as one plugin (`family`). No Cursor, no paid MCP servers.
+Built only on Claude Code: subagents, skills, hooks and Claude in Chrome, shipped as one plugin (`family`). No Cursor, no paid MCP servers.
 There is no Architect yet; the Coder covers that role.
 
 ## Principles (from Anthropic's and the community's practice)
@@ -53,7 +53,7 @@ Mom creates these files in the target project from the templates in `plugins/fam
 | 5 | **Reviewer** | based on `fresh-code-reviewer`, checked against the plan's requirements and scope; verdict in `review.md` | the Reviewer → Coder fix loop works and stops |
 | 5b | **Improver** | agent that reads the family inbox, finds what in the family caused them and proposes changes; Mom approves, asks the human, then runs planner → coder → tester → reviewer on the family repo in a worktree and opens a PR | a failure seen in a real run becomes a PR that fixes its cause, and the owner merges it after review |
 | 6 | **Designer** | agent using Claude in Chrome on Figma Dev Mode: `design.md`, `tokens.json`, screenshots | the Coder builds a screen 1:1 with no hardcoded value where a token exists |
-| 7 | **Strict pipeline** | workflow script with the same roles and output schemas | one command runs the whole path |
+| 7 | **Strict pipeline** | `/family:mom auto <task>`: the same roles and output checks, one go for the whole route (a Workflow script was weighed and dropped, see the module spec) | one command runs the whole path |
 | 8 | **Hooks, CI and release** | guarding writes made through Bash, CI on GitHub, pinned versions | a release installs on another machine and CI guards `main` |
 
 This order gives a working Mom → Planner → Coder loop soonest. The Improver comes right after the Reviewer: it needs a coder, a tester and a reviewer that really work, and the inbox has been collecting since module 3.

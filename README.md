@@ -15,7 +15,7 @@ A family of Claude Code agents that build front-end features together.
 | `family:improver` | reads the family's own failures and proposes one fix to the family | no |
 
 Children never talk to each other. They hand work over through files in `.family/tasks/<task-id>/` in the target project, and each role keeps its own memory in `.family/roles/<role>/`. A hook stops a child from writing anywhere else, and lets it run only the project's own commands and read-only git (a guard, not a sandbox: those commands run the project's code).
-Built only on Claude Code: subagents, skills, workflows, hooks and Claude in Chrome.
+Built only on Claude Code: subagents, skills, hooks and Claude in Chrome.
 
 > **Status:** module 6. Every child is real; the live checks run on real tasks. See [`ROADMAP.md`](ROADMAP.md).
 
@@ -23,6 +23,7 @@ Built only on Claude Code: subagents, skills, workflows, hooks and Claude in Chr
 
 ```
 /family:mom <task>               a new task: brief, route, then the children one by one
+/family:mom auto <task>          the same, with one go for the whole route (no stop after the plan)
 /family:mom tasks                task ids with their state and title
 /family:mom stop                 pause the task and switch Mom off (saying "stop" works too)
 /family:mom resume [<task-id>]   bring Mom back to a task, also from a new session

@@ -453,6 +453,20 @@ class FamilyCliTest(SignedPluginCase):
         self.assertIn("next: coder", self.family("resume", task))
         self.assertIn("# Family brief: coder", self.family("brief", task, "coder", self.token))
 
+    def test_an_auto_route_does_not_stop_after_the_plan(self):
+        task = self.task()
+        self.assertIn("(auto: no stop after the plan)", self.family("route", task, "planner", "coder", "tester", "--auto"))
+        self.assertIn("next planner  auto", self.family("tasks"))
+        out = self.step(task, "planner")
+        self.assertIn("next: coder", out)
+        self.step(task, "coder")
+        self.assertIn("finished", self.step(task, "tester"))
+
+    def test_an_auto_route_still_stops_for_the_human(self):
+        task = self.task()
+        self.family("route", task, "planner", "coder", "--auto")
+        self.assertIn("ask the human", self.step(task, "planner", status="needs-human", output=False, files="-"))
+
     def test_a_plan_only_route_just_finishes(self):
         self.assertIn("next: finished", self.step(self.task("planner"), "planner"))
 
