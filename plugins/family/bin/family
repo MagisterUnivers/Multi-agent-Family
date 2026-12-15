@@ -199,6 +199,11 @@ def role_notes(role: str) -> str:
                 f"- Follow the plan's steps in order; a change outside its Files table is a deviation: say why in changes.md.\n"
                 f"- Write `changes.md` from the template `{TEMPLATES / 'changes.md'}`. Name every file you changed.\n"
                 f"- Run only the commands in `{family_dir() / 'stack.md'}` and read-only git; never commit, stash or switch branches.\n")
+    if role == "tester":
+        return (f"\n## For the tester\n\n"
+                f"- Write `test-report.md` from the template `{TEMPLATES / 'test-report.md'}`: every requirement of the plan gets a result.\n"
+                f"- `status: done` means the Verdict is `pass`; report `status: fail` with the failures when anything fails.\n"
+                f"- Run only the commands in `{family_dir() / 'stack.md'}` and read-only git, never in a write mode (`--fix`, `--write`, `-u`).\n")
     if role != "planner":
         return ""
     stack = family_dir() / "stack.md"
@@ -410,6 +415,68 @@ def check_changes(folder: Path, top: Path, baseline) -> None:
             raise Fail(f"{', '.join(off_plan)} changed outside the plan's Files without a word in Deviations")
 
 
+def plain(body: str) -> str:
+    return re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
+
+
+def verdict_word(body: str) -> str:
+    """The verdict word of a section: its first word, lower case, without markup or a 'Verdict:' label."""
+    words = re.findall(r"[a-z]+", plain(body).lower())
+    if words[:1] == ["verdict"]:
+        words = words[1:]
+    return words[0] if words else ""
+
+
+def lists_a_failure(body: str) -> bool:
+    """Whether a Failures section names something concrete for the coder."""
+    text = " ".join(plain(body).split()).strip(" -*—–.")
+    if not text or re.fullmatch(r"(?i)(none|n/?a|no|nothing|no failures?|-)", text):
+        return False
+    return "`" in text or re.search(r"\S+:\d+", text) is not None or len(text.split()) >= 3
+
+
+REQUIREMENT_LINE = re.compile(r"^\s*(?:[-*]|\d+\.)\s*\**(R\d+)\b\**(.*)$", re.MULTILINE)
+
+
+def plan_requirements(folder: Path) -> list:
+    plan = folder / "plan.md"
+    if not plan.is_file():
+        return []
+    body = dict(sections(plan.read_text())).get("Requirements", "")
+    return list(dict.fromkeys(r for r, _ in REQUIREMENT_LINE.findall(body)))
+
+
+def requirement_results(body: str) -> dict:
+    """The result the test report gives each requirement: pass, fail or not checked (first line wins)."""
+    results = {}
+    for req, rest in REQUIREMENT_LINE.findall(plain(body)):
+        found = re.search(r"\b(pass|fail|not checked)\b", rest.lower())
+        if req not in results and found and not re.search(r"<[^>]+>", rest):
+            results[req] = found.group(1)
+    return results
+
+
+def check_test_report(folder: Path, status: str) -> None:
+    parts = check_sections("test-report.md", (folder / "test-report.md").read_text(), roles.TEST_SECTIONS)
+    expected = "fail" if status == "fail" else "pass"
+    found = verdict_word(parts["Verdict"])
+    if found != expected:
+        raise Fail(f"the tester reported '{status}' but test-report.md's Verdict says '{found or 'nothing'}'"
+                   f" (expected '{expected}')")
+    results = requirement_results(parts["Requirements"])
+    missing = [r for r in plan_requirements(folder) if r not in results]
+    if missing:
+        raise Fail(f"test-report.md gives no result (pass, fail or not checked) for {', '.join(missing)}")
+    if status == "fail" and not lists_a_failure(parts["Failures"]):
+        raise Fail("the tester reported fail but lists no failure for the coder")
+    if status == "done":
+        failed = [r for r, result in results.items() if result == "fail"]
+        if failed:
+            raise Fail(f"the tester reported pass but {', '.join(failed)} failed")
+        if lists_a_failure(parts["Failures"]):
+            raise Fail("the tester reported pass but lists failures")
+
+
 def check_report(folder: Path, role: str, token: str, baseline=None) -> dict:
     report = folder / role / "report.md"
     if not report.exists():
@@ -439,6 +506,8 @@ def check_report(folder: Path, role: str, token: str, baseline=None) -> dict:
         check_stack(top)
     if role == "coder" and fields["status"] == "done":
         check_changes(folder, top, baseline)
+    if role == "tester" and fields["status"] in ("done", "fail"):
+        check_test_report(folder, fields["status"])
     fields["files"] = files
     return fields
 

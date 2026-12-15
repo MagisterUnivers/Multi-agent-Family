@@ -83,6 +83,23 @@ class WriteGuardTest(SignedPluginCase):
             with self.subTest(command=command):
                 self.assertIn("one command at a time", self.run_cmd("family:coder", command))
 
+    def test_checking_roles_cannot_use_write_flags(self):
+        self.stack(("install", "`pnpm install`"), ("dev", "`pnpm dev`"), ("lint", "`pnpm -w run lint`"),
+                   ("test", "`pnpm test`"))
+        for role in ("tester", "reviewer"):
+            for command in ("pnpm -w run lint --fix", "pnpm test -u", "pnpm test -uw", "pnpm -w run lint --fix=true",
+                            "pnpm test --update-snapshots=all", "pnpm test --updateSnapshot=true", "pnpm test -- -u",
+                            "pnpm -w run lint --apply"):
+                with self.subTest(role=role, command=command):
+                    self.assertIn("only checks", self.run_cmd(f"family:{role}", command))
+            for command in ("pnpm install", "pnpm dev"):
+                with self.subTest(role=role, command=command):
+                    self.assertIn("only the commands", self.run_cmd(f"family:{role}", command))
+            self.assertIsNone(self.run_cmd(f"family:{role}", "pnpm -w run lint"))
+            self.assertIsNone(self.run_cmd(f"family:{role}", "pnpm test src/a.test.ts -t login"))
+        self.assertIsNone(self.run_cmd("family:coder", "pnpm -w run lint --fix"))
+        self.assertIsNone(self.run_cmd("family:coder", "pnpm install"))
+
     def test_git_is_read_only(self):
         for command in ("git commit -m x", "git push", "git checkout main", "git stash", "git diff --output=/tmp/x", "git"):
             with self.subTest(command=command):
