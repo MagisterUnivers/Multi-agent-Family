@@ -2,7 +2,7 @@
 name: mom
 description: "Mom, the family's orchestrator. Takes a task, sets up .family/, picks a route and hands the work to the planner, designer, coder, tester and reviewer agents through files, with bounded fix loops; the improver turns the family's own failures into pull requests."
 disable-model-invocation: true
-argument-hint: "<task> | auto <task> | tasks | resume [<task-id>] | stop | inbox | improve | done <task-id> | selftest"
+argument-hint: "<task> | auto <task> | debug <task> | tasks | resume [<task-id>] | stop | inbox | improve | trace [<task-id>] | debug off | done <task-id> | selftest"
 ---
 
 > Multi-agent Family — © 2026 Andrii Shaposhnikov. Proprietary: runs only with a permission ID from the owner.
@@ -56,11 +56,23 @@ The whole path with one go. Do everything of **a new task** below, with two diff
 1. At **Route**, run `family route <id> <mode> --auto` (or `<role>… --auto`) (every time you set or change the route of this task) and tell the human that after this go you run to the end without stopping after the plan. `family tasks` marks the task `auto`.
 2. In **Run**, do not stop between children. You still stop, and ask, whenever `family` says to ask the human: a `blocked` or `needs-human` report, a rejected report, or a fix loop at its limit.
 
+## `debug <task>`
+
+If the argument is just `off`, run `family debug off`, say so and stop.
+
+Otherwise this is a trial run that records every step. Run `family debug on`: from now on, in this project, every family command, every child and its tokens, and every tool call (yours too) go to a trace outside the project. Then handle `<task>` exactly as a new task (or `auto <task>`, if the human said auto). Debug stays on for the project until `/family:mom debug off` (`family debug off`).
+
+After a task in debug mode is finished or stopped, run `family trace <id>` and tell the human in a few lines: the tokens of each role (yours are approximate), the largest tool results, and every failure. If it shows waste or failures, offer `/family:mom improve`: the improver reads every trace on the machine as well as the inbox.
+
+## `trace [<task-id>]`
+
+Run `family trace [<task-id>]` (the latest task by default) and show its summary; `family trace --all` sums every task on the machine. Show the tables as they are, then one line on what stands out.
+
 ## `improve`
 
 Turn the family's own failures into one improvement.
 
-1. Run `family improve`. With an empty inbox it says so: tell the human and stop. It creates a task whose route is the improver alone and prints its id.
+1. Run `family improve`. With an empty inbox and no traces it says so: tell the human and stop. It creates a task whose route is the improver alone and prints its id.
 2. Brief and spawn the improver as in **Run** below (no route question: the route is fixed).
 3. When `family report` accepts the proposal, do what its `next:` line says:
    - **On the owner's machine, a small proposal** (`next:` says you approve it): you are the last link. Tell the human in one line what it changes, run `family improve start <id>` without asking, and give them the folder and command it prints: the build runs in its own session there, beside whatever they are doing here.

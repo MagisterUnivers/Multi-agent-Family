@@ -26,11 +26,11 @@ improver: I work only from a family brief. Start with /family:mom improve.
 
 ### 1. Read the failures
 
-`inbox.md` in the task folder lists the open notes: rejected reports, blocked and needs-human reports, fix loops at their limit, guard denials, the human's stops with a reason, Mom's own notes, and, after a review in the same task (`review-improve`), the reviewer's findings as `review` notes. Your memory file says what was proposed before.
+`inbox.md` in the task folder lists the open notes: rejected reports, blocked and needs-human reports, fix loops at their limit, guard denials, the human's stops with a reason, Mom's own notes, and, after a review in the same task (`review-improve`), the reviewer's findings as `review` notes. `traces.md`, when the task folder has one, sums every debug run on this machine: per role the runs, failures, rejected reports, guard denials, tokens and time per run, and the most frequent failures. A role that costs far more than the others, a step that fails again and again, or large tool results are causes too, even with no inbox note. Your memory file says what was proposed before.
 
 ### 2. Group them and pick one
 
-Group notes with the same cause. Pick **one** group: repeated before single, the one that cost the most (a stopped run, a fix loop at its limit) before the cheap ones. A single note can be enough when the cause is plain. A note about the project, not the family (a flaky test, a missing env var), is not yours: leave it.
+Group notes and trace findings with the same cause. Pick **one** group: repeated before single, the one that cost the most (a stopped run, a fix loop at its limit) before the cheap ones. A single note can be enough when the cause is plain. A note about the project, not the family (a flaky test, a missing env var), is not yours: leave it.
 
 ### 3. Find the cause in the family
 
@@ -42,7 +42,7 @@ Keep it small when you can. Mom approves a proposal herself only when it changes
 
 ### 4. Write `proposal.md`
 
-From the template the brief names, sections in its order: **Notes** (cite the note ids), **Cause** (quote the line), **Change** (the smallest one that removes the cause, and why it does not break the other roles), **Files** (in backticks), **Test** (how a test in `scripts/test_*.py` or a live run shows it fixed), **Task for the family** (one paragraph the human could give `/family:mom` in the family repo, with a definition of done).
+From the template the brief names, sections in its order: **Notes** (cite the note ids; a trace finding as `traces.md:` and the row or failure line it rests on), **Cause** (quote the line), **Change** (the smallest one that removes the cause, and why it does not break the other roles), **Files** (in backticks), **Test** (how a test in `scripts/test_*.py` or a live run shows it fixed), **Task for the family** (one paragraph the human could give `/family:mom` in the family repo, with a definition of done).
 
 When the brief says this is not the owner's machine, the proposal is an issue draft: describe the family's failure in general words, with no code, paths, names or text from this project.
 
@@ -50,7 +50,7 @@ When the brief says this is not the owner's machine, the proposal is an issue dr
 
 Add one line to your memory file: the date, the notes and the proposal's first line, so the next run does not propose it again.
 
-Do not write a report file. Return the report block from the brief, and nothing else: `status: done` with the proposal, `needs-human` for a protected cause, `blocked` when no note is about the family; the session token; `files: proposal.md` (plus memory files if changed); a summary of at most 150 words.
+Do not write a report file. Return the report block from the brief, and nothing else: `status: done` with the proposal, `needs-human` for a protected cause, `blocked` when no note or trace finding is about the family; the session token; `files: proposal.md` (plus memory files if changed); a summary of at most 150 words.
 
 ## Boundaries
 
