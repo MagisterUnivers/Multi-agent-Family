@@ -12,7 +12,7 @@ import shlex
 import subprocess
 from pathlib import Path, PurePosixPath
 
-ROLES = ("planner", "designer", "coder", "tester", "reviewer")
+ROLES = ("planner", "designer", "coder", "tester", "reviewer", "improver")
 FAMILY = ".family"
 
 # Hand-off files a role writes at the root of a task folder; a trailing "/" means a folder.
@@ -22,6 +22,7 @@ OUTPUTS = {
     "coder": ("changes.md",),
     "tester": ("test-report.md",),
     "reviewer": ("review.md",),
+    "improver": ("proposal.md",),
 }
 # The file that must exist when a role reports its work as finished.
 MAIN_OUTPUT = {
@@ -30,6 +31,7 @@ MAIN_OUTPUT = {
     "coder": "changes.md",
     "tester": "test-report.md",
     "reviewer": "review.md",
+    "improver": "proposal.md",
 }
 # Files a role reads at the root of a task folder, in this order, when they exist.
 INPUTS = {
@@ -38,6 +40,7 @@ INPUTS = {
     "coder": ("brief.md", "plan.md", "design/"),
     "tester": ("brief.md", "plan.md", "design/", "changes.md"),
     "reviewer": ("brief.md", "plan.md", "test-report.md"),  # not changes.md: the reviewer judges the code, not its reasons
+    "improver": ("brief.md", "inbox.md"),
 }
 STATUSES = ("done", "blocked", "needs-human")
 # Verdicts that send a task back to the coder.
@@ -58,6 +61,16 @@ TEST_SECTIONS = ("Commands", "Requirements", "In the browser", "Failures", "Verd
 # Sections of the reviewer's review.md, and the severities of a finding (only nits allow an approve).
 REVIEW_SECTIONS = ("Findings", "Checked and clean", "Verdict")
 SEVERITIES = ("bug", "rule", "perf", "leftover", "docs", "scope", "nit")
+# Sections of the improver's proposal.md.
+PROPOSAL_SECTIONS = ("Notes", "Cause", "Change", "Files", "Test", "Task for the family")
+# Files of the family repo that only the owner changes, by hand: the license, the protection and
+# the checks that enforce it. No family child writes them there, and no proposal may name them.
+PROTECTED = ("LICENSE", "plugins/family/LICENSE", "plugins/family/security/", "plugins/family/hooks/",
+             "plugins/family/lib/roles.py", "plugins/family/lib/inbox.py",  # both run inside the guard
+             "scripts/check.sh", "scripts/sign-release.sh", "scripts/issue-permission.sh", ".github/")
+# The plugin's own folders, as a proposal may name them relative to the plugin.
+PLUGIN_PREFIX = "plugins/family/"
+PLUGIN_TOP = ("LICENSE", "security/", "hooks/", "lib/", "bin/", "agents/", "skills/", ".claude-plugin/")
 # Roles that may run shell commands, and what they may run: the commands in stack.md and
 # read-only git. Anything that chains, redirects or substitutes is refused.
 SHELL_ROLES = ("coder", "tester", "reviewer")
@@ -196,3 +209,28 @@ def may_run(role: str, command: str, allowed: list) -> str:
             return ""
     listed = "; ".join(allowed) if allowed else "none yet: the planner records them in .family/stack.md"
     return f"only the commands in .family/stack.md may run ({listed}), plus read-only git"
+
+
+def is_family_repo(root: Path) -> bool:
+    """Whether this project is the family's own repository."""
+    return (root / "plugins" / "family" / "security" / "gate.py").is_file() and (root / "LICENSE").is_file()
+
+
+def protected(rel) -> bool:
+    """Whether a path of the family repo is one only the owner changes (case ignored: macOS ignores it too)."""
+    rel = str(PurePosixPath(str(rel))).casefold()
+    return any(rel == p.rstrip("/").casefold() or (p.endswith("/") and rel.startswith(p.casefold())) for p in PROTECTED)
+
+
+def repo_path(name: str, plugin_root: str = "") -> str:
+    """A family path as a proposal may write it (absolute, plugin-relative, ./), as a path of the repo."""
+    name = name.strip().strip("`'\"")
+    if plugin_root and name.startswith(plugin_root.rstrip("/") + "/"):
+        name = PLUGIN_PREFIX + name[len(plugin_root.rstrip("/")) + 1:]
+    elif "/" + PLUGIN_PREFIX in name:
+        name = PLUGIN_PREFIX + name.split("/" + PLUGIN_PREFIX, 1)[1]
+    name = name[2:] if name.startswith("./") else name
+    if not name.casefold().startswith(PLUGIN_PREFIX) and name.casefold().startswith(tuple(t.casefold() for t in PLUGIN_TOP)) \
+            and name.casefold() != "license":
+        name = PLUGIN_PREFIX + name
+    return name

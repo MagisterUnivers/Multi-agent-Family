@@ -14,7 +14,7 @@ import unittest
 
 from testkit import SignedPluginCase
 
-ROLES = ("planner", "designer", "coder", "tester", "reviewer")
+ROLES = ("planner", "designer", "coder", "tester", "reviewer", "improver")
 TASK = ".family/tasks/2026-12-11-login"
 OWN = {
     "planner": [f"{TASK}/plan.md", ".family/stack.md"],
@@ -22,6 +22,7 @@ OWN = {
     "coder": [f"{TASK}/changes.md", "src/app.ts", "README.md"],
     "tester": [f"{TASK}/test-report.md"],
     "reviewer": [f"{TASK}/review.md"],
+    "improver": [f"{TASK}/proposal.md"],
 }
 
 
@@ -138,6 +139,25 @@ class WriteGuardTest(SignedPluginCase):
     def test_none_in_backticks_is_not_a_command(self):
         self.stack(("install", "`none`"), ("lint", "`pnpm lint`"))
         self.assertNotIn("none", self.run_cmd("family:coder", "rm x").split("(", 1)[1].split(")")[0].split("; "))
+
+    # the family's own repo
+    def test_protected_files_of_the_family_repo(self):
+        (self.root / "LICENSE").write_text("x")
+        (self.root / "plugins/family/security").mkdir(parents=True)
+        (self.root / "plugins/family/security/gate.py").write_text("x")
+        for rel in ("LICENSE", "plugins/family/security/gate.py", "plugins/family/hooks/write_guard.py",
+                    "plugins/family/lib/roles.py", "scripts/check.sh", ".github/workflows/check.yml"):
+            with self.subTest(path=rel):
+                self.assertDenied("family:coder", self.root / rel, "changed only by the owner")
+        for rel in ("license", "PLUGINS/family/security/gate.py", "plugins/family/LICENSE", "plugins/family/lib/inbox.py"):
+            with self.subTest(path=rel):
+                self.assertDenied("family:coder", self.root / rel, "changed only by the owner")
+        self.assertAllowed("family:coder", self.root / "plugins/family/agents/coder.md")
+        self.assertAllowed("family:coder", self.root / "plugins/family/lib/other.py")
+
+    def test_the_same_paths_are_free_in_other_projects(self):
+        self.assertAllowed("family:coder", self.root / "LICENSE")
+        self.assertAllowed("family:coder", self.root / "scripts/check.sh")
 
     # who the guard ignores
     def test_main_session_writes_anything(self):

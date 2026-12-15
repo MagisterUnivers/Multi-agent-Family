@@ -2,7 +2,7 @@
 
 > © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission and a permission ID: email andrii.shaposhnikov.dev@gmail.com or [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
 
-This repo is a Claude Code plugin marketplace with one plugin, `family`: the skill `/family:mom` orchestrates five child agents (`family:planner`, `family:designer`, `family:coder`, `family:tester`, `family:reviewer`).
+This repo is a Claude Code plugin marketplace with one plugin, `family`: the skill `/family:mom` orchestrates six child agents (`family:planner`, `family:designer`, `family:coder`, `family:tester`, `family:reviewer`, `family:improver`).
 The plan lives in `ROADMAP.md`; each module has a spec in `docs/modules/`.
 
 ## Rules

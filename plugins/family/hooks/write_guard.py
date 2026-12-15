@@ -75,6 +75,10 @@ def decide(event: dict) -> None:
         raise Denied(f"family write guard: {agent} may not write {rel}. "
                      f"It may write only: {roles.where(role)}. (agent_type={agent})",
                      note="" if selftest else f"{agent} wrote {rel}, outside {roles.where(role)}")
+    if roles.is_family_repo(root) and roles.protected(rel):
+        raise Denied(f"family write guard: {agent} may not write {rel}: in the family's own repo the license, "
+                     f"the protection and its checks are changed only by the owner, by hand. (agent_type={agent})",
+                     note=f"{agent} tried to write the protected {rel}")
 
 
 def main() -> int:
