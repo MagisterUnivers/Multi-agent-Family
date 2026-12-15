@@ -108,6 +108,10 @@ class WriteGuardTest(SignedPluginCase):
 
     def test_without_a_stack_only_git_reads_run(self):
         self.assertIsNone(self.run_cmd("family:tester", "git status"))
+        self.assertIsNone(self.run_cmd("family:tester", "git grep -n console.log -- src"))
+        for command in ("git grep -Ovim x", "git grep --open-files-in-pager=sh x", "git diff --ext-diff", "git log --textconv"):
+            with self.subTest(command=command):
+                self.assertIn("git is read-only", self.run_cmd("family:reviewer", command))
         self.assertIn("none yet", self.run_cmd("family:tester", "pnpm test"))
 
     def test_planner_and_designer_run_nothing(self):

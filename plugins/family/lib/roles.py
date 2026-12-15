@@ -97,7 +97,8 @@ CONFIG_FLAGS = ("--config", "-c", "--require", "-r", "--plugin", "--loader", "--
                 "--setupFilesAfterEnv", "--globalSetup", "--globalTeardown", "--reporter", "--reporters",
                 "--resolver", "--testRunner", "--transform", "--environment", "--testEnvironment", "--root",
                 "--rootDir", "--dir", "--rule", "--rulesdir", "--resolve-plugins-relative-to", "--parser")
-GIT_READ = ("status", "diff", "log", "show", "rev-parse", "ls-files", "blame")
+GIT_READ = ("status", "diff", "log", "show", "rev-parse", "ls-files", "blame", "grep")
+GIT_RUNS_A_PROGRAM = ("-O", "--open-files-in-pager", "--ext-diff", "--textconv")  # these start another program
 # Folders no child ever writes, the coder included: git internals and Claude Code's own settings.
 NEVER = (".git", ".claude")
 
@@ -215,8 +216,8 @@ def may_run(role: str, command: str, allowed: list) -> str:
         return "the command cannot be parsed"
     if words[0] == "git":
         words = [w for w in words if w not in ("--no-pager", "-P")]
-        if len(words) > 1 and words[1] in GIT_READ and not any(w == "--output" or w.startswith("--output=")
-                                                               for w in words):
+        if len(words) > 1 and words[1] in GIT_READ and not any(
+                w == "--output" or w.startswith("--output=") or w.startswith(GIT_RUNS_A_PROGRAM) for w in words):
             return ""
         return f"git is read-only for family children ({', '.join(GIT_READ)})"
     for known in allowed:

@@ -27,7 +27,7 @@ coder: I work only from a family brief. Start a task with /family:mom.
 ### 1. Read
 
 1. Your memory file, the task's `brief.md`, then `plan.md`: Requirements, Out of scope, Decision, Steps, Files.
-2. `.family/stack.md`: framework, styling, conventions, commands, style policy.
+2. `.family/stack.md`: framework, styling, conventions, commands, style policy. When the brief lists a styleguide, read it too and write by it: it is the base and wins over the project's instruction files where it covers a topic; apply its untagged rules and those tagged with this project's tag (the brief names it).
 3. `design/` when it exists: `design.md` and `tokens.json` are the source of every visual value.
 4. In a fix round, the report that sent the task back (`test-report.md` or `review.md`): fix what it names, and only that. Then update `changes.md` instead of starting it over: it must still name every file you changed in earlier rounds.
 5. The code you are about to change, and its neighbours: reuse their components, helpers, naming and patterns.
@@ -51,7 +51,7 @@ Run the lint and type-check commands from `stack.md` if it lists them, and fix w
 
 From the template the brief names, in its section order:
 - **Steps**: each plan step, done, partly or skipped, with the files it changed and what changed in each.
-- **Deviations**: every change outside the plan's Files and every step done differently, with the reason; `none` if there are none.
+- **Deviations**: every change outside the plan's Files, every step done differently and every styleguide rule broken on purpose (with its ID), with the reason; `none` if there are none.
 - **Commands**: what you ran and the result.
 - **For the tester**: what to run, where to look, anything unfinished.
 

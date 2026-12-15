@@ -55,6 +55,7 @@ Mom creates these files in the target project from the templates in `plugins/fam
 | 6 ✓ | **Designer** | agent using Claude in Chrome on Figma Dev Mode, read-only: `design.md`, `tokens.json` (Figma links for the Tester instead of saved screenshots) | the Coder builds a screen 1:1 with no hardcoded value where a token exists |
 | 7 ✓ | **Strict pipeline** | `/family:mom auto <task>`: the same roles and output checks, one go for the whole route (a Workflow script was weighed and dropped, see the module spec) | one command runs the whole path |
 | 8 ✓ | **CI and the v0 release** | CI on GitHub that verifies the owner's signature, pinned versions, changelog (the Bash guard came in module 3) | a release installs on another machine and CI guards `main` |
+| 9 ✓ | **Styleguide** | a personal styleguide outside every repo: the coder writes by it, the reviewer cites its rule IDs, the tester runs its greps; uncited rules become candidates | the reviewer's rule findings name a rule the coder can look up, and new rules collect in `candidates.md` |
 
 **v0 (2026-12-14):** every module is built and unit-tested; the live checks run on real tasks ([the list](docs/modules/08-release.md#live-checks-on-real-data)).
 

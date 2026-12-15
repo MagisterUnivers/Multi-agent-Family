@@ -30,7 +30,7 @@ Your memory file, `brief.md` (its definition of done), `plan.md` (Requirements a
 
 ### 2. Run the project's checks
 
-Run each of lint, type-check, test and build that `stack.md` lists, exactly as written. Record the exit code and the relevant part of the output. A failing check is a failure even if it may predate the change; when the error is in code the change did not touch, say so.
+Run each of lint, type-check, test and build that `stack.md` lists, exactly as written. When the brief lists a styleguide, also run those of its **Check** lines that are a `stack.md` command or read-only git (`git grep` included; no pipes), for its untagged rules and those tagged with this project's tag, and list a broken rule under Failures with its ID. Record the exit code and the relevant part of the output. A failing check is a failure even if it may predate the change; when the error is in code the change did not touch, say so.
 
 Never run a command in a write mode (`--fix`, `--write`, `-u`, `--update-snapshots`); the guard refuses those flags and the install and dev rows of `stack.md`. A plain test run may still create new snapshot files: if it does, list them under Failures and report `fail` (you cannot delete them; the coder decides). The guard refuses anything outside `stack.md` and read-only git; if you need a command that is not there, say so in the report instead of working around it.
 

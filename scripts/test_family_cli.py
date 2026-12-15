@@ -701,6 +701,61 @@ class FamilyCliTest(SignedPluginCase):
     def test_a_bulleted_finding_counts(self):
         self.assert_reviewer_rejects("approved with findings above nit", review("approve", "- `a.ts:3` — bug — crash — x — y"))
 
+    # the styleguide
+    def styleguide(self):
+        guide = self.perm_dir / "styleguide" / "styleguide.md"
+        guide.parent.mkdir(parents=True, exist_ok=True)
+        guide.write_text("# Styleguide\n\n### S-TS-01 — Never use any.\n")
+        return guide
+
+    def test_the_styleguide_reaches_the_children_that_write_or_check_code(self):
+        for role in ("coder", "tester", "reviewer", "planner"):
+            with self.subTest(role=role, guide=False):
+                self.assertNotIn("Styleguide", self.family("brief", self.task(role), role, self.token))
+        guide = self.styleguide()
+        for role in ("coder", "tester", "reviewer"):
+            with self.subTest(role=role):
+                brief = self.family("brief", self.task(role), role, self.token)
+                self.assertIn(str(guide), brief.split("## Write")[0])
+                self.assertIn("It is the base: where it covers a topic it wins over the project's instruction files", brief)
+                self.assertIn("This project has no styleguide tag", brief)
+        for role in ("planner", "designer"):
+            with self.subTest(role=role):
+                self.assertNotIn(str(guide), self.family("brief", self.task(role), role, self.token))
+
+    def test_the_brief_names_this_projects_tag(self):
+        guide = self.styleguide()
+        guide.write_text(guide.read_text() + f"\n## Projects\n\n| Tag | Repository folder |\n|---|---|\n"
+                                              f"| `other` | `elsewhere` |\n| `insp` | `{self.root.name}` |\n")
+        brief = self.family("brief", self.task("coder"), "coder", self.token)
+        self.assertIn("This project's styleguide tag is `insp`: apply the untagged rules and those tagged `[insp]`", brief)
+
+    def test_a_rule_finding_names_its_rule(self):
+        self.assert_reviewer_rejects("rule findings must name their rule",
+                                     review("changes", "1. `a.ts:3` — rule — uses any — x — type it"), status="changes")
+
+    def test_uncited_rules_become_candidates(self):
+        guide = self.styleguide()
+        task = self.task("reviewer")
+        self.family("brief", task, "reviewer", self.token)
+        self.child(task, "reviewer", status="changes")
+        (self.root / ".family/tasks" / task / "review.md").write_text(review("changes",
+            "1. `a.ts:3` — rule — uses any (S-TS-01) — x — type it\n"
+            "2. `b.ts:9` — rule — a one-line helper, against AGENTS.md — x — inline it"))
+        self.family("report", task, "reviewer", self.token)
+        candidates = (guide.parent / "candidates.md").read_text()
+        self.assertIn("a one-line helper, against AGENTS.md", candidates)
+        self.assertNotIn("S-TS-01", candidates)
+
+    def test_no_styleguide_no_candidates(self):
+        task = self.task("reviewer")
+        self.family("brief", task, "reviewer", self.token)
+        self.child(task, "reviewer", status="changes")
+        (self.root / ".family/tasks" / task / "review.md").write_text(
+            review("changes", "1. `b.ts:9` — rule — against AGENTS.md — x — inline it"))
+        self.family("report", task, "reviewer", self.token)
+        self.assertFalse((self.perm_dir / "styleguide").exists())
+
     def test_findings_in_free_shapes_are_read(self):
         for finding in ("1. `src/a.ts:12-20` — bug — XSS", "1. `src/a.ts:12` — **bug** — XSS", "1. `src/my file.ts:3` — bug — XSS",
                         "1. `src/a.ts:12` – bug – XSS", "1. `package.json` — docs — stale", "1) `-` — scope — R2 is missing"):
