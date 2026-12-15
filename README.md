@@ -30,8 +30,10 @@ Built only on Claude Code: subagents, skills, hooks and Claude in Chrome.
 /family:mom tasks                task ids with their state and title
 /family:mom stop                 pause the task and switch Mom off (saying "stop" works too)
 /family:mom resume [<task-id>]   bring Mom back to a task, also from a new session
+/family:mom debug <task>         a trial run that records every step (debug stays on until debug off)
+/family:mom trace [<task-id>]    the trace of a run: tokens per role, largest tool results, failures
 /family:mom inbox                the family's own failures, collected for the Improver
-/family:mom improve              the Improver proposes one fix for them: the owner's family builds it as a PR
+/family:mom improve              the Improver proposes one fix from them and the traces: the owner's family builds it as a PR
                                  on a yes; anyone else gets an issue draft to send to the owner
 /family:mom done <task-id>       delete a finished task's folder (role memory stays)
 /family:mom selftest             every child can write its own files and nothing else

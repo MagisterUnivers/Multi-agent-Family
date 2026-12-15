@@ -2,7 +2,11 @@
 
 > © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission and a permission ID: email andrii.shaposhnikov.dev@gmail.com or [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
 
-## v0.1.0 — the whole family (unreleased until the owner tags it)
+## Unreleased
+
+- **Trace** (module 11): `/family:mom debug <task>` records every family command, child, tool call and each child's tokens in `~/.claude/family/traces/<project>/<task>/`, outside every project, with no file contents or command arguments; `family trace [<task>|--all]` sums one run or every run; Mom shows the sum after a debug task, and `family improve` gives the improver `traces.md` next to the inbox.
+
+## v0.1.0 — the whole family (2026-12-15)
 
 The first complete family. Every module of the roadmap is built and unit-tested; the live checks run on real tasks from here on ([the list](docs/modules/08-release.md#live-checks-on-real-data)).
 

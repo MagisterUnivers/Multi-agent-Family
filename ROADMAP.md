@@ -57,6 +57,7 @@ Mom creates these files in the target project from the templates in `plugins/fam
 | 8 ✓ | **CI and the v0 release** | CI on GitHub that verifies the owner's signature, pinned versions, changelog (the Bash guard came in module 3) | a release installs on another machine and CI guards `main` |
 | 9 ✓ | **Styleguide** | a personal styleguide outside every repo: the coder writes by it, the reviewer cites its rule IDs, the tester runs its greps; uncited rules become candidates | the reviewer's rule findings name a rule the coder can look up, and new rules collect in `candidates.md` |
 | 10 ✓ | **Modes** | named sets of children (`fix`, `review-fix`, `investigate`, `review-improve`, …) so a task runs only the roles it needs; Mom approves a small family improvement herself, the human a big one | a review-and-fix and an investigation run without the whole path |
+| 11 ✓ | **Trace** | a debug mode per project: every family command, child, tool call and the tokens of each child go to a trace outside the project; `family trace` sums a run or every run; the improver reads the sums | a trial run shows where tokens go and which step fails most often |
 
 **v0 (2026-12-14):** every module is built and unit-tested; the live checks run on real tasks ([the list](docs/modules/08-release.md#live-checks-on-real-data)).
 
