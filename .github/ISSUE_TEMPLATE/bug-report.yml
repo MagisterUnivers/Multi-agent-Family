@@ -1,0 +1,40 @@
+# Copyright (c) 2026 Andrii Shaposhnikov (MagisterUnivers). All rights reserved.
+# Use requires his written permission; see LICENSE.
+name: Bug in the family
+description: Something in the family itself went wrong (Mom, a child, a guard, a report check, the CLI).
+title: "Bug: <role or command> — <what went wrong>"
+labels: ["bug"]
+assignees: ["MagisterUnivers"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the family's behaviour, not your project's code. Leave out code, names, paths and secrets.
+        A vulnerability goes by email instead (see SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release or the commit of `main` you run.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options: [Mom, planner, designer, coder, tester, reviewer, improver, write or command guard, permission gate, family CLI, trace, other]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you asked, what the family did, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: The family's message, a rejected report's reason, or `family trace` of the run (it holds no file contents).
+      render: text
