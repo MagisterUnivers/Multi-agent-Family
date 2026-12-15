@@ -40,7 +40,7 @@ INPUTS = {
     "coder": ("brief.md", "plan.md", "design/"),
     "tester": ("brief.md", "plan.md", "design/", "changes.md"),
     "reviewer": ("brief.md", "plan.md", "test-report.md"),  # not changes.md: the reviewer judges the code, not its reasons
-    "improver": ("brief.md", "inbox.md"),
+    "improver": ("brief.md", "inbox.md", "traces.md"),
 }
 STATUSES = ("done", "blocked", "needs-human")
 # Verdicts that send a task back to the coder.
@@ -68,7 +68,8 @@ PROPOSAL_SECTIONS = ("Notes", "Cause", "Change", "Files", "Test", "Task for the 
 # Files of the family repo that only the owner changes, by hand: the license, the protection and
 # the checks that enforce it. No family child writes them there, and no proposal may name them.
 PROTECTED = ("LICENSE", "plugins/family/LICENSE", "plugins/family/security/", "plugins/family/hooks/",
-             "plugins/family/lib/roles.py", "plugins/family/lib/inbox.py",  # both run inside the guard
+             "plugins/family/lib/roles.py", "plugins/family/lib/inbox.py",  # they run inside the guard
+             "plugins/family/lib/trace.py",  # and in the trace hook: what the family records about itself
              "scripts/check.sh", "scripts/sign-release.sh", "scripts/issue-permission.sh", ".github/")
 # The plugin's own folders, as a proposal may name them relative to the plugin.
 PLUGIN_PREFIX = "plugins/family/"

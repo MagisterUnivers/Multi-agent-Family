@@ -25,6 +25,7 @@ sys.path[:0] = [str(PLUGIN_ROOT / "security"), str(PLUGIN_ROOT / "lib")]
 import gate  # noqa: E402
 import inbox  # noqa: E402
 import roles  # noqa: E402
+import trace  # noqa: E402
 
 
 class Denied(Exception):
@@ -96,9 +97,16 @@ def main() -> int:
         return 0
     except Denied as err:
         reason = str(err)
+        root = roles.project_root(Path(event.get("cwd") or os.getcwd()))
+        role = str(event.get("agent_type") or "").split(":", 1)[-1]
         if err.note:
-            inbox.add("guard-denial", err.note, project=roles.project_root(Path(event.get("cwd") or os.getcwd())).name,
-                      role=str(event.get("agent_type") or "").split(":", 1)[-1])
+            inbox.add("guard-denial", err.note, project=root.name, role=role)
+        try:  # the trace of a denial must never turn it into a crash that lets the write through
+            tool = str(event.get("tool_name") or "")
+            trace.add(root, "tool", role=role, tool=tool, target=trace.target(tool, event.get("tool_input"), root),
+                      ok=False, denied=True, error=trace.error_line(err.note or reason))
+        except Exception:  # noqa: BLE001
+            pass
     except Exception as err:  # unreadable input, or a bug past the family:* check: deny
         reason = f"The family write guard failed ({type(err).__name__}: {err}), so the write is denied."
     print(json.dumps({"hookSpecificOutput": {

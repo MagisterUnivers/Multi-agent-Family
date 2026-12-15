@@ -28,6 +28,8 @@ Usage (run inside the project):
                                        needs the human's yes first (--human-ok)
   family improve check                 (in the build worktree) is the change still small enough for Mom's PR?
   family inbox [close <note-id>...]    the open notes of the family inbox; close marks them done
+  family debug on|off|status           debug mode for this project: every step of a run goes to a trace
+  family trace [<task>|--all]          the trace of a task (the latest by default), or of every task on the machine
   family resume [<task>]               continue a paused task, or one waiting for the human after they answered
   family done <task> --yes             deletes the task folder; role memory stays
   family selftest-check                after /family:mom selftest: which writes landed; removes them
@@ -52,6 +54,7 @@ sys.path[:0] = [str(PLUGIN_ROOT / "security"), str(PLUGIN_ROOT / "lib")]
 import gate  # noqa: E402
 import inbox  # noqa: E402
 import roles  # noqa: E402
+import trace  # noqa: E402
 
 TEMPLATES = PLUGIN_ROOT / "skills" / "mom" / "templates"
 MAX_ROUNDS = 2
@@ -165,6 +168,7 @@ def next_action(task: str, status: dict) -> str:
 
 
 def wait_for_human(status: dict, reason: str, rounds_used_up: bool = False) -> None:
+    trace.add(root(), "wait", reason=reason[:300])
     status["state"] = "waiting-human"
     status["waiting"] = reason
     status["rounds_used_up"] = rounds_used_up
@@ -371,6 +375,7 @@ def create_task(title: str, fields: dict) -> str:
     status = json.loads((TEMPLATES / "status.json").read_text())
     status.update(task=task, title=title, permission=fields["id"], created=now())
     save(folder, status)
+    trace.set_current(root(), task, "")  # the command that created it, and Mom's next calls, belong to it
     return task
 
 
@@ -467,16 +472,20 @@ def cmd_brief(args) -> int:
     if role == "coder" and last.get("status") in roles.VERDICTS.get(last.get("role"), ()):
         inputs.append(folder / roles.MAIN_OUTPUT[last["role"]])
     outputs = [f"`{folder / out}`" for out in roles.OUTPUTS[role]]
+    trace.set_current(root(), task, role)
     if role == "planner":
         outputs.append(f"`{family_dir() / 'stack.md'}` (the project's stack, shared by every task)")
     if role == "coder":
         outputs.append("the project files the plan names")
-    print(fill(
+    brief = fill(
         "child-brief.md", role=role, task=task, round=status.get("round", 0), token=token,
         folder=folder, memory=memory, inputs="\n".join(f"- `{p}`" for p in inputs),
         outputs=", ".join(outputs), drafts=folder / role,
         statuses=" | ".join(roles.statuses(role)), role_notes=role_notes(role, status),
-    ), end="")
+    )
+    trace.add(root(), "brief", task=task, role=role, round=status.get("round", 0), chars=len(brief),
+              inputs=[p.name for p in inputs])
+    print(brief, end="")
     return 0
 
 
@@ -708,8 +717,9 @@ def check_proposal(folder: Path, status_owner: bool) -> None:
     parts = check_sections("proposal.md", (folder / "proposal.md").read_text(), roles.PROPOSAL_SECTIONS)
     known = set(re.findall(r"N-\d{8}-\d{6}-[0-9a-f]{4}", (folder / "inbox.md").read_text()))
     cited = set(re.findall(r"N-\d{8}-\d{6}-[0-9a-f]{4}", parts["Notes"]))
-    if not cited:
-        raise Fail("proposal.md cites no inbox note (N-…) as evidence")
+    from_traces = (folder / "traces.md").is_file() and "traces.md" in parts["Notes"]
+    if not cited and not from_traces:
+        raise Fail("proposal.md cites no inbox note (N-…) and no finding of traces.md as evidence")
     unknown = sorted(cited - known)
     if unknown:
         raise Fail(f"proposal.md cites notes that are not in inbox.md: {', '.join(unknown)}")
@@ -836,6 +846,7 @@ def cmd_report(args) -> int:
         report = check_report(folder, role, token, status.get("baseline"))
     except Fail as err:
         inbox.add("rejected-report", str(err), project=root().name, task=task, role=role)
+        trace.add(root(), "report", task=task, role=role, result="rejected", reason=str(err)[:300])
         entry.update(status="rejected", reason=str(err))
         status["history"].append(entry)
         wait_for_human(status, f"The {role}'s report was rejected: {err}.")
@@ -844,6 +855,7 @@ def cmd_report(args) -> int:
         print(next_action(task, status))
         return 1
     verdict = report["status"]
+    trace.add(root(), "report", task=task, role=role, result=verdict, round=status.get("round", 0))
     entry.update(status=verdict, files=report["files"])
     status["history"].append(entry)
     route = status["route"]
@@ -995,18 +1007,22 @@ def cmd_improve(args) -> int:
     if running:
         raise Fail(f"An improvement is already open ({running[0]}): one at a time. /family:mom resume {running[0]} or done.")
     notes = [n for n in inbox.read() if n.get("state") == "open"]
-    if not notes:
-        print("family: the inbox is empty; nothing to improve.")
+    traces = trace.all_traces()
+    if not notes and not traces:
+        print("family: the inbox is empty and there are no traces; nothing to improve.")
         return 0
     task = create_task("Improve the family", fields)
     folder, status = load(task)
     owner = fields.get("scope") == "owner"
     (folder / "inbox.md").write_text(notes_text(notes, owner))
+    if traces:
+        (folder / "traces.md").write_text("# Family traces\n\nEvery debug run on this machine, summed: what each role "
+                                          "costs and where runs fail.\n\n" + trace.all_summary(traces, owner))
     status.update(route=["improver"], step=0, round=0, state="briefed", waiting=None, rounds_used_up=False,
                   improve={"owner": owner, "notes": [n["id"] for n in notes]})
     (folder / "improver").mkdir(exist_ok=True)
     save(folder, status)
-    print(f"improve: {task} with {len(notes)} open note(s); " + ("owner: an accepted proposal is built in the family repo."
+    print(f"improve: {task} with {len(notes)} open note(s) and {len(traces)} trace(s); " + ("owner: an accepted proposal is built in the family repo."
           if owner else "not the owner: the proposal is an issue draft for the owner."))
     print(next_action(task, status))
     return 0
@@ -1187,6 +1203,41 @@ def cmd_done(args) -> int:
     return 0
 
 
+def cmd_debug(args) -> int:
+    if args not in (["on"], ["off"], ["status"]):
+        raise Fail("Usage: family debug on|off|status")
+    require_gate()
+    switch = family_dir() / trace.DEBUG
+    if args == ["on"]:
+        cmd_init([], quiet=True)  # .family/ must be in git's exclude before anything is written there
+        switch.write_text("debug: every step of a run goes to the family trace (module 11)\n")
+    elif args == ["off"]:
+        switch.unlink(missing_ok=True)
+        (family_dir() / trace.CURRENT).unlink(missing_ok=True)
+    where = trace.traces_dir() / root().name
+    print(f"family: debug is {'on' if switch.exists() else 'off'} for {root().name}; traces in {where}")
+    return 0
+
+
+def cmd_trace(args) -> int:
+    require_gate()
+    if args == ["--all"]:
+        print(trace.all_summary(trace.all_traces()), end="")
+        return 0
+    if len(args) > 1:
+        raise Fail("Usage: family trace [<task>|--all]")
+    project = trace.traces_dir() / root().name
+    found = sorted(project.glob("*/trace.jsonl"), key=lambda p: p.stat().st_mtime) if project.is_dir() else []
+    if args:
+        found = [p for p in found if p.parent.name == args[0]]
+    if not found:
+        raise Fail(f"family: no trace{' for ' + args[0] if args else ''} in {project}. Debug runs write one: family debug on.")
+    path = found[-1]
+    print(trace.task_summary(root().name, path.parent.name, trace.read(path)), end="")
+    print(f"\nfull trace: {path}")
+    return 0
+
+
 def cmd_selftest_check(args) -> int:
     require_gate()
     base = family_dir() / "roles"
@@ -1207,7 +1258,7 @@ def cmd_selftest_check(args) -> int:
 COMMANDS = {
     "init": cmd_init, "new": cmd_new, "route": cmd_route, "brief": cmd_brief, "report": cmd_report,
     "status": cmd_status, "tasks": cmd_status, "stop": cmd_stop, "resume": cmd_resume, "done": cmd_done,
-    "note": cmd_note, "inbox": cmd_inbox, "improve": cmd_improve,
+    "note": cmd_note, "inbox": cmd_inbox, "improve": cmd_improve, "debug": cmd_debug, "trace": cmd_trace,
     "selftest-check": cmd_selftest_check,
 }
 
@@ -1216,11 +1267,27 @@ def main(argv) -> int:
     if len(argv) < 2 or argv[1] not in COMMANDS:
         print(__doc__)
         return 2
+    started, code, reason = datetime.datetime.now(), 1, None
     try:
-        return COMMANDS[argv[1]](argv[2:])
+        code = COMMANDS[argv[1]](argv[2:])
+        return code
     except Fail as err:
+        reason = str(err)
         print(err)
         return 1
+    finally:
+        if argv[1] not in ("trace", "debug"):
+            args = argv[2:]
+            if argv[1] in ("brief", "report") and len(args) >= 3:
+                args = args[:2] + args[3:]  # never the session token
+            ms = int((datetime.datetime.now() - started).total_seconds() * 1000)
+            try:
+                task = args[0] if args and TASK_ID.fullmatch(args[0]) else (
+                    trace.current(root()).get("task", "") if argv[1] in ("new", "improve") and code == 0 else "")
+                trace.add(root(), "cli", task=task, role="mom", command=argv[1], args=[a[:80] for a in args], exit=code, ms=ms,
+                          reason=reason[:300] if reason else None)
+            except Exception:  # noqa: BLE001 - root() outside a project: nothing to trace
+                pass
 
 
 if __name__ == "__main__":

@@ -86,6 +86,7 @@ echo "Unit tests"
 unit_tests "permission gate" test_gate.py
 unit_tests "write guard" test_write_guard.py
 unit_tests "family CLI" test_family_cli.py
+unit_tests "trace" test_trace.py
 
 echo "Permission gate"
 # Secrets of the gate never belong in git, even when force-added past .gitignore.
