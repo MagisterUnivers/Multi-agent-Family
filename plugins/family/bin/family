@@ -240,9 +240,23 @@ def role_notes(role: str, status: dict) -> str:
                "tester": "run its Check lines that are a stack.md command or read-only git (`git grep` too); "
                          "a broken rule goes under Failures with its ID",
                "reviewer": "a `rule` finding names its rule: the styleguide ID (`S-TS-01`) or the project's rule file"}[role]
-        notes += (f"- Styleguide: `{guide}`: {use}. The project's own rule files (CLAUDE.md, AGENTS.md, lint and "
-                  f"format configs) win over it; a rule it lists under Conflicts is not enforced.\n")
+        tag = style_tag(guide)
+        notes += (f"- Styleguide: `{guide}`: {use}. It is the base: where it covers a topic it wins over the project's "
+                  f"instruction files (CLAUDE.md, AGENTS.md, .cursor/rules); read those only for what it does not cover "
+                  f"(commands, architecture, domain). The project's lint and format configs still run as they are.\n"
+                  + (f"- This project's styleguide tag is `{tag}`: apply the untagged rules and those tagged `[{tag}]`, "
+                     f"skip rules tagged for another project.\n" if tag else
+                     "- This project has no styleguide tag: apply the untagged rules only, skip every project-tagged one.\n"))
     return notes
+
+
+def style_tag(guide: Path) -> str:
+    """The styleguide's tag for this project, from its Projects table (| `tag` | `repository folder` |)."""
+    body = dict(sections(guide.read_text())).get("Projects", "")
+    for tag, folder in re.findall(r"^\|\s*`?([\w-]+)`?\s*\|\s*`?([^`|]+?)`?\s*\|\s*$", body, re.M):
+        if folder.strip() == root().name and tag.lower() != "tag":
+            return tag
+    return ""
 
 
 def role_notes_of(role: str, status: dict) -> str:
