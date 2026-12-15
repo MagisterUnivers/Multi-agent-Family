@@ -1,0 +1,7 @@
+# Copyright (c) 2026 Andrii Shaposhnikov (MagisterUnivers). All rights reserved.
+# Use requires his written permission; see LICENSE.
+blank_issues_enabled: false
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/SECURITY.md
+    about: Please report security problems privately, by email, as SECURITY.md says.

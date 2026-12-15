@@ -6,6 +6,8 @@
 
 - **Trace** (module 11): `/family:mom debug <task>` records every family command, child, tool call and each child's tokens in `~/.claude/family/traces/<project>/<task>/`, outside every project, with no file contents or command arguments; `family trace [<task>|--all]` sums one run or every run; Mom shows the sum after a debug task, and `family improve` gives the improver `traces.md` next to the inbox.
 
+- **Repository**: the README explains the idea, how a run works, the family, modes, boundaries, styleguide and trace, with a documentation index; `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, a pull request template and a bug report template.
+
 ## v0.1.0 — the whole family (2026-12-15)
 
 The first complete family. Every module of the roadmap is built and unit-tested; the live checks run on real tasks from here on ([the list](docs/modules/08-release.md#live-checks-on-real-data)).
