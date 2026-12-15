@@ -717,10 +717,18 @@ class FamilyCliTest(SignedPluginCase):
             with self.subTest(role=role):
                 brief = self.family("brief", self.task(role), role, self.token)
                 self.assertIn(str(guide), brief.split("## Write")[0])
-                self.assertIn("rule files (CLAUDE.md, AGENTS.md, lint and format configs) win", brief)
+                self.assertIn("It is the base: where it covers a topic it wins over the project's instruction files", brief)
+                self.assertIn("This project has no styleguide tag", brief)
         for role in ("planner", "designer"):
             with self.subTest(role=role):
                 self.assertNotIn(str(guide), self.family("brief", self.task(role), role, self.token))
+
+    def test_the_brief_names_this_projects_tag(self):
+        guide = self.styleguide()
+        guide.write_text(guide.read_text() + f"\n## Projects\n\n| Tag | Repository folder |\n|---|---|\n"
+                                              f"| `other` | `elsewhere` |\n| `insp` | `{self.root.name}` |\n")
+        brief = self.family("brief", self.task("coder"), "coder", self.token)
+        self.assertIn("This project's styleguide tag is `insp`: apply the untagged rules and those tagged `[insp]`", brief)
 
     def test_a_rule_finding_names_its_rule(self):
         self.assert_reviewer_rejects("rule findings must name their rule",

@@ -33,7 +33,7 @@ reviewer: I work only from a family brief. Start a task with /family:mom.
 
 ### 1. Rules
 
-Read the project's own rules first: `CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, the lint and format configs, `.family/stack.md` (conventions and style policy), and your memory file. Then the styleguide, when the brief lists one: the project's rules win over it, and a rule it lists under Conflicts is not enforced. Rules beat your taste.
+When the brief lists a styleguide, read it first: it is the base, and where it covers a topic it wins over the project's instruction files. Apply its untagged rules and those tagged with this project's tag (the brief names it). Then the project's own rules for what it does not cover: `CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, the lint and format configs, `.family/stack.md` (conventions and style policy), and your memory file. Rules beat your taste.
 
 ### 2. The change
 
