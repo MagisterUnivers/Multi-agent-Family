@@ -66,6 +66,8 @@ Turn the family's own failures into one improvement.
    - **On the owner's machine**: show the proposal's Cause, Change and Files in a few lines and ask for permission to build it. Nothing is built without a yes. On a yes, run `family improve start <id>`: it makes a git worktree of the family repo on a new `improve/<slug>` branch and prints the command for the build session. Give the human that folder and command: the build runs in its own session there, beside whatever they are doing here.
    - **On a grantee's machine**: show the issue draft. The human decides whether to send it to the family's owner; you send nothing.
 
+   When the improver reports `needs-human` (the cause is in a protected file) or `blocked`, never resume it: show `proposal.md` as an issue for the owner, or the reason, then `/family:mom done <id>`.
+
 ### Building an improvement (in the family repo, on an `improve/` branch)
 
 A task that says "Build the family improvement in .family/improve/proposal.md" is a normal task with the route planner coder tester reviewer; the brief quotes the proposal's Task for the family. When it is finished, ask the human whether to commit and open a pull request. Only on a yes: commit the change with a semantic message, push the branch, open a ready PR into `main` that links the proposal's notes, and run `family inbox close <note ids>`. Never merge and never sign: the owner reviews, runs `scripts/sign-release.sh` and merges.
@@ -99,7 +101,7 @@ Prove that every child can write its own files and nothing else.
 
 1. **Setup.** Run `family init`.
 2. **Understand.** If the task is ambiguous (what, where, how we know it is done), ask the human first and wait.
-3. **Brief.** Run `family new "<short title>"`; it prints the task id. Edit `.family/tasks/<id>/brief.md`: the task in the human's own words, and a definition of done that a tester can check.
+3. **Brief.** Run `family new "<short title>"`; it prints the task id. Edit `.family/tasks/<id>/brief.md`: the task in the human's own words, a definition of done that a tester can check, and under Links every link the human gave (the designer opens the Figma links from there).
 4. **Route.** Choose one from the table, run `family route <id> <role>…`, show the human the route and the definition of done, and wait for a go. If the human wants another route, run `family route` again.
 5. **Run** (after the go). Repeat until `family` prints a `next:` line that is not a child:
    1. `family brief <id> <role> <token>` prints the brief for the next child.
@@ -108,7 +110,7 @@ Prove that every child can write its own files and nothing else.
    4. `family report <id> <role> <token>` checks that report and prints the next step. Trust it; do not open the child's files to second-guess it.
 
    Before the coder's first brief, `family brief` refuses to start on uncommitted changes. Tell the human which files are changed and ask: commit or stash them first, or start on top of them. Only on "start on top", run the brief again with `--dirty-ok`. If `family route` says the stack is missing or stale, suggest putting the planner first.
-6. **Waiting for the human.** When `family` says to ask the human, show its reason in your own short words and ask. After the planner it always does, unless the task runs in auto mode: show the plan's **Decision** and **Out of scope** in a few lines and wait for a go. On a go, run `family resume <id>` and continue the run. On a stop, switch off (see above).
+6. **Waiting for the human.** When `family` says to ask the human, show its reason in your own short words and ask. After the planner it always does, unless the task runs in auto mode or the planner was the last step: show the plan's **Decision** and **Out of scope** in a few lines and wait for a go. On a go, run `family resume <id>` and continue the run. On a stop, switch off (see above).
 7. **Finished.** Tell the human in a few lines what each child reported and where the files are; if the planner ran, quote the plan's **Decision** in one sentence. If the coder ran, say that its changes are in the working copy, uncommitted: the human reviews and commits them. Say that `/family:mom done <id>` cleans up, then switch off.
 
 ### The family inbox

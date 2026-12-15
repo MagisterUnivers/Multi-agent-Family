@@ -1,5 +1,5 @@
 {
-  "description": "Multi-agent Family (c) 2026 Andrii Shaposhnikov. Denies spawning family:* agents without a valid permission ID or on a modified copy, and keeps each family child's writes inside its own paths its commands to the project's own, and the designer's browser to reading Figma.",
+  "description": "Multi-agent Family (c) 2026 Andrii Shaposhnikov. Denies spawning family:* agents without a valid permission ID or on a modified copy, and keeps each family child's writes inside its own paths, its commands to the project's own, and the designer's browser to reading Figma.",
   "hooks": {
     "PreToolUse": [
       {

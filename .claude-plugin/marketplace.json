@@ -3,12 +3,12 @@
   "owner": {
     "name": "MagisterUnivers"
   },
-  "description": "A family of Claude Code agents: Mom orchestrates a Planner, Designer, Coder, Tester and Reviewer. Proprietary: © 2026 Andrii Shaposhnikov, all rights reserved; use requires his written permission.",
+  "description": "A family of Claude Code agents: Mom orchestrates a Planner, Designer, Coder, Tester, Reviewer and Improver. Proprietary: © 2026 Andrii Shaposhnikov, all rights reserved; use requires his written permission.",
   "plugins": [
     {
       "name": "family",
       "source": "./plugins/family",
-      "description": "Mom (orchestrator skill) and her children: planner, designer, coder, tester, reviewer."
+      "description": "Mom (orchestrator skill) and her children: planner, designer, coder, tester, reviewer and improver."
     }
   ]
 }

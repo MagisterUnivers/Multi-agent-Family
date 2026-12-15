@@ -136,6 +136,39 @@ class WriteGuardTest(SignedPluginCase):
                 self.assertIn("may not point a command", self.run_cmd("family:reviewer", command))
         self.assertIsNone(self.run_cmd("family:coder", "pnpm lint --config eslint.strict.mjs"))
 
+    def test_expansions_and_outside_paths_are_refused(self):
+        self.stack(("lint", "`pnpm lint`"), ("test", "`npx vitest run`"))
+        for agent, command, words in (
+                ("family:tester", "npx vitest run .fam*/tasks/t/tester/x.test.js", "no globs"),
+                ("family:tester", "npx vitest run .fam${X}ily/tasks/t/x.test.js", "no globs"),
+                ("family:tester", "npx vitest run .FAMILY/tasks/t/tester/x.test.js", "may not point a command"),
+                ("family:tester", "npx vitest run --globalSetup=./setup.js", "may not point a command"),
+                ("family:tester", "npx vitest run --reporter ./r.js", "may not point a command"),
+                ("family:tester", "pnpm lint -o report.txt", "only checks"),
+                ("family:tester", "pnpm lint --output-file report.txt", "only checks"),
+                ("family:tester", "npx vitest run --outputFile=x.json", "only checks"),
+                ("family:tester", "npx vitest run --coverage.reportsDirectory=cov", "only checks"),
+                ("family:reviewer", "pnpm lint -w", "only checks"),
+                ("family:coder", "pnpm lint -o .git/info/exclude", "outside the project"),
+                ("family:coder", "pnpm lint --fix .claude/settings.json", "outside the project"),
+                ("family:coder", "pnpm lint --fix ../other/a.ts", "outside the project"),
+                ("family:coder", "pnpm lint --fix /tmp/a.ts", "outside the project"),
+                ("family:coder", "pnpm lint --fix ~/a.ts", "no globs")):
+            with self.subTest(agent=agent, command=command):
+                self.assertIn(words, self.run_cmd(agent, command))
+        self.stack(("test", "`go test ./...`"))
+        for command in ("go test ./... -run TestFoo", "go test ./... -count=1"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.run_cmd("family:tester", command))
+        self.assertIsNone(self.run_cmd("family:tester", "git -P diff HEAD"))
+
+    def test_a_secret_in_front_of_a_command_stays_out_of_the_inbox(self):
+        self.stack(("test", "`pnpm test`"))
+        self.run_cmd("family:tester", "API_KEY=sk-live-abc123 pnpm test")
+        notes = (self.perm_dir / "inbox/notes.jsonl").read_text()
+        self.assertNotIn("sk-live", notes)
+        self.assertIn("ran `pnpm …`", notes)
+
     def test_none_in_backticks_is_not_a_command(self):
         self.stack(("install", "`none`"), ("lint", "`pnpm lint`"))
         self.assertNotIn("none", self.run_cmd("family:coder", "rm x").split("(", 1)[1].split(")")[0].split("; "))

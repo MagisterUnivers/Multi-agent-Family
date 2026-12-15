@@ -92,15 +92,21 @@ echo "Permission gate"
 leaked="$(git -C "$ROOT" ls-files | grep -E '(^|/)(permission\.txt(\.sig)?|signing_key(\.pub)?|registry\.tsv)$|(^|/)\.family-owner/' || true)"
 if [ -n "$leaked" ]; then fail "secret or personal gate files are tracked by git: $leaked"; else pass "no permission files, keys or registry tracked"; fi
 if git -C "$ROOT" grep -qE 'BEGIN OPENSSH PRIVATE[ ]KEY' -- . 2>/dev/null; then fail "a private key is committed"; fi
-# The signed manifest must match the plugin before anything reaches main.
-branch="$(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
+# The signed manifest must match the plugin, and its signature must be the owner's, before anything reaches main.
+# In CI the checkout is detached: GITHUB_REF_NAME / GITHUB_BASE_REF name the branch.
+branch="${GITHUB_BASE_REF:-${GITHUB_REF_NAME:-$(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)}}"
 current_manifest="$(python3 "$PLUGIN/security/gate.py" manifest)"
-if [ -f "$PLUGIN/security/INTEGRITY.sig" ] && [ "$current_manifest" = "$(cat "$PLUGIN/security/INTEGRITY" 2>/dev/null)" ]; then
-  pass "integrity manifest matches the plugin"
-elif [ "$branch" = main ]; then
-  fail "integrity manifest is stale on main: run scripts/sign-release.sh"
+integrity_signed() {
+  [ -f "$PLUGIN/security/INTEGRITY.sig" ] && [ "$current_manifest" = "$(cat "$PLUGIN/security/INTEGRITY" 2>/dev/null)" ] &&
+    ssh-keygen -q -Y verify -f "$PLUGIN/security/allowed_signers" -I owner@multi-agent-family -n family-integrity \
+      -s "$PLUGIN/security/INTEGRITY.sig" < "$PLUGIN/security/INTEGRITY" >/dev/null 2>&1
+}
+if integrity_signed; then
+  pass "integrity manifest matches the plugin and carries the owner's signature"
+elif [ "$branch" = main ] || [ "${FAMILY_REQUIRE_SIGNED:-0}" = 1 ]; then
+  fail "integrity manifest is stale or not signed by the owner on ${branch} (signed plugin required): run scripts/sign-release.sh"
 else
-  echo "  ! integrity manifest is stale (fine on a branch; run scripts/sign-release.sh before merging)"
+  echo "  ! integrity manifest is stale or unsigned (fine on a branch; run scripts/sign-release.sh before merging)"
 fi
 
 echo "claude plugin validate"
