@@ -82,6 +82,11 @@ def test_report(verdict="pass", requirements="- R1 — pass — the header shows
             f"## Failures\n{failures}\n\n## Verdict\n{verdict}\n")
 
 
+def review(verdict="approve", findings="- none"):
+    return (f"# Review\n\n## Findings\n{findings}\n\n## Checked and clean\n- the header\n\n"
+            f"## Verdict\n{verdict}\n")
+
+
 def stack_text(fingerprint):
     return f"# Stack\n\nfingerprint: {fingerprint}\n" + "".join(f"\n## {s}\nnone\n" for s in STACK_SECTIONS)
 
@@ -118,7 +123,10 @@ class FamilyCliTest(SignedPluginCase):
             (folder / main).parent.mkdir(parents=True, exist_ok=True)
             tests = test_report("fail", failures="- `src/Header.tsx:3` the button is missing") if status == "fail" \
                 else test_report()
-            (folder / main).write_text({"planner": PLAN, "coder": CHANGES, "tester": tests}.get(role, "placeholder\n"))
+            reviewed = review("changes", "1. `src/Header.tsx:3` — bug — the button has no label — read it — add one") \
+                if status == "changes" else review()
+            (folder / main).write_text({"planner": PLAN, "coder": CHANGES, "tester": tests,
+                                        "reviewer": reviewed}.get(role, "placeholder\n"))
             if role == "coder":
                 (self.root / "src").mkdir(exist_ok=True)
                 header = self.root / "src" / "Header.tsx"
@@ -131,7 +139,7 @@ class FamilyCliTest(SignedPluginCase):
 
     def commit(self):
         subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
-        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], check=True)
 
     def fingerprint(self):
         """The fingerprint the planner's brief asks for, as the CLI computes it."""
@@ -633,6 +641,78 @@ class FamilyCliTest(SignedPluginCase):
         for failures in ("- none", "- n/a", "No failures.", "- nothing", "—"):
             with self.subTest(failures=failures):
                 self.assert_tester_rejects("lists no failure", test_report("fail", failures=failures), status="fail")
+
+    # reviewer
+    def assert_reviewer_rejects(self, words, text, status="done"):
+        task = self.task("reviewer")
+        self.family("brief", task, "reviewer", self.token)
+        self.child(task, "reviewer", status=status)
+        (self.root / ".family/tasks" / task / "review.md").write_text(text)
+        self.assertIn(words, self.family("report", task, "reviewer", self.token, ok=False))
+
+    def test_review_without_a_section_is_rejected(self):
+        self.assert_reviewer_rejects("no section Checked and clean", review().replace("## Checked and clean", "## Clean"))
+
+    def test_review_verdict_must_match_the_status(self):
+        self.assert_reviewer_rejects("Verdict says 'approve'", review(), status="changes")
+
+    def test_changes_need_a_finding_above_nit(self):
+        self.assert_reviewer_rejects("no finding above nit", review("changes", "1. `a.ts:1` — nit — x — y — z"), status="changes")
+
+    def test_approve_with_a_real_finding_is_rejected(self):
+        self.assert_reviewer_rejects("approved with findings above nit (a.ts:1)", review("approve", "1. `a.ts:1` — bug — x — y — z"))
+
+    def test_unknown_severity_is_rejected(self):
+        self.assert_reviewer_rejects("unknown severities major", review("changes", "1. `a.ts:1` — major — x"), status="changes")
+
+    def test_findings_in_free_shapes_are_read(self):
+        for finding in ("1. `src/a.ts:12-20` — bug — XSS", "1. `src/a.ts:12` — **bug** — XSS", "1. `src/my file.ts:3` — bug — XSS",
+                        "1. `src/a.ts:12` – bug – XSS", "1. `package.json` — docs — stale", "1) `-` — scope — R2 is missing"):
+            with self.subTest(finding=finding):
+                self.assert_reviewer_rejects("approved with findings above nit", review("approve", finding))
+
+    def test_an_unreadable_finding_is_rejected(self):
+        self.assert_reviewer_rejects("is not `1. file:line", review("changes", "1. the header is broken"), status="changes")
+
+    def test_approve_with_nits_is_accepted(self):
+        task = self.task("reviewer")
+        self.family("brief", task, "reviewer", self.token)
+        self.child(task, "reviewer")
+        (self.root / ".family/tasks" / task / "review.md").write_text(review("approve", "1. `a.ts:1` — nit — naming — x — y"))
+        self.assertIn("accepted: reviewer done", self.family("report", task, "reviewer", self.token))
+
+    def test_reviewer_brief_is_fresh_and_names_its_target(self):
+        task = self.task("coder", "reviewer")
+        self.step(task, "coder")
+        brief = self.family("brief", task, "reviewer", self.token)
+        self.assertIn("## For the reviewer", brief)
+        self.assertIn("the coder's uncommitted change", brief)
+        self.assertNotIn("changes.md`", brief.split("## For the reviewer")[0])
+        alone = self.task("reviewer")
+        self.assertIn("this repository has no base branch", self.family("brief", alone, "reviewer", self.token))
+
+    def test_the_reviewer_compares_with_an_existing_base(self):
+        subprocess.run(["git", "-C", str(self.root), "checkout", "-qb", "master"], check=True)
+        self.commit()
+        task = self.task("reviewer")
+        self.assertIn("the current branch is the base (master)", self.family("brief", task, "reviewer", self.token))
+        subprocess.run(["git", "-C", str(self.root), "checkout", "-qb", "feature"], check=True)
+        (self.root / "a.txt").write_text("x")
+        self.commit()
+        self.assertIn("`git diff master...HEAD`", self.family("brief", self.task("reviewer"), "reviewer", self.token))
+
+    def test_review_changes_send_the_review_to_the_coder(self):
+        task = self.task("coder", "reviewer")
+        self.step(task, "coder")
+        self.step(task, "reviewer", status="changes")
+        self.assertIn("review.md", self.family("brief", task, "coder", self.token))
+
+    def test_children_that_run_commands_get_the_stack(self):
+        (self.root / ".family").mkdir(exist_ok=True)
+        (self.root / ".family/stack.md").write_text(stack_text("none"))
+        for role in ("coder", "tester", "reviewer"):
+            with self.subTest(role=role):
+                self.assertIn(".family/stack.md`", self.family("brief", self.task(role), role, self.token).split("## Write")[0])
 
     # inbox
     def inbox(self):

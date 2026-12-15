@@ -192,8 +192,15 @@ def check_stack(top: Path) -> None:
     check_sections("stack.md", stack.read_text(), roles.STACK_SECTIONS)
 
 
-def role_notes(role: str) -> str:
+def role_notes(role: str, status: dict) -> str:
     """The part of a child's brief that only its role needs."""
+    if role == "reviewer":
+        return (f"\n## For the reviewer\n\n"
+                f"- Review {review_target(status)}.\n"
+                f"- Write `review.md` from the template `{TEMPLATES / 'review.md'}`. "
+                f"Findings are numbered: `1. path/file.ts:12 — severity — problem — evidence — fix`, severity one of {', '.join(roles.SEVERITIES)}.\n"
+                f"- `status: done` means the Verdict is `approve` (nits only); any finding above nit means `status: changes`.\n"
+                f"- Run only the commands in `{family_dir() / 'stack.md'}` and read-only git, never in a write mode.\n")
     if role == "coder":
         return (f"\n## For the coder\n\n"
                 f"- Follow the plan's steps in order; a change outside its Files table is a deviation: say why in changes.md.\n"
@@ -348,7 +355,7 @@ def cmd_brief(args) -> int:
     save(folder, status)
     memory = family_dir() / "roles" / role / "MEMORY.md"
     inputs = [folder / name for name in roles.INPUTS[role] if (folder / name.rstrip("/")).exists()]
-    if role == "planner" and (family_dir() / "stack.md").exists():
+    if (role == "planner" or role in roles.SHELL_ROLES) and (family_dir() / "stack.md").exists():
         inputs.append(family_dir() / "stack.md")
     if role == "coder" and status.get("round", 0) > 0:
         last = status["history"][-1]
@@ -362,7 +369,7 @@ def cmd_brief(args) -> int:
         "child-brief.md", role=role, task=task, round=status.get("round", 0), token=token,
         folder=folder, memory=memory, inputs="\n".join(f"- `{p}`" for p in inputs),
         outputs=", ".join(outputs), drafts=folder / role,
-        statuses=" | ".join(roles.statuses(role)), role_notes=role_notes(role),
+        statuses=" | ".join(roles.statuses(role)), role_notes=role_notes(role, status),
     ), end="")
     return 0
 
@@ -477,6 +484,67 @@ def check_test_report(folder: Path, status: str) -> None:
             raise Fail("the tester reported pass but lists failures")
 
 
+# A finding: "1. <where> — <severity> — …"; the location is free text (a range, no line, a path with spaces).
+FINDING = re.compile(r"^\s*(\d+)[.)]\s+(.+?)\s+[—–-]+\s+[*_`]*([A-Za-z]+)[*_`]*(?:\s+[—–-]|\s*$)")
+NUMBERED = re.compile(r"^\s*\d+[.)]\s", re.MULTILINE)
+
+
+def review_findings(body: str) -> list:
+    """(number, location, severity) for every numbered line; raises Fail on one that does not parse."""
+    found = []
+    for line in plain(body).splitlines():
+        if not NUMBERED.match(line):
+            continue
+        match = FINDING.match(line)
+        if not match:
+            raise Fail(f"review.md finding '{line.strip()[:60]}' is not `1. file:line — severity — problem — evidence — fix`")
+        found.append((match.group(1), match.group(2).strip("`* "), match.group(3).lower()))
+    return found
+
+
+def check_review(folder: Path, status: str) -> None:
+    parts = check_sections("review.md", (folder / "review.md").read_text(), roles.REVIEW_SECTIONS)
+    expected = "changes" if status == "changes" else "approve"
+    found = verdict_word(parts["Verdict"])
+    if found != expected:
+        raise Fail(f"the reviewer reported '{status}' but review.md's Verdict says '{found or 'nothing'}'"
+                   f" (expected '{expected}')")
+    findings = review_findings(parts["Findings"])
+    unknown = sorted({sev for _, _, sev in findings if sev not in roles.SEVERITIES})
+    if unknown:
+        raise Fail(f"review.md uses unknown severities {', '.join(unknown)} ({' | '.join(roles.SEVERITIES)})")
+    blocking = [where for _, where, sev in findings if sev != "nit"]
+    if status == "changes" and not blocking:
+        raise Fail("the reviewer asked for changes but review.md has no finding above nit (1. `file:line` — severity — …)")
+    if status == "done" and blocking:
+        raise Fail(f"the reviewer approved with findings above nit ({', '.join(blocking[:3])}); report changes instead")
+
+
+def review_target(status: dict) -> str:
+    """What the reviewer reviews: the coder's uncommitted change, or the branch against its base."""
+    top = root()
+    if "baseline" in status:
+        ignore = status["baseline"]
+        return ("the coder's uncommitted change: `git diff HEAD` and the untracked files in `git status`"
+                + (f"; these files were already changed before the task, ignore them unless the change touches them: "
+                   f"{', '.join(ignore)}" if ignore else ""))
+    def git(*args):
+        try:
+            result = subprocess.run(["git", "-C", str(top), *args], capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return result.stdout.strip() if result.returncode == 0 else ""
+
+    base = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    base = base or next((b for b in ("main", "master") if git("rev-parse", "--verify", "--quiet", b)), "")
+    uncommitted = "uncommitted changes (`git diff HEAD`, `git status`)"
+    if not base:
+        return f"the {uncommitted}: this repository has no base branch to compare with"
+    if git("rev-parse", "HEAD") == git("rev-parse", base):
+        return f"the {uncommitted}: the current branch is the base ({base}), so there is no branch diff"
+    return f"the current branch against its base: `git diff {base}...HEAD`, plus {uncommitted}"
+
+
 def check_report(folder: Path, role: str, token: str, baseline=None) -> dict:
     report = folder / role / "report.md"
     if not report.exists():
@@ -508,6 +576,8 @@ def check_report(folder: Path, role: str, token: str, baseline=None) -> dict:
         check_changes(folder, top, baseline)
     if role == "tester" and fields["status"] in ("done", "fail"):
         check_test_report(folder, fields["status"])
+    if role == "reviewer" and fields["status"] in ("done", "changes"):
+        check_review(folder, fields["status"])
     fields["files"] = files
     return fields
 
