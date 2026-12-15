@@ -25,6 +25,8 @@ Built only on Claude Code: subagents, skills, hooks and Claude in Chrome.
 ```
 /family:mom <task>               a new task: brief, route, then the children one by one
 /family:mom auto <task>          the same, with one go for the whole route (no stop after the plan)
+                                 Mom picks a mode: only the children the task needs (fix, review-fix,
+                                 investigate, …; see skills/mom/SKILL.md), and you can change it
 /family:mom tasks                task ids with their state and title
 /family:mom stop                 pause the task and switch Mom off (saying "stop" works too)
 /family:mom resume [<task-id>]   bring Mom back to a task, also from a new session

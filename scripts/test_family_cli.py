@@ -223,7 +223,7 @@ class FamilyCliTest(SignedPluginCase):
     def test_route_rejects_unknown_and_repeated_roles(self):
         task = self.task()
         self.assertIn("Unknown role", self.family("route", task, "planner", "architect", ok=False))
-        self.assertIn("at most once", self.family("route", task, "coder", "tester", "coder", ok=False))
+        self.assertIn("may appear twice", self.family("route", task, "coder", "tester", "coder", ok=False))
 
     def test_route_can_change_until_the_first_report(self):
         task = self.task("planner", "coder")
@@ -968,11 +968,12 @@ class FamilyCliTest(SignedPluginCase):
         out = self.propose(task, self.proposal(note, task="<!-- one paragraph -->\nMake the coder name every file."))
         self.assertIn("accepted: improver done", out)
 
-    def test_an_accepted_proposal_asks_the_owner(self):
+    def test_mom_approves_a_small_proposal(self):
         task, note, _ = self.improve()
         out = self.propose(task, self.proposal(note))
         self.assertIn("accepted: improver done", out)
-        self.assertIn(f"ask for permission to build it. On a yes: family improve start {task}", out)
+        self.assertIn(f"a small improvement: you approve it. Tell the human in one line what it changes, run "
+                      f"family improve start {task} now", out)
 
     def test_improve_start_needs_the_family_repo(self):
         task, note, _ = self.improve()
@@ -1001,6 +1002,76 @@ class FamilyCliTest(SignedPluginCase):
         again = subprocess.run(["python3", str(repo / "plugins/family/bin/family"), "improve", "start", task],
                                cwd=self.root, capture_output=True, text=True, env=self.env())
         self.assertIn("already started", again.stdout + again.stderr)
+        self.assertIn("approved by: mom", (place / ".family/improve/approval.md").read_text())
+
+        def check():
+            return subprocess.run(["python3", str(place / "plugins/family/bin/family"), "improve", "check"],
+                                  cwd=place, capture_output=True, text=True, env=self.env())
+        (place / "plugins/family/agents/coder.md").write_text("changed\n")
+        first = check()
+        self.assertIn("small: 1 file(s), all in the proposal", first.stdout, first.stdout + first.stderr)
+        (place / "plugins/family/agents/tester.md").write_text("changed\n")
+        self.assertIn("files the proposal did not name (plugins/family/agents/tester.md)", check().stdout)
+
+    # modes
+    def test_review_fix_runs_review_coder_review(self):
+        task = self.task("review-fix")
+        self.assertIn("review-fix", self.family("tasks"))
+        self.assertEqual(self.status(task)["route"], ["reviewer", "coder", "reviewer"])
+        self.step(task, "reviewer", status="changes")
+        brief = self.family("brief", task, "coder", self.token)
+        self.assertIn("There is no plan: fix exactly what the review", brief)
+        self.assertIn("review.md", brief.split("## Write")[0])
+        self.child(task, "coder")
+        self.family("report", task, "coder", self.token)
+        out = self.step(task, "reviewer", status="changes")
+        self.assertIn("next: coder", out)
+        self.step(task, "coder")
+        self.assertIn("next: finished", self.step(task, "reviewer"))
+
+    def test_an_approve_before_the_fix_finishes_the_task(self):
+        for mode, first in (("review-fix", "reviewer"), ("check-fix", "tester")):
+            with self.subTest(mode=mode):
+                task = self.task(mode)
+                self.assertIn("next: finished", self.step(task, first))
+
+    def test_a_fix_without_a_plan_follows_the_brief(self):
+        self.assertIn("There is no plan: do what brief.md asks", self.family("brief", self.task("fix"), "coder", self.token))
+
+    def test_only_checkers_repeat_and_the_improver_follows_only_a_reviewer(self):
+        self.assertIn("Only the tester and the reviewer may appear twice", self.family("route", self.family("new", "x").strip(),
+                      "coder", "tester", "coder", ok=False))
+        self.assertIn("after a reviewer (review-improve)", self.family("route", self.family("new", "y").strip(),
+                      "tester", "improver", ok=False))
+        self.assertEqual(self.status(self.task("reviewer", "tester", "reviewer"))["route"], ["reviewer", "tester", "reviewer"])
+
+    def test_review_improve_turns_findings_into_notes_for_the_improver(self):
+        self.permit(scope="owner")
+        task = self.task("review-improve")
+        out = self.step(task, "reviewer", status="changes")
+        self.assertIn("next: improver", out)
+        review_notes = [n for n in self.inbox() if n["kind"] == "review"]
+        self.assertEqual(len(review_notes), 1)
+        self.assertIn("the button has no label", (self.root / ".family/tasks" / task / "inbox.md").read_text())
+        self.family("brief", task, "improver", self.token)
+        self.child(task, "improver")
+        (self.root / ".family/tasks" / task / "proposal.md").write_text(self.proposal(review_notes[0]["id"]))
+        self.assertIn("a small improvement: you approve it", self.family("report", task, "improver", self.token))
+
+    def test_a_big_proposal_needs_the_human(self):
+        task, note, _ = self.improve()
+        files = "\n".join(f"- `plugins/family/agents/{r}.md`" for r in ("coder", "tester", "reviewer", "planner", "designer"))
+        out = self.propose(task, self.proposal(note, files=files))
+        self.assertIn("needs the human (it changes 5 family files (more than 4))", out)
+        self.assertIn("--human-ok", out)
+        self.assertIn("needs the human's yes", self.family("improve", "start", task, ok=False))
+        self.family("done", task, "--yes")
+        for task_text, reason in (("Add the left-pad package with npm install.", "adds a dependency"),
+                                  ("Give the tester the Edit tool in its tools: line.", "changes what a child may do")):
+            with self.subTest(reason=reason):
+                task, note, _ = self.improve()
+                self.assertIn(reason, self.propose(task, self.proposal(note, task=task_text)))
+                self.family("done", task, "--yes")
 
     def test_a_grantee_draft_carries_no_project(self):
         self.family("note", f"the coder failed on {self.root}/src/a.ts in this project")

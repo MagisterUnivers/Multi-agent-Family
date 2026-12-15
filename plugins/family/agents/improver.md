@@ -26,7 +26,7 @@ improver: I work only from a family brief. Start with /family:mom improve.
 
 ### 1. Read the failures
 
-`inbox.md` in the task folder lists the open notes: rejected reports, blocked and needs-human reports, fix loops at their limit, guard denials, the human's stops with a reason, and Mom's own notes. Your memory file says what was proposed before.
+`inbox.md` in the task folder lists the open notes: rejected reports, blocked and needs-human reports, fix loops at their limit, guard denials, the human's stops with a reason, Mom's own notes, and, after a review in the same task (`review-improve`), the reviewer's findings as `review` notes. Your memory file says what was proposed before.
 
 ### 2. Group them and pick one
 
@@ -37,6 +37,8 @@ Group notes with the same cause. Pick **one** group: repeated before single, the
 Read the family's code at the path your brief gives: the role's prompt in `agents/`, Mom's `skills/mom/SKILL.md`, the templates, `bin/family`, `lib/`. Find the line that made the failure likely: an unclear instruction, a missing rule, a check that is too strict or too loose. Quote it.
 
 If the cause is in a protected file (your brief lists them), do not propose a change there: write the proposal as an issue for the owner and report `needs-human`.
+
+Keep it small when you can. Mom approves a proposal herself only when it changes at most 4 family files (tests and docs aside), adds no dependency, does not change what a child may do (`tools:`, the guard's lists) and adds no role or skill; anything bigger waits for the human.
 
 ### 4. Write `proposal.md`
 

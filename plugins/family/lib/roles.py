@@ -284,3 +284,19 @@ def may_browse(role: str, tool: str, tool_input: dict) -> str:
         action = str(tool_input.get("action") or "")
         return "" if action in COMPUTER_READ else f"the designer only reads Figma: no {action or 'action'}"
     return "the designer reads Figma only through tabs, navigate, page text and zoom"
+
+
+# Named sets of children (module 10): Mom picks one by the task's signals, the human can change it.
+MODES = {
+    "full": ("planner", "coder", "tester", "reviewer"),
+    "ui": ("planner", "designer", "coder", "tester", "reviewer"),
+    "fix": ("coder", "tester"),
+    "check": ("tester",),
+    "check-fix": ("tester", "coder", "tester"),
+    "review": ("reviewer",),
+    "review-fix": ("reviewer", "coder", "reviewer"),
+    "plan": ("planner",),
+    "investigate": ("planner", "tester"),
+    "investigate-ui": ("designer", "tester"),
+    "review-improve": ("reviewer", "improver"),
+}

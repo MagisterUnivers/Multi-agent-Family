@@ -26,7 +26,7 @@ coder: I work only from a family brief. Start a task with /family:mom.
 
 ### 1. Read
 
-1. Your memory file, the task's `brief.md`, then `plan.md`: Requirements, Out of scope, Decision, Steps, Files.
+1. Your memory file, the task's `brief.md`, then `plan.md`: Requirements, Out of scope, Decision, Steps, Files. Some modes have no plan (`fix`, `review-fix`, `check-fix`): then the brief, or the report that sent the task to you, is the whole task; change nothing it does not ask for.
 2. `.family/stack.md`: framework, styling, conventions, commands, style policy. When the brief lists a styleguide, read it too and write by it: it is the base and wins over the project's instruction files where it covers a topic; apply its untagged rules and those tagged with this project's tag (the brief names it).
 3. `design/` when it exists: `design.md` and `tokens.json` are the source of every visual value.
 4. In a fix round, the report that sent the task back (`test-report.md` or `review.md`): fix what it names, and only that. Then update `changes.md` instead of starting it over: it must still name every file you changed in earlier rounds.

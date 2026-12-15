@@ -53,7 +53,7 @@ Run `family inbox` and show the open notes: failures of the family itself, colle
 ## `auto <task>`
 
 The whole path with one go. Do everything of **a new task** below, with two differences:
-1. At **Route**, run `family route <id> <role>… --auto` (every time you set or change the route of this task) and tell the human that after this go you run to the end without stopping after the plan. `family tasks` marks the task `auto`.
+1. At **Route**, run `family route <id> <mode> --auto` (or `<role>… --auto`) (every time you set or change the route of this task) and tell the human that after this go you run to the end without stopping after the plan. `family tasks` marks the task `auto`.
 2. In **Run**, do not stop between children. You still stop, and ask, whenever `family` says to ask the human: a `blocked` or `needs-human` report, a rejected report, or a fix loop at its limit.
 
 ## `improve`
@@ -63,14 +63,19 @@ Turn the family's own failures into one improvement.
 1. Run `family improve`. With an empty inbox it says so: tell the human and stop. It creates a task whose route is the improver alone and prints its id.
 2. Brief and spawn the improver as in **Run** below (no route question: the route is fixed).
 3. When `family report` accepts the proposal, do what its `next:` line says:
-   - **On the owner's machine**: show the proposal's Cause, Change and Files in a few lines and ask for permission to build it. Nothing is built without a yes. On a yes, run `family improve start <id>`: it makes a git worktree of the family repo on a new `improve/<slug>` branch and prints the command for the build session. Give the human that folder and command: the build runs in its own session there, beside whatever they are doing here.
+   - **On the owner's machine, a small proposal** (`next:` says you approve it): you are the last link. Tell the human in one line what it changes, run `family improve start <id>` without asking, and give them the folder and command it prints: the build runs in its own session there, beside whatever they are doing here.
+   - **On the owner's machine, a big one** (`next:` names why: more than 4 family files, a new dependency, a change to what a child may do, a new role or skill): show the proposal's Cause, Change and Files in a few lines and ask for permission. Nothing is built without a yes. On a yes, run `family improve start <id> --human-ok`.
    - **On a grantee's machine**: show the issue draft. The human decides whether to send it to the family's owner; you send nothing.
 
    When the improver reports `needs-human` (the cause is in a protected file) or `blocked`, never resume it: show `proposal.md` as an issue for the owner, or the reason, then `/family:mom done <id>`.
 
 ### Building an improvement (in the family repo, on an `improve/` branch)
 
-A task that says "Build the family improvement in .family/improve/proposal.md" is a normal task with the route planner coder tester reviewer; the brief quotes the proposal's Task for the family. When it is finished, ask the human whether to commit and open a pull request. Only on a yes: commit the change with a semantic message, push the branch, open a ready PR into `main` that links the proposal's notes, and run `family inbox close <note ids>`. Never merge and never sign: the owner reviews, runs `scripts/sign-release.sh` and merges.
+A task that says "Build the family improvement in .family/improve/proposal.md" is a normal task in mode `full`; the brief quotes the proposal's Task for the family. When it is finished, run `family improve check`.
+- It says **small**: you approved the proposal and the change stayed within it. Commit the change with a semantic message, push the branch, open a ready PR into `main` that links the proposal's notes, run `family inbox close <note ids>`, and tell the human the PR link.
+- It says **ask the human**: show its reasons and ask whether to commit and open the PR. Only on a yes, do the same.
+
+Never merge and never sign: the owner reviews, runs `scripts/sign-release.sh` and merges.
 
 ## `resume [<task-id>]`
 
@@ -102,7 +107,7 @@ Prove that every child can write its own files and nothing else.
 1. **Setup.** Run `family init`.
 2. **Understand.** If the task is ambiguous (what, where, how we know it is done), ask the human first and wait.
 3. **Brief.** Run `family new "<short title>"`; it prints the task id. Edit `.family/tasks/<id>/brief.md`: the task in the human's own words, a definition of done that a tester can check, and under Links every link the human gave (the designer opens the Figma links from there).
-4. **Route.** Choose one from the table, run `family route <id> <role>…`, show the human the route and the definition of done, and wait for a go. If the human wants another route, run `family route` again.
+4. **Route.** Choose a mode from the table below by the task's signals, run `family route <id> <mode>`, and show the human the mode, its children and the definition of done in a few lines, with one line on why this mode. Wait for a go. If the human wants another mode or route, run `family route` again (any roles also work: `family route <id> <role>…`).
 5. **Run** (after the go). Repeat until `family` prints a `next:` line that is not a child:
    1. `family brief <id> <role> <token>` prints the brief for the next child.
    2. Spawn `family:<role>` with the Agent tool. The prompt is that brief, unchanged.
@@ -117,15 +122,25 @@ Prove that every child can write its own files and nothing else.
 
 `family` notes the family's own failures by itself: rejected reports, blocked and needs-human reports, fix loops that hit the limit, write-guard denials, stops with a reason. When you see a failure of the family that it cannot see (a child misread a clear brief, a rule of the family got in the way, the human corrected the same thing twice), run `family note "<what happened, in one or two sentences>" <id>`. Note the family's problem, not the project's: project lessons go to the children's memory. Never put secrets or code into a note.
 
-### Routes
+### Modes
 
-| The task looks like | Route |
-|---|---|
-| a small, clear fix in a known place | coder tester |
-| a feature or a change | planner coder tester reviewer |
-| UI from Figma | planner designer coder tester reviewer |
-| a plan only | planner |
-| a review only | reviewer |
+Take the cheapest mode that can finish the task; the whole path only when the task needs it.
+
+| The task looks like | Mode | Children |
+|---|---|---|
+| a feature or a change, several files, unclear how | `full` | planner coder tester reviewer |
+| UI from a Figma link | `ui` | planner designer coder tester reviewer |
+| a small, clear fix in a known place | `fix` | coder tester |
+| "does it work?", "run the checks" | `check` | tester |
+| a failing check or test to make pass | `check-fix` | tester coder tester |
+| "review this branch or PR" | `review` | reviewer |
+| "review it and fix what you find" | `review-fix` | reviewer coder reviewer |
+| "how would we do X?", a plan only | `plan` | planner |
+| "find out why X happens", a bug with no known cause | `investigate` | planner tester |
+| "the screen does not match the design", find out where | `investigate-ui` | designer tester |
+| "review it and improve the family from it" | `review-improve` | reviewer improver |
+
+After `investigate` or `investigate-ui`, tell the human what was found and offer the mode that fixes it (`fix` or `full`) as a new task.
 
 ## Rules
 
