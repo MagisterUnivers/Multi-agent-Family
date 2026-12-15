@@ -2,40 +2,146 @@
 
 > © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission and a permission ID: email andrii.shaposhnikov.dev@gmail.com or [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
 
-A family of Claude Code agents that build front-end features together.
-**Mom** (the main session, through the `/family:mom` skill) takes a task and hands it to her children:
+[![check](https://github.com/MagisterUnivers/Multi-agent-Family/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/MagisterUnivers/Multi-agent-Family/actions/workflows/check.yml)
+[![release](https://img.shields.io/github/v/release/MagisterUnivers/Multi-agent-Family)](https://github.com/MagisterUnivers/Multi-agent-Family/releases)
+[![license: proprietary](https://img.shields.io/badge/license-proprietary-red)](LICENSE)
+[![built on Claude Code](https://img.shields.io/badge/built%20on-Claude%20Code-d97757)](https://code.claude.com)
 
-| Child | Job | Can edit code |
+**A family of Claude Code agents that build front-end features together.** You give a task to **Mom**. She plans who does what and hands the work to her children one at a time: a planner, a designer, a coder, a tester, a reviewer and an improver. Each child has one job and its own tools, and children pass work on through files. The family checks its own work, goes back to the coder at most twice, and learns from its own failures through pull requests that you review.
+
+It is one Claude Code plugin, built only on what Claude Code already has: subagents, skills, hooks and Claude in Chrome. There is no server, no paid MCP and no dependency beyond `python3`, `git` and `ssh-keygen`.
+
+> **Status:** v0.1.0 is released. Every module of the [roadmap](ROADMAP.md) is built and unit-tested; live runs on real projects are under way. Changes are in the [changelog](CHANGELOG.md).
+
+## Contents
+
+- [The idea](#the-idea)
+- [How it works](#how-it-works)
+- [The family](#the-family)
+- [Modes: only the children a task needs](#modes-only-the-children-a-task-needs)
+- [Boundaries and protection](#boundaries-and-protection)
+- [Styleguide](#styleguide)
+- [Debug trace and self-improvement](#debug-trace-and-self-improvement)
+- [Use](#use)
+- [Install](#install)
+- [Project layout](#project-layout)
+- [Documentation](#documentation)
+- [Develop](#develop)
+- [License](#license)
+
+## The idea
+
+One agent that plans, codes, tests and reviews its own work tends to agree with itself. Its context fills with everything at once, and it marks work as done when the tests it wrote itself pass. People solve this with a team: one plans, one builds, another checks with fresh eyes, and someone decides when to stop.
+
+The family copies that team inside Claude Code:
+
+- **One role, one responsibility.** The planner never writes code. The reviewer never edits it. Claude Code enforces each role's tools, so the prompt does not have to.
+- **One writes, a fresh one checks.** The reviewer does not know why the code was written. It reviews the change against the project's rules and the plan's scope, nothing else.
+- **Files, not chat.** Children never talk to each other. Each one reads its brief and the task folder and writes its own file: `plan.md`, `changes.md`, `test-report.md`, `review.md`. The next child starts from those files, not from a long conversation.
+- **The project decides.** The family reads the project's stack, commands and rules and works in them, not in the agent's taste.
+- **Bounded loops.** At most two rounds back to the coder, then Mom asks you.
+- **Fewer agents is better.** A multi-agent run costs many times the tokens of one chat. Mom runs only the children a task needs.
+- **It improves itself only through pull requests.** Failures and traces of real runs become proposals. A small one Mom approves, a big one you approve, and the change is always a PR the owner reviews, signs and merges.
+
+## How it works
+
+```mermaid
+flowchart LR
+    H([You]) -- task --> M{{"Mom<br/>/family:mom"}}
+    M -- route and go --> H
+    M --> P[Planner<br/>plan.md]
+    P --> D[Designer<br/>design.md, tokens.json]
+    D --> C[Coder<br/>changes.md]
+    C --> T[Tester<br/>test-report.md]
+    T --> R[Reviewer<br/>review.md]
+    T -. fail, at most 2 rounds .-> C
+    R -. changes, at most 2 rounds .-> C
+    R --> M
+    M -- summary, uncommitted changes --> H
+    M -. failures and traces .-> I[Improver<br/>proposal.md]
+    I -. PR to the family .-> O([Owner])
+```
+
+1. **Brief.** Mom writes down the task in your words and a definition of done that a tester can check.
+2. **Route.** She picks a mode (the children this task needs), shows it to you with the definition of done, and waits for a go.
+3. **Children, one at a time.** For each child, the `family` CLI prints a brief with its inputs, outputs and boundaries. Mom spawns the child with that brief, saves its answer and lets the CLI check the report. A report that does not match the files on disk or in git is rejected.
+4. **Fix loops.** A failing test report or a review with changes sends the task back to the coder, at most twice.
+5. **Done.** Mom tells you what each child did. The coder's changes stay in your working copy, uncommitted: you review and commit them.
+
+Everything lives in the project you work on, in `.family/` (kept out of git automatically):
+
+```
+.family/
+  stack.md              the project's stack and commands (planner)
+  roles/<role>/         each role's long-lived memory
+  tasks/<task-id>/      one task: brief.md, plan.md, design/, changes.md,
+                        test-report.md, review.md, status.json, <role>/ drafts
+```
+
+The CLI behind Mom (`plugins/family/bin/family`) is deterministic and covered by tests: folders, task state, routes, briefs and report checks are the same every time. Mom decides; the CLI keeps the books.
+
+## The family
+
+| Child | Job | Edits code |
 |---|---|---|
-| `family:planner` | detects the project's stack, writes the plan | no |
-| `family:designer` | reads Figma Dev Mode through Claude in Chrome, writes the design and tokens 1:1 | no |
-| `family:coder` | implements the plan in the project's own stack | **yes** |
-| `family:tester` | runs lint, type-check, tests and build, and writes browser steps for you | no |
-| `family:reviewer` | reviews the change against the project's rules and the task's scope, without knowing why it was written | no |
-| `family:improver` | reads the family's own failures and proposes one fix to the family | no |
+| **Mom** (`/family:mom`) | the main session: takes the task, picks the route, briefs the children, keeps you informed | no |
+| `family:planner` | detects the project's stack and writes the plan: requirements, out of scope, options weighed, decision, steps, files, risks | no |
+| `family:designer` | reads a Figma frame in Dev Mode through Claude in Chrome and writes the design and W3C DTCG tokens 1:1, mapped onto the project's own tokens | no |
+| `family:coder` | implements the plan in the project's own stack and style; never commits | **yes** |
+| `family:tester` | runs the project's lint, type-check, tests and build, proves every requirement, and writes browser steps for you | no |
+| `family:reviewer` | reviews the change fresh, without knowing why it was written: verified `file:line` findings and a verdict | no |
+| `family:improver` | reads the family's own failures and traces and proposes one change to the family | no |
 
-Children never talk to each other. They hand work over through files in `.family/tasks/<task-id>/` in the target project, and each role keeps its own memory in `.family/roles/<role>/`. A hook stops a child from writing anywhere else, and lets it run only the project's own commands and read-only git (a guard, not a sandbox: those commands run the project's code).
-If you keep a styleguide in `~/.claude/family/styleguide/styleguide.md` (rules with IDs such as `S-TS-01`, decided conflicts, a Projects table of tags), it is the family's base: the coder writes by it, the reviewer cites it, and where it covers a topic it wins over the project's instruction files. It stays on your machine: the family ships none.
-Built only on Claude Code: subagents, skills, hooks and Claude in Chrome.
+## Modes: only the children a task needs
 
-> **Status:** v0. Every module is built; the live checks run on real tasks. See [`CHANGELOG.md`](CHANGELOG.md) and [`ROADMAP.md`](ROADMAP.md).
+| Mode | Children | For |
+|---|---|---|
+| `full` | planner coder tester reviewer | a feature or a change |
+| `ui` | planner designer coder tester reviewer | UI from Figma |
+| `fix` | coder tester | a small, clear fix in a known place |
+| `check` | tester | does it pass? |
+| `check-fix` | tester coder tester | find what fails, fix it, check again |
+| `review` | reviewer | a review only |
+| `review-fix` | reviewer coder reviewer | review, fix the findings, review again |
+| `plan` | planner | a plan only |
+| `investigate` | planner tester | find out before changing anything |
+| `investigate-ui` | designer tester | compare the screen with the design |
+| `review-improve` | reviewer improver | review a change and improve the family from it |
+
+Mom picks the mode from the task's signals and says why in one line. You can change it before the go.
+
+## Boundaries and protection
+
+- **Write guard.** A hook keeps every child inside the paths its role may write. The coder writes project files; every other child writes only its own files in the task folder.
+- **Command guard.** Children run only the commands listed in `.family/stack.md` and read-only git. Anything that chains, redirects or substitutes is refused, and the checking roles may not add output or config flags. It is a guard, not a sandbox: those commands run the project's own code.
+- **Browser guard.** Only the designer may use the browser, only on figma.com, and only to read.
+- **Spawn gate.** No `family:*` child starts without a valid, signed permission ID for this machine, and, for everyone but the owner, on an unmodified copy (a signed integrity manifest).
+- **Protected files.** In the family's own repo, the license, the protection and its checks are changed only by the owner, by hand.
+
+## Styleguide
+
+If you keep a styleguide in `~/.claude/family/styleguide/styleguide.md` (rules with IDs such as `S-TS-01`, decided conflicts, and a Projects table of tags), it becomes the family's base. The coder writes by it, the tester runs its `git grep` checks, and every rule finding of the reviewer names its rule. Where the styleguide covers a topic, it wins over the project's instruction files; rules tagged for another project are skipped. Rules the reviewer could not cite collect in `candidates.md`. The styleguide stays on your machine: the family ships none.
+
+## Debug trace and self-improvement
+
+- **Inbox.** The family notes its own failures by itself: rejected reports, fix loops at their limit, guard denials, stops with a reason. `/family:mom inbox` lists them.
+- **Trace.** `/family:mom debug <task>` records every family command, every child with its tokens, and every tool call in `~/.claude/family/traces/<project>/<task>/`, outside the project. A trace holds no file contents and no command arguments. `/family:mom trace` shows tokens per role, the largest tool results and every failure; `family trace --all` sums every run and shows which step fails most often.
+- **Improver.** `/family:mom improve` reads the inbox and the traces, finds the cause in the family's prompts, templates or CLI, and writes one proposal. A small one (at most 4 family files, no new dependency, no new permission) Mom approves and builds as a PR; a big one waits for you. On a grantee's machine the proposal becomes an issue draft for the owner, with no project names or paths.
 
 ## Use
 
 ```
 /family:mom <task>               a new task: brief, route, then the children one by one
 /family:mom auto <task>          the same, with one go for the whole route (no stop after the plan)
-                                 Mom picks a mode: only the children the task needs (fix, review-fix,
-                                 investigate, …; see skills/mom/SKILL.md), and you can change it
+/family:mom debug <task>         a trial run that records every step (debug stays on until debug off)
 /family:mom tasks                task ids with their state and title
 /family:mom stop                 pause the task and switch Mom off (saying "stop" works too)
 /family:mom resume [<task-id>]   bring Mom back to a task, also from a new session
-/family:mom debug <task>         a trial run that records every step (debug stays on until debug off)
 /family:mom trace [<task-id>]    the trace of a run: tokens per role, largest tool results, failures
 /family:mom inbox                the family's own failures, collected for the Improver
 /family:mom improve              the Improver proposes one fix from them and the traces: the owner's family builds it as a PR
                                  on a yes; anyone else gets an issue draft to send to the owner
-/family:mom done <task-id>       delete a finished task's folder (role memory stays)
+/family:mom done <task-id>       delete a finished task's folder (role memory and traces stay)
 /family:mom selftest             every child can write its own files and nothing else
 ```
 
@@ -50,22 +156,46 @@ claude plugin marketplace add MagisterUnivers/Multi-agent-Family
 claude plugin install family@multi-agent-family --scope user
 ```
 
-Put the two files of your permission ID (`permission.txt`, `permission.txt.sig`) into `~/.claude/family/`.
-A permission works only on the machines it was issued for: when you ask, send your machine ID. `/family:mom` prints it in its "blocked" message.
-Then run `/reload-plugins` in an open session, or start a new one.
-Without a valid permission ID, or on a modified copy, the family refuses to start.
+Put the two files of your permission ID (`permission.txt`, `permission.txt.sig`) into `~/.claude/family/`. A permission works only on the machines it was issued for: when you ask, send your machine ID. `/family:mom` prints it in its "blocked" message. Then run `/reload-plugins` in an open session, or start a new one. Without a valid permission ID, or on a modified copy, the family refuses to start.
+
+## Project layout
+
+```
+.claude-plugin/marketplace.json     the repo as marketplace "multi-agent-family"
+plugins/family/                     the plugin that gets installed
+  agents/<role>.md                  the children
+  skills/mom/SKILL.md               Mom: the judgement (task, route, briefs, reports)
+  skills/mom/templates/             files the CLI copies into .family/
+  bin/family                        the CLI behind Mom: folders, task state, report checks
+  lib/                              roles and their paths, the inbox, the trace
+  hooks/                            the spawn gate, the write guard, the trace hook
+  security/                         permission gate, signers, revocations, INTEGRITY
+scripts/check.sh                    validation; runs the unit tests in scripts/test_*.py
+docs/modules/                       one spec per module
+```
+
+## Documentation
+
+| Document | What it covers |
+|---|---|
+| [ROADMAP.md](ROADMAP.md) | principles, the file contract, every module and when it counts as done |
+| [CHANGELOG.md](CHANGELOG.md) | what each release changed |
+| [docs/modules/](docs/modules/) | one spec per module: goal, decisions with their reasons, files, done-when, out of scope |
+| [Permission gate](docs/modules/00b-permission-gate.md) | how permission IDs, machine binding and the integrity manifest work |
+| [Mom](docs/modules/01-mom.md) · [Planner](docs/modules/02-planner.md) · [Coder](docs/modules/03-coder.md) · [Tester](docs/modules/04-tester.md) · [Reviewer](docs/modules/05-reviewer.md) · [Improver](docs/modules/05b-improver.md) · [Designer](docs/modules/06-designer.md) | the roles |
+| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) | the features around them |
+| [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | how to propose a change, how to report a vulnerability |
 
 ## Develop
 
-Clone the repo and install from the clone, so edits load from your folder:
+Clone the repo and install from the clone, so edits load from your folder (this needs the owner's permission like any other use):
 
 ```bash
 claude plugin marketplace add /path/to/multi-agent-family
 claude plugin install family@multi-agent-family --scope user
 ```
 
-After an edit: `scripts/check.sh`, then `/reload-plugins`, then `/family:mom selftest`.
-See [`CLAUDE.md`](CLAUDE.md) for the rules of the repo.
+After an edit: `scripts/check.sh`, then `/reload-plugins`, then `/family:mom selftest`. One module is one branch and one pull request, with its spec written first. See [CLAUDE.md](CLAUDE.md) for the rules of the repo.
 
 ## License
 
