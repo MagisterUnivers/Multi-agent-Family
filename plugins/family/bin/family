@@ -204,6 +204,11 @@ def check_stack(top: Path) -> None:
 
 def role_notes(role: str, status: dict) -> str:
     """The part of a child's brief that only its role needs."""
+    if role == "designer":
+        return (f"\n## For the designer\n\n"
+                f"- Write `design/design.md` from `{TEMPLATES / 'design.md'}` and `design/tokens.json` from `{TEMPLATES / 'tokens.json'}` (W3C DTCG).\n"
+                f"- Map every token to the project's own tokens in `{family_dir() / 'stack.md'}`.\n"
+                f"- Read Figma only: never edit, comment, sign in or download without the human.\n")
     if role == "improver":
         owner = status.get("improve", {}).get("owner")
         return (f"\n## For the improver\n\n"
@@ -378,7 +383,7 @@ def cmd_brief(args) -> int:
     save(folder, status)
     memory = family_dir() / "roles" / role / "MEMORY.md"
     inputs = [folder / name for name in roles.INPUTS[role] if (folder / name.rstrip("/")).exists()]
-    if (role == "planner" or role in roles.SHELL_ROLES) and (family_dir() / "stack.md").exists():
+    if (role in ("planner", "designer") or role in roles.SHELL_ROLES) and (family_dir() / "stack.md").exists():
         inputs.append(family_dir() / "stack.md")
     if role == "coder" and status.get("round", 0) > 0:
         last = status["history"][-1]
@@ -610,6 +615,48 @@ def check_proposal(folder: Path, status_owner: bool) -> None:
             raise Fail("the issue draft names this machine's paths or this project; describe the family's failure only")
 
 
+def dtcg_tokens(node, path=(), group_type=None):
+    """(dotted path, has a type) for every token of a W3C DTCG tree; a bare value is an untyped token."""
+    if not isinstance(node, dict):
+        return [(".".join(path), False)] if path else []
+    if "$value" in node:
+        alias = isinstance(node["$value"], str) and re.fullmatch(r"\{[^{}]+\}", node["$value"].strip())
+        return [(".".join(path), bool(node.get("$type") or group_type or alias))]  # an alias takes its target's type
+    found = []
+    for key, child in node.items():
+        if not key.startswith("$"):
+            found += dtcg_tokens(child, path + (key,), node.get("$type") or group_type)
+    return found
+
+
+def check_design(folder: Path) -> None:
+    parts = check_sections("design/design.md", (folder / "design" / "design.md").read_text(), roles.DESIGN_SECTIONS)
+    if not re.search(r"figma\.com/\S*node-id=", parts["Source"]):
+        raise Fail("design.md names no Figma link with a node-id under Source")
+    tokens_file = folder / "design" / "tokens.json"
+    if not tokens_file.is_file():
+        raise Fail("the designer wrote no design/tokens.json")
+    try:
+        tree = json.loads(tokens_file.read_text())
+    except ValueError as err:
+        raise Fail(f"design/tokens.json is not valid JSON: {err}")
+    if not isinstance(tree, dict):
+        raise Fail("design/tokens.json must be a JSON object of token groups")
+    tokens = dtcg_tokens(tree)
+    if not tokens:
+        raise Fail("design/tokens.json has no token ({\"$value\": …, \"$type\": …})")
+    untyped = [name for name, typed in tokens if not typed]
+    if untyped:
+        raise Fail(f"design/tokens.json has tokens without a $type: {', '.join(untyped[:5])}")
+    mapping = parts["Token mapping"]
+    def mapped(name):
+        return any(re.search(rf"(?<![\w.\-/]){re.escape(form)}(?![\w.\-/]*[\w])", mapping)
+                   for form in (name, name.replace(".", "/")))
+    unmapped = [name for name, _ in tokens if not mapped(name)]
+    if unmapped:
+        raise Fail(f"design.md's Token mapping does not map {', '.join(unmapped[:5])}")
+
+
 def check_report(folder: Path, role: str, token: str, baseline=None) -> dict:
     report = folder / role / "report.md"
     if not report.exists():
@@ -645,6 +692,8 @@ def check_report(folder: Path, role: str, token: str, baseline=None) -> dict:
         check_review(folder, fields["status"])
     if role == "improver" and fields["status"] == "done":
         check_proposal(folder, bool(json.loads((folder / "status.json").read_text()).get("improve", {}).get("owner")))
+    if role == "designer" and fields["status"] == "done":
+        check_design(folder)
     fields["files"] = files
     return fields
 

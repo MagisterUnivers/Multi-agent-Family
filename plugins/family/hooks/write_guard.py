@@ -49,6 +49,13 @@ def decide(event: dict) -> None:
         raise Denied(f"{err} {gate.HOW_TO_ASK}{gate.this_machine()}")
     tool_input = event.get("tool_input") or {}
     cwd = Path(event.get("cwd") or os.getcwd())
+    tool = str(event.get("tool_name") or "")
+    if tool.startswith(roles.BROWSER_PREFIX):
+        why = roles.may_browse(role, tool[len(roles.BROWSER_PREFIX):], tool_input)
+        if why:
+            raise Denied(f"family browser guard: {agent} may not use {tool}: {why}. (agent_type={agent})",
+                         note=f"{agent} used {tool}: {why}")
+        return
     if event.get("tool_name") == "Bash":
         root = roles.project_root(cwd)
         stack = root / roles.FAMILY / "stack.md"

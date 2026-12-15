@@ -61,6 +61,8 @@ TEST_SECTIONS = ("Commands", "Requirements", "In the browser", "Failures", "Verd
 # Sections of the reviewer's review.md, and the severities of a finding (only nits allow an approve).
 REVIEW_SECTIONS = ("Findings", "Checked and clean", "Verdict")
 SEVERITIES = ("bug", "rule", "perf", "leftover", "docs", "scope", "nit")
+# Sections of the designer's design/design.md.
+DESIGN_SECTIONS = ("Source", "Component tree", "States", "Spacing and layout", "Assets", "Token mapping", "For the tester")
 # Sections of the improver's proposal.md.
 PROPOSAL_SECTIONS = ("Notes", "Cause", "Change", "Files", "Test", "Task for the family")
 # Files of the family repo that only the owner changes, by hand: the license, the protection and
@@ -234,3 +236,26 @@ def repo_path(name: str, plugin_root: str = "") -> str:
             and name.casefold() != "license":
         name = PLUGIN_PREFIX + name
     return name
+
+
+# Claude in Chrome: only the designer uses it, read-only, on Figma.
+BROWSER_PREFIX = "mcp__claude-in-chrome__"
+BROWSER_READ = ("tabs_context_mcp", "tabs_create_mcp", "tabs_close_mcp", "get_page_text", "read_page", "find")
+COMPUTER_READ = ("screenshot", "zoom", "scroll", "scroll_to", "hover")  # no click, no typing, no keys
+
+
+def may_browse(role: str, tool: str, tool_input: dict) -> str:
+    """'' when a family child may use this Claude in Chrome tool with this input; otherwise why not."""
+    if role != "designer":
+        return f"the {role} does not use the browser"
+    if tool in BROWSER_READ:
+        return ""
+    if tool == "navigate":
+        url = str(tool_input.get("url") or "")
+        if re.match(r"^(https://)?(www\.)?figma\.com/", url) or url in ("back", "forward"):
+            return ""
+        return "the designer opens only figma.com links"
+    if tool == "computer":
+        action = str(tool_input.get("action") or "")
+        return "" if action in COMPUTER_READ else f"the designer only reads Figma: no {action or 'action'}"
+    return "the designer reads Figma only through tabs, navigate, page text and zoom"

@@ -32,10 +32,10 @@ class WriteGuardTest(SignedPluginCase):
         self.permit(scope="owner")  # skips the integrity hash on every call; one test covers it
         self.root = self.project()
 
-    def guard(self, agent, path, tool="Write", cwd=None, raw=None):
+    def guard(self, agent, path, tool="Write", cwd=None, raw=None, tool_input=None):
         key = {"NotebookEdit": "notebook_path", "Bash": "command"}.get(tool, "file_path")
         event = {"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": tool,
-                 "cwd": str(cwd or self.root), "tool_input": {key: str(path)}}
+                 "cwd": str(cwd or self.root), "tool_input": tool_input or {key: str(path)}}
         if agent is not None:
             event["agent_type"] = agent
         result = subprocess.run(["python3", str(self.plugin / "hooks" / "write_guard.py")],
@@ -158,6 +158,30 @@ class WriteGuardTest(SignedPluginCase):
     def test_the_same_paths_are_free_in_other_projects(self):
         self.assertAllowed("family:coder", self.root / "LICENSE")
         self.assertAllowed("family:coder", self.root / "scripts/check.sh")
+
+    # the designer's browser
+    def browse(self, agent, tool, **tool_input):
+        return self.guard(agent, None, tool=f"mcp__claude-in-chrome__{tool}", tool_input=tool_input or {"x": 1})
+
+    def test_the_designer_reads_figma_only(self):
+        for tool, kw in (("get_page_text", {}), ("read_page", {}), ("find", {"query": "Inspect"}),
+                         ("tabs_create_mcp", {}), ("tabs_close_mcp", {"tabId": "1"}),
+                         ("navigate", {"url": "https://www.figma.com/design/abc/F?node-id=1-2&m=dev"}),
+                         ("computer", {"action": "zoom", "region": [0, 0, 10, 10]}), ("computer", {"action": "screenshot"})):
+            with self.subTest(tool=tool, kw=kw):
+                self.assertIsNone(self.browse("family:designer", tool, **kw))
+        for tool, kw, words in (("navigate", {"url": "https://evil.example/figma.com/"}, "only figma.com"),
+                                ("computer", {"action": "left_click", "coordinate": [1, 1]}, "no left_click"),
+                                ("computer", {"action": "type", "text": "x"}, "no type"),
+                                ("computer", {"action": "key", "text": "Delete"}, "no key"),
+                                ("form_input", {"ref": "r", "value": "x"}, "reads Figma only"),
+                                ("javascript_tool", {"text": "x"}, "reads Figma only")):
+            with self.subTest(tool=tool, kw=kw):
+                self.assertIn(words, self.browse("family:designer", tool, **kw))
+
+    def test_other_children_do_not_browse(self):
+        self.assertIn("does not use the browser", self.browse("family:coder", "get_page_text"))
+        self.assertIsNone(self.browse(None, "computer", action="left_click"))
 
     # who the guard ignores
     def test_main_session_writes_anything(self):
