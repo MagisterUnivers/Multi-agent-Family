@@ -1,35 +1,46 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Andrii Shaposhnikov (MagisterUnivers). All rights reserved.
 # Use requires his written permission; see LICENSE.
-"""The family's debug trace (module 11): every step of a run, for the owner and the Improver.
+"""The tracer (modules 11 and 12): every run of the family, for the owner and the Improver.
 
-Debug is on for a project while <project>/.family/debug exists. Then the CLI and the hooks
-append one JSON object per event to <permission dir>/traces/<project>/<task>/trace.jsonl,
-outside every project and outside git; `family done` leaves it. A trace holds no content:
-paths relative to the project, a shell command whole only when it is one of stack.md's
-commands (else its program alone), sizes instead of text. Nothing here may break a run.
+The base trace is always on in a project with .family/: the CLI and the hooks append one
+JSON object per event to <permission dir>/traces/<project>/<task>/trace.jsonl, outside every
+project and outside git, and keep each brief and report (without the session token) next
+to it; `family done` leaves them. Events hold no content: paths relative to the project, a
+shell command whole only when it is one of stack.md's commands (else its program alone),
+sizes instead of text. In debug mode (<project>/.family/debug) the transcripts are copied
+too, up to a size cap. Nothing here may break a run.
 """
 import collections
 import contextlib
 import datetime
 import fcntl
 import json
+import os
 import re
 from pathlib import Path
 
 import gate
 import roles
 
-DEBUG = "debug"            # the switch, in .family/
+DEBUG = "debug"            # the switch for the full trace, in .family/
 CURRENT = "trace.json"     # the task and role of the last brief, in .family/
 NO_TASK = "-"
+LIMIT_MB = 2048            # transcript copies above this are deleted, oldest first
+GUARD_DENIAL = ("family write guard", "family command guard", "family browser guard", "write guard failed")
 
 
 def traces_dir() -> Path:
     return gate.permission_dir() / "traces"
 
 
+def active(root: Path) -> bool:
+    """The base trace: every project the family works in."""
+    return (Path(root) / roles.FAMILY).is_dir()
+
+
 def enabled(root: Path) -> bool:
+    """The full trace: debug mode."""
     return (Path(root) / roles.FAMILY / DEBUG).is_file()
 
 
@@ -42,13 +53,20 @@ def current(root: Path) -> dict:
 
 
 def set_current(root: Path, task: str, role: str) -> None:
-    if enabled(root):
+    if active(root):
         (Path(root) / roles.FAMILY / CURRENT).write_text(json.dumps({"task": task, "role": role}) + "\n")
 
 
+def safe(name: str) -> str:
+    return re.sub(r"[^\w.-]+", "_", name or NO_TASK).strip(".") or NO_TASK
+
+
+def task_dir(project: str, task: str) -> Path:
+    return traces_dir() / safe(project) / safe(task)
+
+
 def trace_file(project: str, task: str) -> Path:
-    safe = lambda s: re.sub(r"[^\w.-]+", "_", s or NO_TASK).strip(".") or NO_TASK  # noqa: E731
-    return traces_dir() / safe(project) / safe(task) / "trace.jsonl"
+    return task_dir(project, task) / "trace.jsonl"
 
 
 @contextlib.contextmanager
@@ -69,10 +87,10 @@ def stamp() -> str:
 
 
 def add(root: Path, kind: str, task: str = "", role: str = "", **fields) -> None:
-    """Appends one event when debug is on for the project. Never raises."""
+    """Appends one event to the project's trace. Never raises."""
     try:
         root = Path(root)
-        if not enabled(root):
+        if not active(root):
             return
         here = current(root)
         event = {"at": stamp(), "kind": kind, "task": task or here.get("task") or NO_TASK,
@@ -144,10 +162,24 @@ def size(value) -> int:
 USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
 
-def usage(transcript: str) -> dict:
-    """Tokens, turns and tool calls of a transcript. One message is streamed over several lines
-    that repeat its usage, so each message id counts once."""
-    per_message, tools, first, last, model = {}, 0, None, None, ""
+def blocks(item: dict) -> list:
+    message = item.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    return [c for c in content if isinstance(c, dict)] if isinstance(content, list) else []
+
+
+def result_text(block: dict) -> str:
+    content = block.get("content")
+    if isinstance(content, list):
+        return "\n".join(str(c.get("text") or "") for c in content if isinstance(c, dict))
+    return str(content or "")
+
+
+def read_transcript(transcript: str, root: Path = None, allowed=()) -> dict:
+    """Tokens, turns, time and every tool call of a transcript, in one pass. One message is
+    streamed over several lines that repeat its usage, so each message id counts once. A call's
+    target follows target(); a guard's denial is left out (the guard traced it)."""
+    per_message, first, last, model, pending, calls, seen = {}, None, None, "", {}, [], set()
     try:
         with open(transcript, encoding="utf-8") as lines:
             for line in lines:
@@ -159,20 +191,145 @@ def usage(transcript: str) -> dict:
                 if when:
                     first, last = first or when, when
                 message = item.get("message")
-                if item.get("type") != "assistant" or not isinstance(message, dict):
-                    continue
-                key = message.get("id") or f"line-{len(per_message)}"
-                if isinstance(message.get("usage"), dict):
-                    per_message[key] = message["usage"]
-                model = message.get("model") or model
-                content = message.get("content")
-                if isinstance(content, list):
-                    tools += sum(1 for c in content if isinstance(c, dict) and c.get("type") == "tool_use")
+                if item.get("type") == "assistant" and isinstance(message, dict):
+                    key = message.get("id") or f"line-{len(per_message)}"
+                    if isinstance(message.get("usage"), dict):
+                        per_message[key] = message["usage"]
+                    model = message.get("model") or model
+                    for b in blocks(item):
+                        if b.get("type") == "tool_use" and b.get("id") not in seen:
+                            seen.add(b.get("id"))
+                            pending[b.get("id")] = {"tool": str(b.get("name") or ""), "at": when,
+                                                    "target": target(str(b.get("name") or ""), b.get("input"),
+                                                                     root or Path("/"), allowed) if root else ""}
+                elif item.get("type") == "user":
+                    for b in blocks(item):
+                        call = pending.pop(b.get("tool_use_id"), None) if b.get("type") == "tool_result" else None
+                        if call is None:
+                            continue
+                        text = result_text(b)
+                        if b.get("is_error") and any(mark in text for mark in GUARD_DENIAL):
+                            continue
+                        call.update(ok=not b.get("is_error"), out=len(text), ms=span_ms(call.pop("at"), when))
+                        if b.get("is_error"):
+                            call["error"] = error_line(text)
+                        calls.append(call)
     except OSError:
         return {}
+    for call in pending.values():  # a call the run ended on, with no result
+        call.pop("at", None)
+        calls.append(dict(call, ok=False, error="no result"))
     total = {k: sum(int(u.get(k) or 0) for u in per_message.values()) for k in USAGE_KEYS}
-    total.update(turns=len(per_message), tool_calls=tools, model=model, ms=span_ms(first, last))
+    total.update(turns=len(per_message), tool_calls=len(calls), model=model, ms=span_ms(first, last), calls=calls)
     return total
+
+
+def usage(transcript: str) -> dict:
+    """Tokens, turns, time and the number of tool calls of a transcript."""
+    found = read_transcript(transcript)
+    found.pop("calls", None)
+    return found
+
+
+# ---------- briefs, reports and transcript copies
+
+def redact_token(text: str, token: str) -> str:
+    text = text.replace(token, "<token>") if token else text
+    return re.sub(r"(?im)^(\s*token:\s*)\S+", r"\1<token>", text)
+
+
+def save_text(root: Path, task: str, kind: str, role: str, text: str, token: str = "") -> None:
+    """Keeps a brief (what a child was asked) or a report (what it returned), numbered in order."""
+    try:
+        root = Path(root)
+        if not active(root):
+            return
+        folder = task_dir(root.name, task) / kind
+        with locked():
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            n = len(list(folder.glob("*.md"))) + 1
+            (folder / f"{n:02d}-{safe(role)}.md").write_text(redact_token(text, token), encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        return
+
+
+def limit_mb() -> int:
+    try:
+        return max(1, int((traces_dir() / "limit.txt").read_text().strip()))
+    except (OSError, ValueError):
+        return LIMIT_MB
+
+
+def set_limit(mb: int) -> None:
+    traces_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
+    (traces_dir() / "limit.txt").write_text(f"{int(mb)}\n")
+
+
+def copies() -> list:
+    return sorted(traces_dir().glob("*/*/transcripts/*.jsonl"), key=lambda p: p.stat().st_mtime)
+
+
+def prune() -> list:
+    """Deletes the oldest transcript copies until they fit the cap; returns what it deleted."""
+    found = copies()
+    total, cap, gone = sum(p.stat().st_size for p in found), limit_mb() * 1024 * 1024, []
+    for path in found:
+        if total <= cap:
+            break
+        total -= path.stat().st_size
+        path.unlink(missing_ok=True)
+        gone.append(path)
+    return gone
+
+
+def copy_transcript(root: Path, src: str, name: str, task: str = "") -> None:
+    """Debug mode: appends what is new in a transcript to its copy in the task's trace, then
+    keeps the copies under the cap. The copy's own length says where the last one ended."""
+    try:
+        root = Path(root)
+        if not enabled(root) or not src or not os.path.isfile(src):
+            return
+        task = task or current(root).get("task") or NO_TASK
+        dest = task_dir(root.name, task) / "transcripts" / f"{safe(name)}.jsonl"
+        with locked():
+            dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            marker = dest.with_suffix(".offset")
+            start = int(marker.read_text()) if marker.exists() else 0
+            with open(src, "rb") as source:
+                source.seek(start if start <= os.path.getsize(src) else 0)
+                chunk = source.read()
+            with open(dest, "ab") as out:
+                out.write(chunk)
+            marker.write_text(str(start + len(chunk)))
+            prune()
+    except Exception:  # noqa: BLE001
+        return
+
+
+def story(path: Path, result_chars: int = 2000) -> str:
+    """A copied transcript as text: the prompt, everything the model wrote, each tool call
+    with its result, in order. Thinking blocks are kept by Claude Code without their text."""
+    out = [f"### {Path(path).stem}"]
+    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        kind, message = item.get("type"), item.get("message")
+        if kind == "user" and isinstance(message, dict) and isinstance(message.get("content"), str):
+            out.append(f"\n**asked:**\n{message['content']}")
+        for b in blocks(item):
+            if kind == "user" and b.get("type") == "text":
+                out.append(f"\n**asked:**\n{b.get('text', '')}")
+            elif kind == "assistant" and b.get("type") == "text" and b.get("text", "").strip():
+                out.append(f"\n**wrote:**\n{b['text']}")
+            elif kind == "assistant" and b.get("type") == "tool_use":
+                out.append(f"\n**{b.get('name')}** `{json.dumps(b.get('input'), ensure_ascii=False)[:500]}`")
+            elif kind == "user" and b.get("type") == "tool_result":
+                text = result_text(b)
+                more = f"\n… {len(text) - result_chars} more chars in the transcript" if len(text) > result_chars else ""
+                out.append(f"{'error' if b.get('is_error') else 'result'}:\n```\n{text[:result_chars]}\n```{more}")
+    return "\n".join(out) + "\n"
 
 
 def span_ms(first, last):
@@ -294,6 +451,27 @@ def task_summary(project: str, task: str, events: list) -> str:
     lines += ["", "Failures, in order:" if failures else "Failures: none"]
     lines += [f"- {e.get('at', '')[11:19]} {e.get('role') or 'mom'}: {failure_text(e)}" for e in failures]
     return "\n".join(lines) + "\n"
+
+
+def step_line(project: str, task: str, role: str) -> str:
+    """One child's step, from its last brief on: tokens, tool calls, failures, the largest result, time."""
+    events = read(trace_file(project, task))
+    starts = [i for i, e in enumerate(events) if e.get("kind") == "brief" and e.get("role") == role]
+    step = [e for e in events[starts[-1]:] if e.get("role") == role] if starts else []
+    child = next((e for e in reversed(step) if e.get("kind") == "child"), None)
+    if not child:
+        return f"trace: {role}: no record of its run yet (the tracer reads it when the child ends)"
+    calls = [e for e in step if e.get("kind") == "tool"]
+    failed = [e for e in calls if e.get("ok") is False]
+    heavy = max(calls, key=lambda e: e.get("out") or 0, default=None)
+    line = (f"trace: {role}: {k(tokens(child))} tokens (in {k(child.get('input_tokens'))}, out "
+            f"{k(child.get('output_tokens'))}, cache read {k(child.get('cache_read_input_tokens'))}, cache write "
+            f"{k(child.get('cache_creation_input_tokens'))}), {child.get('turns', 0)} turns, {len(calls)} tool calls, "
+            f"{len(failed)} failed, {seconds(child.get('ms'))}" + (f", model {child['model']}" if child.get("model") else ""))
+    if heavy and heavy.get("out"):
+        line += f"\n  largest result: {heavy.get('tool')} {heavy.get('target') or ''}: {k(heavy.get('out'))} chars"
+    line += "".join(f"\n  failed: {failure_text(e)}" for e in failed)
+    return line
 
 
 def all_summary(traces: list, owner: bool = True) -> str:

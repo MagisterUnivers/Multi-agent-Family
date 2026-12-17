@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Andrii Shaposhnikov (MagisterUnivers). All rights reserved.
 # Use requires his written permission; see LICENSE.
-"""Unit tests for the debug trace (module 11): plugins/family/lib/trace.py, hooks/trace_hook.py,
+"""Unit tests for the tracer (modules 11 and 12): plugins/family/lib/trace.py, hooks/trace_hook.py,
 the trace hooks in hooks.json and `family debug` / `family trace`.
 
 Run: python3 scripts/test_trace.py
@@ -11,6 +11,8 @@ import subprocess
 import unittest
 
 from testkit import SignedPluginCase
+
+STACK = "# Stack\n\n## Commands\n| What | Command |\n|---|---|\n| test | npm test |\n"
 
 
 class TraceTest(SignedPluginCase):
@@ -42,11 +44,14 @@ class TraceTest(SignedPluginCase):
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
     def all_text(self):
-        return "".join(p.read_text() for p in self.traces().glob("*/trace.jsonl")) if self.traces().exists() else ""
+        if not self.traces().exists():
+            return ""
+        return "".join(p.read_text() for p in self.traces().rglob("*") if p.is_file() and p.suffix in (".jsonl", ".md"))
 
-    def started(self):
-        """Debug on, a task routed to the coder and briefed: hooks now belong to it."""
-        self.family("debug", "on")
+    def started(self, debug=False):
+        """A task routed to the coder and briefed: hooks now belong to it."""
+        if debug:
+            self.family("debug", "on")
         task = self.family("new", "Add a button").strip()
         self.family("route", task, "coder")
         self.family("brief", task, "coder", self.token, "--dirty-ok")
@@ -57,88 +62,90 @@ class TraceTest(SignedPluginCase):
         path.write_text("".join(json.dumps(line) + "\n" for line in lines))
         return str(path)
 
+    def child_run(self, role="coder", calls=(), name="agent.jsonl", agent_id="a1"):
+        """A child's transcript with these (tool, input, result, is_error) calls, then its SubagentStop."""
+        lines, n = [{"type": "user", "timestamp": "2026-12-15T10:00:00Z", "message": {"content": "the brief"}}], 0
+        for tool, tool_input, result, is_error in calls:
+            n += 1
+            lines.append({"type": "assistant", "timestamp": f"2026-12-15T10:00:{n:02d}Z", "message": {
+                "id": f"m{n}", "model": "claude-x", "usage": {"output_tokens": 10},
+                "content": [{"type": "text", "text": f"I will use {tool}"},
+                            {"type": "tool_use", "id": f"t{n}", "name": tool, "input": tool_input}]}})
+            lines.append({"type": "user", "timestamp": f"2026-12-15T10:00:{n:02d}Z", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": f"t{n}", "content": result, "is_error": is_error}]}})
+        path = self.transcript(name, lines)
+        self.hook({"hook_event_name": "SubagentStop", "agent_type": f"family:{role}", "agent_id": agent_id,
+                   "agent_transcript_path": path})
+        return path
+
     # the switch
 
     def test_debug_on_off_status(self):
         self.family("init")
         self.assertIn("debug is off", self.family("debug", "status"))
-        self.assertIn("debug is on for site", self.family("debug", "on"))
+        self.assertIn("debug is on for site (the base trace is always on)", self.family("debug", "on"))
         self.assertTrue((self.root / ".family/debug").is_file())
         self.assertIn("debug is off", self.family("debug", "off"))
         self.assertFalse((self.root / ".family/debug").exists())
         self.assertIn("Usage", self.family("debug", "maybe", ok=False))
 
-    def test_without_debug_nothing_is_written(self):
-        self.family("init")
-        task = self.family("new", "Add a button").strip()
-        self.family("route", task, "coder")
-        self.hook({"hook_event_name": "PostToolUse", "tool_name": "Read", "tool_input": {"file_path": str(self.root / "a")},
-                   "tool_response": "x"})
-        self.assertFalse(self.traces().exists())
-        self.assertFalse((self.root / ".family/trace.json").exists())
+    # the base trace: always on
 
-    # what the CLI records
-
-    def test_commands_briefs_and_reports_are_traced_without_the_token(self):
+    def test_the_base_trace_keeps_briefs_reports_and_calls_without_the_token(self):
         task = self.started()
         self.assertEqual(json.loads((self.root / ".family/trace.json").read_text()), {"task": task, "role": "coder"})
         (self.root / ".family/tasks" / task / "coder").mkdir(exist_ok=True)
         (self.root / ".family/tasks" / task / "coder/report.md").write_text(f"status: done\ntoken: {self.token}\nfiles: changes.md\n---\nx\n")
         self.family("report", task, "coder", self.token, ok=False)  # no changes.md: rejected
         events = self.events(task)
-        kinds = [e["kind"] for e in events]
-        self.assertIn("brief", kinds)
-        commands = [e["command"] for e in events if e["kind"] == "cli"]
-        self.assertEqual(commands, ["new", "route", "brief", "report"])
+        self.assertEqual([e["command"] for e in events if e["kind"] == "cli"], ["new", "route", "brief", "report"])
         rejected = [e for e in events if e["kind"] == "report"][0]
         self.assertEqual(rejected["result"], "rejected")
-        self.assertTrue(rejected["reason"])
-        failed = [e for e in events if e["kind"] == "cli"][-1]
-        self.assertEqual(failed["exit"], 1)
         self.assertTrue(any(e["kind"] == "wait" for e in events))
+        brief = (self.traces() / task / "briefs" / "01-coder.md").read_text()
+        self.assertIn("coder", brief)
+        report = (self.traces() / task / "reports" / "01-coder.md").read_text()
+        self.assertIn("token: <token>", report)
         self.assertNotIn(self.token, self.all_text())
+        self.assertFalse((self.traces() / task / "transcripts").exists())
+
+    def test_a_childs_calls_come_from_its_transcript_without_content(self):
+        task = self.started()
+        (self.root / ".family/stack.md").write_text(STACK)
+        self.child_run(calls=[
+            ("Read", {"file_path": str(self.root / "src/a.ts")}, "const secret = 'hunter2'", False),
+            ("Bash", {"command": "API_KEY=abc curl -H 'x: hunter3' https://x"}, "ok", False),
+            ("Bash", {"command": "npm test"}, "Exit code 1\n/Users/x/src/a.ts: 3 problems", True),
+            ("Write", {"file_path": str(self.root / "x")}, "family write guard: family:coder may not write x", True),
+        ])
+        tools = [e for e in self.events(task) if e["kind"] == "tool"]
+        self.assertEqual([(e["role"], e["target"], e["ok"]) for e in tools],
+                         [("coder", "src/a.ts", True), ("coder", "curl …", True), ("coder", "npm test", False)])
+        self.assertEqual(tools[2]["error"], "Exit code 1")
+        self.assertGreater(tools[0]["out"], 0)
+        child = [e for e in self.events(task) if e["kind"] == "child"][0]
+        self.assertEqual((child["tool_calls"], child["turns"], child["output_tokens"]), (3, 4, 40))
+        for secret in ("hunter2", "hunter3", "abc", "/Users/x"):
+            self.assertNotIn(secret, self.all_text())
+
+    def test_tool_hooks_run_only_in_debug_and_only_for_mom(self):
+        task = self.started()
+        read = {"hook_event_name": "PostToolUse", "tool_name": "Read", "tool_input": {"file_path": str(self.root / "a")},
+                "tool_response": "x", "duration_ms": 12}
+        self.hook(read)
+        self.assertFalse(any(e["kind"] == "tool" for e in self.events(task)))
+        self.family("debug", "on")
+        self.hook(read)
+        self.hook(dict(read, agent_type="family:coder"))  # a child's call comes from its transcript
+        tools = [e for e in self.events(task) if e["kind"] == "tool"]
+        self.assertEqual([(e["role"], e["target"], e["ms"]) for e in tools], [("mom", "a", 12)])
 
     def test_a_failed_command_carries_its_reason(self):
         self.family("init")
-        self.family("debug", "on")
         self.family("route", "2026-01-01-nothing", "coder", ok=False)
         failed = [e for e in self.events("2026-01-01-nothing") if e["kind"] == "cli"][0]
         self.assertEqual(failed["exit"], 1)
         self.assertIn("No task", failed["reason"])
-
-    # what the hooks record
-
-    def test_a_tool_call_keeps_its_target_not_its_content(self):
-        task = self.started()
-        (self.root / ".family/stack.md").write_text("# Stack\n\n## Commands\n| What | Command |\n|---|---|\n| test | npm test |\n")
-        self.assertEqual(self.hook({"hook_event_name": "PostToolUse", "agent_type": "family:coder", "tool_name": "Read",
-                                    "tool_input": {"file_path": str(self.root / "src/a.ts")},
-                                    "tool_response": {"content": "const secret = 'hunter2'"}, "duration_ms": 12}), "")
-        self.hook({"hook_event_name": "PostToolUse", "agent_type": "family:tester", "tool_name": "Bash",
-                   "tool_input": {"command": "API_KEY=abc curl -H 'x: hunter3' https://x"}, "tool_response": "ok"})
-        self.hook({"hook_event_name": "PostToolUse", "agent_type": "family:tester", "tool_name": "Bash",
-                   "tool_input": {"command": "npm test"}, "tool_response": "ok"})
-        self.hook({"hook_event_name": "PostToolUse", "tool_name": "Read", "tool_input": {"file_path": "/etc/hosts"},
-                   "tool_response": "x"})
-        tools = [e for e in self.events(task) if e["kind"] == "tool"]
-        self.assertEqual([(e["role"], e["target"]) for e in tools],
-                         [("coder", "src/a.ts"), ("tester", "curl …"), ("tester", "npm test"), ("mom", "<outside the project>")])
-        self.assertEqual(tools[0]["ms"], 12)
-        self.assertGreater(tools[0]["out"], 0)
-        text = self.all_text()
-        for secret in ("hunter2", "hunter3", "abc", "/etc/hosts"):
-            self.assertNotIn(secret, text)
-
-    def test_a_failure_is_traced_and_a_guard_denial_only_once(self):
-        task = self.started()
-        self.hook({"hook_event_name": "PostToolUseFailure", "agent_type": "family:coder", "tool_name": "Bash",
-                   "tool_input": {"command": "npm run lint"}, "error": "Exit code 1\n/Users/x/src/a.ts: 3 problems"})
-        self.hook({"hook_event_name": "PostToolUseFailure", "agent_type": "family:coder", "tool_name": "Write",
-                   "tool_input": {"file_path": str(self.root / "x")}, "error": "family write guard: family:coder may not write x"})
-        failures = [e for e in self.events(task) if e["kind"] == "tool"]
-        self.assertEqual(len(failures), 1)
-        self.assertEqual(failures[0]["error"], "Exit code 1")
-        self.assertIs(failures[0]["ok"], False)
 
     def test_the_write_guard_traces_its_denial(self):
         task = self.started()
@@ -154,11 +161,10 @@ class TraceTest(SignedPluginCase):
     def test_a_childs_tokens_count_each_message_once(self):
         task = self.started()
         usage = {"input_tokens": 2, "output_tokens": 500, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 40}
-        tool = {"type": "tool_use", "name": "Read", "input": {}}
         path = self.transcript("agent.jsonl", [
             {"type": "user", "timestamp": "2026-12-15T10:00:00Z", "message": {"content": "brief"}},
             *[{"type": "assistant", "timestamp": "2026-12-15T10:00:05Z",
-               "message": {"id": "m1", "model": "claude-x", "usage": usage, "content": [tool]}}] * 3,
+               "message": {"id": "m1", "model": "claude-x", "usage": usage, "content": [{"type": "text", "text": "x"}]}}] * 3,
             {"type": "assistant", "timestamp": "2026-12-15T10:01:00Z",
              "message": {"id": "m2", "model": "claude-x", "usage": usage, "content": [{"type": "text", "text": "done"}]}},
         ])
@@ -166,9 +172,9 @@ class TraceTest(SignedPluginCase):
         child = [e for e in self.events(task) if e["kind"] == "child"][0]
         self.assertEqual((child["role"], child["output_tokens"], child["cache_read_input_tokens"], child["turns"]),
                          ("coder", 1000, 2000, 2))
-        self.assertEqual((child["tool_calls"], child["ms"], child["model"]), (3, 60000, "claude-x"))
+        self.assertEqual((child["ms"], child["model"]), (60000, "claude-x"))
 
-    def test_moms_tokens_are_her_sessions_last_total(self):
+    def test_moms_tokens_while_a_task_runs_and_not_after(self):
         task = self.started()
         for n in (100, 300):
             path = self.transcript(f"main{n}.jsonl", [{"type": "assistant", "message": {"id": "a", "usage": {"output_tokens": n}}}])
@@ -176,22 +182,27 @@ class TraceTest(SignedPluginCase):
         summary = self.family("trace", task)
         self.assertIn("| mom (approx.) |", summary)
         self.assertIn("| 300 |", summary)
+        self.family("stop", task)
+        self.hook({"hook_event_name": "Stop", "transcript_path": path})
+        self.assertFalse((self.root / ".family/trace.json").exists())
 
     def test_a_broken_event_never_fails_the_hook(self):
         self.family("init")
         self.family("debug", "on")
-        for raw in ("not json", json.dumps({"hook_event_name": "PostToolUse", "tool_input": "x", "cwd": str(self.root)})):
+        for raw in ("not json", json.dumps({"hook_event_name": "PostToolUse", "tool_input": "x", "cwd": str(self.root)}),
+                    json.dumps({"hook_event_name": "SubagentStop", "agent_type": "family:coder", "cwd": str(self.root),
+                                "agent_transcript_path": "/nowhere"})):
             result = subprocess.run(["python3", str(self.plugin / "hooks" / "trace_hook.py")], input=raw,
                                     capture_output=True, text=True, env=self.env())
             self.assertEqual((result.returncode, result.stdout), (0, ""))
 
-    def test_hooks_json_runs_the_hook_only_in_debug(self):
+    def test_hooks_json_starts_python_only_when_it_has_work(self):
         hooks = json.loads((self.plugin / "hooks" / "hooks.json").read_text())["hooks"]
-        self.assertEqual({"PostToolUse", "PostToolUseFailure", "SubagentStop", "Stop"} - set(hooks), set())
+        self.assertEqual(hooks["SubagentStop"][0]["matcher"], "^family:")
+        env = dict(self.env(), CLAUDE_PROJECT_DIR=str(self.root), CLAUDE_PLUGIN_ROOT=str(self.plugin))
         command = hooks["PostToolUse"][0]["hooks"][0]["command"]
         event = json.dumps({"hook_event_name": "PostToolUse", "tool_name": "Read", "cwd": str(self.root),
                             "tool_input": {"file_path": str(self.root / "a.ts")}, "tool_response": "x"})
-        env = dict(self.env(), CLAUDE_PROJECT_DIR=str(self.root), CLAUDE_PLUGIN_ROOT=str(self.plugin))
         self.family("init")
         for debug in (False, True):
             if debug:
@@ -199,21 +210,70 @@ class TraceTest(SignedPluginCase):
             result = subprocess.run(["sh", "-c", command], input=event, capture_output=True, text=True, env=env)
             self.assertEqual((result.returncode, result.stdout), (0, ""))
             self.assertEqual(any(e["kind"] == "tool" for e in self.events("-")), debug)
+        stop = hooks["Stop"][0]["hooks"][0]["command"]
+        self.assertIn(".family/trace.json", stop)
+        result = subprocess.run(["sh", "-c", stop], input="{}", capture_output=True, text=True, env=env)
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
+
+    # the full trace: debug
+
+    def test_debug_copies_transcripts_and_tells_the_run(self):
+        task = self.started(debug=True)
+        self.child_run(calls=[("Read", {"file_path": str(self.root / "src/a.ts")}, "the file body", False)])
+        main = self.tmp / "main.jsonl"
+        main.write_text(json.dumps({"type": "assistant", "message": {"id": "a", "content": [{"type": "text", "text": "first turn"}]}}) + "\n")
+        self.hook({"hook_event_name": "Stop", "transcript_path": str(main)})
+        with open(main, "a") as more:
+            more.write(json.dumps({"type": "assistant", "message": {"id": "b", "content": [{"type": "text", "text": "second turn"}]}}) + "\n")
+        self.hook({"hook_event_name": "Stop", "transcript_path": str(main)})
+        copies = self.traces() / task / "transcripts"
+        self.assertEqual((copies / "mom-s1.jsonl").read_text(), main.read_text())  # appended, not doubled
+        self.assertTrue((copies / "coder-a1.jsonl").exists())
+        full = self.family("trace", task, "--full")
+        for text in ("## The run, in full", "Thinking is not here", "## Brief 01-coder", "**wrote:**\nI will use Read",
+                     "**Read**", "the file body", "second turn"):
+            self.assertIn(text, full)
+
+    def test_copies_over_the_cap_go_oldest_first(self):
+        task = self.started(debug=True)
+        self.assertIn("capped at 1 MB", self.family("trace", "--limit", "1"))
+        for n, agent in enumerate(("old", "new")):
+            big = self.transcript(f"{agent}.jsonl", [{"type": "user", "message": {"content": "x" * 700_000}}])
+            self.hook({"hook_event_name": "SubagentStop", "agent_type": "family:coder", "agent_id": agent,
+                       "agent_transcript_path": big})
+        copies = self.traces() / task / "transcripts"
+        self.assertFalse((copies / "coder-old.jsonl").exists())
+        self.assertTrue((copies / "coder-new.jsonl").exists())
+        self.assertEqual(len([e for e in self.events(task) if e["kind"] == "child"]), 2)
+        self.assertIn("of 1 MB", self.family("trace", "--limit"))
+
+    def test_debug_prints_each_childs_step(self):
+        task = self.started(debug=True)
+        self.child_run(calls=[("Read", {"file_path": str(self.root / "src/a.ts")}, "x" * 3000, False),
+                              ("Bash", {"command": "npm run lint"}, "Exit code 2", True)])
+        folder = self.root / ".family/tasks" / task
+        (folder / "changes.md").write_text("# Changes\n\n## Files\n- none\n")
+        (folder / "coder").mkdir(exist_ok=True)
+        (folder / "coder/report.md").write_text(f"status: blocked\ntoken: {self.token}\nfiles: changes.md\n---\nx\n")
+        out = self.family("report", task, "coder", self.token, ok=None)
+        self.assertIn("trace: coder: 20 tokens", out)
+        self.assertIn("2 tool calls, 1 failed", out)
+        self.assertIn("largest result: Read src/a.ts: 3.0k chars", out)
+        self.assertIn("failed: Bash npm …: Exit code 2", out)
 
     # reading
 
     def test_trace_summaries_and_done_leaves_the_trace(self):
         task = self.started()
-        self.hook({"hook_event_name": "PostToolUse", "agent_type": "family:coder", "tool_name": "Read",
-                   "tool_input": {"file_path": str(self.root / "big.ts")}, "tool_response": "x" * 5000})
-        self.hook({"hook_event_name": "PostToolUseFailure", "agent_type": "family:coder", "tool_name": "Bash",
-                   "tool_input": {"command": "npm run lint"}, "error": "Exit code 2"})
+        self.child_run(calls=[("Read", {"file_path": str(self.root / "big.ts")}, "x" * 5000, False),
+                              ("Bash", {"command": "npm run lint"}, "Exit code 2", True)])
         summary = self.family("trace")
         self.assertIn(f"trace {task} (site)", summary)
-        self.assertIn("| coder |", summary)
+        self.assertIn("| coder | 1 |", summary)
         self.assertIn("coder Read big.ts: 5.0k chars", summary)
         self.assertIn("coder: Bash npm …: Exit code 2", summary)
-        self.assertIn("full trace:", summary)
+        self.assertIn("trace folder:", summary)
+        self.assertIn("did not run in debug mode", self.family("trace", task, "--full"))
         self.family("done", task, "--yes")
         self.assertTrue((self.traces() / task / "trace.jsonl").exists())
         every = self.family("trace", "--all")
@@ -223,8 +283,7 @@ class TraceTest(SignedPluginCase):
 
     def test_improve_runs_on_traces_and_a_grantee_copy_names_no_project(self):
         task = self.started()
-        self.hook({"hook_event_name": "PostToolUseFailure", "agent_type": "family:coder", "tool_name": "Read",
-                   "tool_input": {"file_path": str(self.root / "src/deep/a.ts")}, "error": "File does not exist."})
+        self.child_run(calls=[("Read", {"file_path": str(self.root / "src/deep/a.ts")}, "File does not exist.", True)])
         self.family("stop", task)
         out = self.family("improve")
         self.assertIn("0 open note(s) and 1 trace(s)", out)
@@ -243,10 +302,8 @@ class TraceTest(SignedPluginCase):
 
     def test_a_proposal_may_rest_on_traces(self):
         self.started()
-        self.hook({"hook_event_name": "PostToolUseFailure", "agent_type": "family:coder", "tool_name": "Bash",
-                   "tool_input": {"command": "npm run lint"}, "error": "Exit code 2"})
+        self.child_run(calls=[("Bash", {"command": "npm run lint"}, "Exit code 2", True)])
         improve = self.family("improve").split()[1]
-        self.family("route", improve, "improver", ok=None)
         self.family("brief", improve, "improver", self.token)
         folder = self.root / ".family/tasks" / improve
         sections = {"Notes": "- traces.md: 1× coder: Bash npm …: Exit code 2", "Cause": "x", "Change": "x",

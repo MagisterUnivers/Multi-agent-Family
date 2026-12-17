@@ -4,6 +4,8 @@
 
 Status: **built** · Branch: `module/11-trace`
 
+> Module 12 ([12-tracer.md](12-tracer.md)) makes the trace a base part of the family: briefs, reports, each child's tokens and tool calls are recorded in every run, and debug mode adds whole transcripts. The decisions below about debug-only tracing and per-call hooks for the children are replaced there.
+
 ## Goal
 
 A run shows only its result. A debug run should also show how it got there: every family command, every child, every tool call, the tokens each child spent and where the run failed. The traces stay on the machine, outside every project, after the task is deleted. Across many runs they show which step fails most often and where tokens go. Mom shows a summary after a debug task, and the improver reads the summaries as it reads the inbox, so the family can propose changes to itself from what really happened.

@@ -39,8 +39,8 @@ plugins/family/                     the plugin that gets installed
   skills/mom/templates/             files the CLI copies into .family/
   bin/family                        the CLI behind Mom: folders, task state, report checks
   lib/roles.py                      roles and the paths each may write (CLI + write guard)
-  lib/inbox.py, lib/trace.py        the family inbox and the debug trace
-  hooks/hooks.json, write_guard.py  the spawn gate and the write guard; trace_hook.py in debug mode
+  lib/inbox.py, lib/trace.py        the family inbox and the tracer
+  hooks/hooks.json, write_guard.py  the spawn gate and the write guard; trace_hook.py, the tracer's hook
   security/                         permission gate, signers, revocations, INTEGRITY
 scripts/check.sh                    validation; runs the unit tests in scripts/test_*.py
 docs/modules/NN-name.md             module specs
