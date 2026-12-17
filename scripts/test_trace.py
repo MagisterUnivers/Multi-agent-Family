@@ -247,6 +247,20 @@ class TraceTest(SignedPluginCase):
         self.assertEqual(len([e for e in self.events(task) if e["kind"] == "child"]), 2)
         self.assertIn("of 1 MB", self.family("trace", "--limit"))
 
+    def test_debug_prints_each_childs_step(self):
+        task = self.started(debug=True)
+        self.child_run(calls=[("Read", {"file_path": str(self.root / "src/a.ts")}, "x" * 3000, False),
+                              ("Bash", {"command": "npm run lint"}, "Exit code 2", True)])
+        folder = self.root / ".family/tasks" / task
+        (folder / "changes.md").write_text("# Changes\n\n## Files\n- none\n")
+        (folder / "coder").mkdir(exist_ok=True)
+        (folder / "coder/report.md").write_text(f"status: blocked\ntoken: {self.token}\nfiles: changes.md\n---\nx\n")
+        out = self.family("report", task, "coder", self.token, ok=None)
+        self.assertIn("trace: coder: 20 tokens", out)
+        self.assertIn("2 tool calls, 1 failed", out)
+        self.assertIn("largest result: Read src/a.ts: 3.0k chars", out)
+        self.assertIn("failed: Bash npm …: Exit code 2", out)
+
     # reading
 
     def test_trace_summaries_and_done_leaves_the_trace(self):

@@ -897,6 +897,8 @@ def cmd_report(args) -> int:
                                    f"Out of scope in a few lines and wait for a go before the {next_role(status)}.")
     save(folder, status)
     print(f"accepted: {role} {verdict}")
+    if trace.enabled(root()):
+        print(trace.step_line(root().name, task, role))
     print(next_action(task, status))
     return 0
 

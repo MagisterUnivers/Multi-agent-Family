@@ -453,6 +453,27 @@ def task_summary(project: str, task: str, events: list) -> str:
     return "\n".join(lines) + "\n"
 
 
+def step_line(project: str, task: str, role: str) -> str:
+    """One child's step, from its last brief on: tokens, tool calls, failures, the largest result, time."""
+    events = read(trace_file(project, task))
+    starts = [i for i, e in enumerate(events) if e.get("kind") == "brief" and e.get("role") == role]
+    step = [e for e in events[starts[-1]:] if e.get("role") == role] if starts else []
+    child = next((e for e in reversed(step) if e.get("kind") == "child"), None)
+    if not child:
+        return f"trace: {role}: no record of its run yet (the tracer reads it when the child ends)"
+    calls = [e for e in step if e.get("kind") == "tool"]
+    failed = [e for e in calls if e.get("ok") is False]
+    heavy = max(calls, key=lambda e: e.get("out") or 0, default=None)
+    line = (f"trace: {role}: {k(tokens(child))} tokens (in {k(child.get('input_tokens'))}, out "
+            f"{k(child.get('output_tokens'))}, cache read {k(child.get('cache_read_input_tokens'))}, cache write "
+            f"{k(child.get('cache_creation_input_tokens'))}), {child.get('turns', 0)} turns, {len(calls)} tool calls, "
+            f"{len(failed)} failed, {seconds(child.get('ms'))}" + (f", model {child['model']}" if child.get("model") else ""))
+    if heavy and heavy.get("out"):
+        line += f"\n  largest result: {heavy.get('tool')} {heavy.get('target') or ''}: {k(heavy.get('out'))} chars"
+    line += "".join(f"\n  failed: {failure_text(e)}" for e in failed)
+    return line
+
+
 def all_summary(traces: list, owner: bool = True) -> str:
     """Every task of every project: which role fails, how often, and what it costs."""
     if not traces:
