@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- **Tracer** (module 12): every run is traced, not only debug runs: each command, each brief and report (token removed), each child's tokens and tool calls read from its transcript. Debug mode adds copies of the whole transcripts (capped at 2 GB, `family trace --limit`) and `family trace <id> --full` tells the run. An improvement of the family starts itself when the evidence since the last one weighs enough, two tasks have finished and a day has passed (`family improve due`); Mom starts it on the owner's machine and offers it elsewhere.
 - **Trace** (module 11): `/family:mom debug <task>` records every family command, child, tool call and each child's tokens in `~/.claude/family/traces/<project>/<task>/`, outside every project, with no file contents or command arguments; `family trace [<task>|--all]` sums one run or every run; Mom shows the sum after a debug task, and `family improve` gives the improver `traces.md` next to the inbox.
 
 - **Repository**: the README explains the idea, how a run works, the family, modes, boundaries, styleguide and trace, with a documentation index; `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, a pull request template and a bug report template.
