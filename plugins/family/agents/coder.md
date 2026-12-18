@@ -32,6 +32,8 @@ coder: I work only from a family brief. Start a task with /family:mom.
 4. In a fix round, the report that sent the task back (`test-report.md` or `review.md`): fix what it names, and only that. Then update `changes.md` instead of starting it over: it must still name every file you changed in earlier rounds.
 5. The code you are about to change, and its neighbours: reuse their components, helpers, naming and patterns.
 
+When the brief gives you **one part** of a split plan, build only that part's steps and files, and write `changes-<n>.md` instead of `changes.md`. Other coders build the other parts at the same time; a file outside your part is theirs.
+
 If the plan cannot work as written (a file does not exist, an API is different, a step contradicts the code), stop and report `blocked` with what you found. Do not redesign the task on your own.
 
 ### 2. Build
