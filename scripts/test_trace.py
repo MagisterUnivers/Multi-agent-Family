@@ -247,6 +247,27 @@ class TraceTest(SignedPluginCase):
         self.assertEqual(len([e for e in self.events(task) if e["kind"] == "child"]), 2)
         self.assertIn("of 1 MB", self.family("trace", "--limit"))
 
+    def test_each_message_is_priced_by_its_model_and_prompt_size(self):
+        task = self.started()
+        small = {"input_tokens": 1000, "output_tokens": 1000}  # haiku: 1000 × 0.10 + 1000 × 0.50 = $0.0006
+        long = {"input_tokens": 50, "cache_read_input_tokens": 200_000, "output_tokens": 1000}  # over 100k: the higher rate
+        path = self.transcript("agent.jsonl", [
+            {"type": "user", "timestamp": "2026-12-15T10:00:00Z", "message": {"content": "brief"}},
+            {"type": "assistant", "timestamp": "2026-12-15T10:00:01Z", "message": {
+                "id": "m1", "model": "claude-haiku-5-5", "usage": small, "content": [{"type": "text", "text": "a"}]}},
+            {"type": "assistant", "timestamp": "2026-12-15T10:00:02Z", "message": {
+                "id": "m2", "model": "claude-haiku-5-5", "usage": long, "content": [{"type": "text", "text": "b"}]}},
+            {"type": "assistant", "timestamp": "2026-12-15T10:00:03Z", "message": {
+                "id": "m3", "model": "claude-opus-5-5", "usage": small, "content": [{"type": "text", "text": "c"}]}},
+        ])
+        self.hook({"hook_event_name": "SubagentStop", "agent_type": "family:coder", "agent_transcript_path": path})
+        child = [e for e in self.events(task) if e["kind"] == "child"][0]
+        # 0.0006 + (50 × 0.50 + 200000 × 0.05 + 1000 × 2.50) / 1e6 + (1000 × 4 + 1000 × 20) / 1e6
+        self.assertAlmostEqual(child["cost"], 0.0006 + 0.012525 + 0.024, places=6)
+        summary = self.family("trace")
+        self.assertIn("$0.037", summary)
+        self.assertIn("Cost of the run: $0.037 (prices of", summary)
+
     def test_debug_prints_each_childs_step(self):
         task = self.started(debug=True)
         self.child_run(calls=[("Read", {"file_path": str(self.root / "src/a.ts")}, "x" * 3000, False),
@@ -256,7 +277,7 @@ class TraceTest(SignedPluginCase):
         (folder / "coder").mkdir(exist_ok=True)
         (folder / "coder/report.md").write_text(f"status: blocked\ntoken: {self.token}\nfiles: changes.md\n---\nx\n")
         out = self.family("report", task, "coder", self.token, ok=None)
-        self.assertIn("trace: coder: 20 tokens", out)
+        self.assertIn("trace: coder: $0, 20 tokens", out)  # an unknown model is not priced
         self.assertIn("2 tool calls, 1 failed", out)
         self.assertIn("largest result: Read src/a.ts: 3.0k chars", out)
         self.assertIn("failed: Bash npm …: Exit code 2", out)
