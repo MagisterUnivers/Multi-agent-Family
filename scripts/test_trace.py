@@ -101,7 +101,7 @@ class TraceTest(SignedPluginCase):
         self.assertEqual([e["command"] for e in events if e["kind"] == "cli"], ["new", "route", "brief", "report"])
         rejected = [e for e in events if e["kind"] == "report"][0]
         self.assertEqual(rejected["result"], "rejected")
-        self.assertTrue(any(e["kind"] == "wait" for e in events))
+        self.assertFalse(any(e["kind"] == "wait" for e in events))  # the coder retries; nothing waits (module 14)
         brief = (self.traces() / task / "briefs" / "01-coder.md").read_text()
         self.assertIn("coder", brief)
         report = (self.traces() / task / "reports" / "01-coder.md").read_text()
