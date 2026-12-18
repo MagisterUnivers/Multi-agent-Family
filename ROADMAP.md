@@ -59,6 +59,7 @@ Mom creates these files in the target project from the templates in `plugins/fam
 | 10 ✓ | **Modes** | named sets of children (`fix`, `review-fix`, `investigate`, `review-improve`, …) so a task runs only the roles it needs; Mom approves a small family improvement herself, the human a big one | a review-and-fix and an investigation run without the whole path |
 | 11 ✓ | **Trace** | a debug mode per project: every family command, child, tool call and the tokens of each child go to a trace outside the project; `family trace` sums a run or every run; the improver reads the sums | a trial run shows where tokens go and which step fails most often |
 | 12 ✓ | **Tracer** | the trace becomes a base part of every run (briefs, reports, each child's tokens and tool calls from its transcript); debug adds whole transcripts under a size cap; an improvement starts itself when enough evidence and tasks have piled up | the family learns from every run without being asked |
+| 13 ✓ | **Models** | the CLI names the cheapest model for each child and moves a failed role one model up; a big plan splits into parts that Haiku coders build at once, each in its own git worktree, merged by the CLI; the tracer prices every run | the same work for a fraction of the tokens' price |
 
 **v0 (2026-12-14):** every module is built and unit-tested; the live checks run on real tasks ([the list](docs/modules/08-release.md#live-checks-on-real-data)).
 
