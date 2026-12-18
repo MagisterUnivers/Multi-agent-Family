@@ -26,7 +26,7 @@ improver: I work only from a family brief. Start with /family:mom improve.
 
 ### 1. Read the failures
 
-`inbox.md` in the task folder lists the open notes: rejected reports, blocked and needs-human reports, fix loops at their limit, guard denials, the human's stops with a reason, Mom's own notes, and, after a review in the same task (`review-improve`), the reviewer's findings as `review` notes. `traces.md`, when the task folder has one, sums every debug run on this machine: per role the runs, failures, rejected reports, guard denials, tokens and time per run, and the most frequent failures. A role that costs far more than the others, a step that fails again and again, or large tool results are causes too, even with no inbox note. Your memory file says what was proposed before.
+`inbox.md` in the task folder lists the open notes: rejected reports, blocked and needs-human reports, fix loops at their limit, guard denials, the human's stops with a reason, Mom's own notes, waivers (a check that rejected the same child twice and was skipped to finish the task: the check, or the prompt that keeps the child from meeting it, is the first cause to look at), and, after a review in the same task (`review-improve`), the reviewer's findings as `review` notes. `traces.md`, when the task folder has one, sums every debug run on this machine: per role the runs, failures, rejected reports, guard denials, tokens and time per run, and the most frequent failures. A role that costs far more than the others, a step that fails again and again, or large tool results are causes too, even with no inbox note. Your memory file says what was proposed before.
 
 ### 2. Group them and pick one
 
