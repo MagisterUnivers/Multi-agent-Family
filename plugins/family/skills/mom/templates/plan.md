@@ -43,3 +43,9 @@
 | Requirement | Step | How the tester proves it |
 |---|---|---|
 | R1 | 1 | <command, test or what to look at in the browser> |
+
+## Parts
+<!-- Only for a big plan whose pieces share no file and do not wait for each other; delete the section otherwise.
+     Each part is built by its own coder at the same time. -->
+- Part 1: <what> — steps 1, 2 — files: `<path>`, `<path>`, `<path>`
+- Part 2: <what> — steps 3, 4 — files: `<path>`, `<path>`, `<path>`

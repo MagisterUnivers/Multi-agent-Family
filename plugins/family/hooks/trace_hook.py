@@ -38,7 +38,7 @@ def allowed_commands(root: Path) -> list:
 
 
 def record(event: dict) -> None:
-    root = roles.project_root(Path(event.get("cwd") or os.getcwd()))
+    root = roles.family_root(Path(event.get("cwd") or os.getcwd()))  # a part coder's worktree traces to its task
     if not trace.active(root):
         return
     name = event.get("hook_event_name")

@@ -116,6 +116,23 @@ def project_root(cwd) -> Path:
     return Path(cwd).resolve()
 
 
+def family_root(cwd) -> Path:
+    """The project the family works in: the git top level, or, from a linked worktree (a part
+    coder's own copy), the main copy whose .family/ holds the task."""
+    top = project_root(cwd)
+    if (top / FAMILY).is_dir():
+        return top
+    try:
+        out = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                             capture_output=True, text=True, timeout=10)
+        common = Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
+    except (OSError, subprocess.SubprocessError):
+        common = None
+    if common is not None and common.name == ".git" and (common.parent / FAMILY).is_dir():
+        return common.parent.resolve()
+    return top
+
+
 def statuses(role: str) -> tuple:
     return STATUSES + VERDICTS.get(role, ())
 
@@ -124,6 +141,8 @@ def _in_task(role: str, parts: tuple) -> bool:
     """parts: a path inside one task folder."""
     if len(parts) > 1 and parts[0] == role:
         return True
+    if role == "coder" and len(parts) == 1 and re.fullmatch(r"changes-\d+\.md", parts[0]):
+        return True  # a part's changes (module 13)
     for out in OUTPUTS[role]:
         if out.endswith("/"):
             if len(parts) > 1 and parts[0] == out[:-1]:

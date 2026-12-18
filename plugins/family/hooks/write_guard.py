@@ -58,8 +58,7 @@ def decide(event: dict) -> None:
                          note=f"{agent} used {tool}: {why}")
         return
     if event.get("tool_name") == "Bash":
-        root = roles.project_root(cwd)
-        stack = root / roles.FAMILY / "stack.md"
+        stack = roles.family_root(cwd) / roles.FAMILY / "stack.md"  # a worktree's commands are its project's
         allowed = roles.stack_commands(stack.read_text(), role) if stack.is_file() else []
         why = roles.may_run(role, str(tool_input.get("command") or ""), allowed)
         if why:
@@ -74,6 +73,9 @@ def decide(event: dict) -> None:
     root = roles.project_root(cwd)
     path = Path(target) if os.path.isabs(target) else cwd / target
     real = Path(os.path.realpath(path))
+    family = roles.family_root(cwd)
+    if family != root and Path(os.path.realpath(family / roles.FAMILY)) in (real, *real.parents):
+        root = family  # a child in a worktree writes its task files in the main copy's .family/
     try:
         rel = PurePosixPath(real.relative_to(root).as_posix())
     except ValueError:
@@ -97,7 +99,7 @@ def main() -> int:
         return 0
     except Denied as err:
         reason = str(err)
-        root = roles.project_root(Path(event.get("cwd") or os.getcwd()))
+        root = roles.family_root(Path(event.get("cwd") or os.getcwd()))
         role = str(event.get("agent_type") or "").split(":", 1)[-1]
         if err.note:
             inbox.add("guard-denial", err.note, project=root.name, role=role)

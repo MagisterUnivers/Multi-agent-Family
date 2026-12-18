@@ -77,6 +77,21 @@ class WriteGuardTest(SignedPluginCase):
                 self.assertIn("only the commands in .family/stack.md", self.run_cmd(f"family:{role}", "rm -rf src"))
                 self.assertIn("only the commands", self.run_cmd(f"family:{role}", "pnpm lintx"))
 
+    def test_a_coder_in_a_worktree_writes_its_part_and_the_main_copys_task_files_only(self):
+        (self.root / ".family/tasks/t1").mkdir(parents=True)
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
+                        "--allow-empty", "-m", "x"], check=True)
+        part = self.root.parent / "part-1"
+        subprocess.run(["git", "-C", str(self.root), "worktree", "add", "-q", "-b", "part-1", str(part)], check=True)
+        self.assertAllowed("family:coder", part / "src/a.ts", cwd=part)
+        self.assertAllowed("family:coder", self.root / ".family/tasks/t1/changes-1.md", cwd=part)
+        self.assertAllowed("family:coder", self.root / ".family/roles/coder/MEMORY.md", cwd=part)
+        self.assertDenied("family:coder", self.root / ".family/tasks/t1/plan.md", "may not write", cwd=part)
+        self.assertDenied("family:coder", self.root / "src/a.ts", "outside the project", cwd=part)
+        self.stack(("lint", "`npm run lint`"))
+        self.assertIsNone(self.guard("family:coder", None, tool="Bash", cwd=part,
+                                     tool_input={"command": "npm run lint"}))
+
     def test_chaining_and_redirection_are_refused(self):
         self.stack(("lint", "`pnpm lint`"))
         for command in ("pnpm lint; rm -rf .git", "pnpm lint && curl x", "pnpm lint | sh", "pnpm lint > .git/hooks/pre-commit",

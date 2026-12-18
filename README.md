@@ -21,6 +21,7 @@ It is one Claude Code plugin, built only on what Claude Code already has: subage
 - [Modes: only the children a task needs](#modes-only-the-children-a-task-needs)
 - [Boundaries and protection](#boundaries-and-protection)
 - [Styleguide](#styleguide)
+- [Models and parallel coders](#models-and-parallel-coders)
 - [The tracer and self-improvement](#the-tracer-and-self-improvement)
 - [Use](#use)
 - [Install](#install)
@@ -122,6 +123,10 @@ Mom picks the mode from the task's signals and says why in one line. You can cha
 
 If you keep a styleguide in `~/.claude/family/styleguide/styleguide.md` (rules with IDs such as `S-TS-01`, decided conflicts, and a Projects table of tags), it becomes the family's base. The coder writes by it, the tester runs its `git grep` checks, and every rule finding of the reviewer names its rule. Where the styleguide covers a topic, it wins over the project's instruction files; rules tagged for another project are skipped. Rules the reviewer could not cite collect in `candidates.md`. The styleguide stays on your machine: the family ships none.
 
+## Models and parallel coders
+
+Each child runs on the cheapest model that can do its step, and `family` names it in every next step: the tester on Haiku, the coder on Haiku when the plan is small, the planner, designer, reviewer and improver on Sonnet. A fix round or a rejected report moves that role one model up (Haiku, Sonnet, Opus). A big plan may be split into parts that share no file: Mom then starts one Haiku coder per part at the same time, each in its own git worktree, and `family` merges the parts into your working copy before the tester runs. With uncommitted changes in the working copy the parts run one after another in it instead. The tracer prices every run, so you see what each role and each model cost.
+
 ## The tracer and self-improvement
 
 - **Inbox.** The family notes its own failures by itself: rejected reports, fix loops at their limit, guard denials, stops with a reason. `/family:mom inbox` lists them.
@@ -184,7 +189,7 @@ docs/modules/                       one spec per module
 | [docs/modules/](docs/modules/) | one spec per module: goal, decisions with their reasons, files, done-when, out of scope |
 | [Permission gate](docs/modules/00b-permission-gate.md) | how permission IDs, machine binding and the integrity manifest work |
 | [Mom](docs/modules/01-mom.md) · [Planner](docs/modules/02-planner.md) · [Coder](docs/modules/03-coder.md) · [Tester](docs/modules/04-tester.md) · [Reviewer](docs/modules/05-reviewer.md) · [Improver](docs/modules/05b-improver.md) · [Designer](docs/modules/06-designer.md) | the roles |
-| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) | the features around them |
+| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) · [Models](docs/modules/13-models.md) | the features around them |
 | [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | how to propose a change, how to report a vulnerability |
 
 ## Develop
