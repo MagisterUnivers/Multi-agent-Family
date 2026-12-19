@@ -15,10 +15,12 @@ Usage (run inside the project):
                                        the route, by mode (full, ui, fix, check, check-fix, review, review-fix,
                                        plan, investigate, investigate-ui, review-improve) or by roles; Mom shows
                                        it and waits for a go (--auto: no stop after the plan)
-  family brief <task> <role> <token> [--dirty-ok]
+  family brief <task> <role> <token> [--dirty-ok] [--part <n>]
                                        the brief for the next child (--dirty-ok: the human allowed the
-                                       coder to start on uncommitted changes)
-  family report <task> <role> <token>  checks the child's report, records it, prints the next step
+                                       coder to start on uncommitted changes; --part: one part of a split plan)
+  family report <task> <role> <token> [--part <n> [--worktree <path>]]
+                                       checks the child's report, records it, prints the next step (and
+                                       the model of the next child); after the last part it merges the parts
   family status [<task>]               tasks with their id, state and next step (also: family tasks)
   family stop [<task>] [--reason "…"]  the human stopped Mom: pause the task (latest open one by default)
   family note "<text>" [<task>]        a family-level problem for the Improver's inbox
@@ -136,14 +138,106 @@ def next_role(status: dict):
     return route[step] if step < len(route) else None
 
 
+# ---------- models (module 13)
+
+MODEL_LADDER = ("haiku", "sonnet", "opus")
+BASE_MODEL = {"planner": "sonnet", "designer": "sonnet", "coder": "sonnet", "tester": "haiku",
+              "reviewer": "sonnet", "improver": "sonnet"}
+SMALL_PLAN_FILES, SMALL_PLAN_STEPS = 3, 5
+
+
+def plan_steps(folder: Path) -> int:
+    plan = folder / "plan.md"
+    body = dict(sections(plan.read_text())).get("Steps", "") if plan.is_file() else ""
+    return len(re.findall(r"^\s*\d+\.", body, re.MULTILINE))
+
+
+def model_for(role: str, status: dict, folder: Path) -> str:
+    """The cheapest model for this child's step: the base table, haiku for the coder of a small or a
+    split plan, one step up the ladder per fix round of the coder and per rejected report of the role."""
+    base = BASE_MODEL.get(role, "sonnet")
+    planned = plan_files(folder)
+    small = bool(planned) and len(planned) <= SMALL_PLAN_FILES and plan_steps(folder) <= SMALL_PLAN_STEPS
+    if role == "coder" and (small or plan_parts(folder)):
+        base = "haiku"
+    bumps = sum(1 for h in status.get("history") or [] if h.get("role") == role and h.get("status") == "rejected")
+    if role == "coder":
+        bumps += status.get("round", 0)
+    return MODEL_LADDER[min(MODEL_LADDER.index(base) + bumps, len(MODEL_LADDER) - 1)]
+
+
+# ---------- parts (module 13)
+
+PART_LINE = re.compile(r"^\s*-\s*Part\s+(\d+)\s*:(.*)$", re.MULTILINE | re.IGNORECASE)
+
+
+def plan_parts(folder: Path) -> list:
+    """[(n, text, files)] of the plan's Parts section; [] when the plan is not split."""
+    plan = folder / "plan.md"
+    if not plan.is_file():
+        return []
+    body = dict(sections(plan.read_text())).get("Parts", "")
+    return [(int(m.group(1)), m.group(2).strip(), set(re.findall(r"`([^`\s]+)`", m.group(2))))
+            for m in PART_LINE.finditer(body)]
+
+
+def check_parts(folder: Path) -> None:
+    parts = plan_parts(folder)
+    if not parts:
+        return
+    numbers = [n for n, _, _ in parts]
+    if len(parts) < 2 or sorted(numbers) != list(range(1, len(parts) + 1)):
+        raise Fail("plan.md Parts must number two or more parts 1, 2, …, or be left out")
+    planned = plan_files(folder)
+    seen = {}
+    for n, _, files in parts:
+        if not files:
+            raise Fail(f"plan.md Part {n} names no file in backticks")
+        for f in sorted(files):
+            if f in seen:
+                raise Fail(f"plan.md Parts overlap: {f} is in Part {seen[f]} and Part {n}")
+            if not (f in planned or any(p.endswith("/") and f.startswith(p) for p in planned)):
+                raise Fail(f"plan.md Part {n} names {f}, which is not in the plan's Files")
+            seen[f] = n
+
+
+def parts_pending(status: dict, folder: Path) -> bool:
+    """The coder's first round of a split plan, before its parts are merged."""
+    return (next_role(status) == "coder" and status.get("round", 0) == 0 and bool(plan_parts(folder))
+            and not (status.get("parts") or {}).get("merged"))
+
+
+def parts_action(task: str, status: dict, folder: Path) -> str:
+    parts = plan_parts(folder)
+    info = status.get("parts") or {}
+    done = sorted(int(k) for k in info.get("done", {}))
+    left = [n for n, _, _ in parts if n not in done]
+    mode = info.get("mode") or ("parallel" if not changed_files(root()) else "sequential")
+    model = model_for("coder", status, folder)
+    progress = f" Parts in: {', '.join(map(str, done))}." if done else ""
+    if mode == "parallel":
+        return (f"next: coder in {len(parts)} parts on {model}, in parallel.{progress} For each part n of "
+                f"{', '.join(map(str, left))}: family brief {task} coder <token> --part n. Then spawn every one of them "
+                f"in ONE message: family:coder with model {model} and isolation worktree, the part's brief as the prompt. "
+                f"Save each answer to {folder / 'coder'}/report-<n>.md and run family report {task} coder <token> "
+                f"--part n --worktree <the worktree path the Agent tool returned>. The last part's report merges them.")
+    return (f"next: coder part {left[0]} on {model}, one part after another (the working copy has uncommitted "
+            f"changes, so the parts share it).{progress} family brief {task} coder <token> --part {left[0]}, spawn "
+            f"family:coder with model {model} (no worktree), save its answer to {folder / 'coder'}/report-{left[0]}.md, "
+            f"family report {task} coder <token> --part {left[0]}.")
+
+
 def is_improvement(status: dict) -> bool:
     return "improver" in (status.get("route") or [])
 
 
 def next_action(task: str, status: dict) -> str:
     state = status.get("state")
+    folder = tasks_dir() / task
     if state == "briefed" and status.get("route") == ["improver"]:
-        return f"next: improver, no route question (family brief {task} improver <token>, spawn family:improver, family report {task} improver <token>)."
+        model = model_for("improver", status, folder)
+        return (f"next: improver on {model}, no route question (family brief {task} improver <token>, spawn "
+                f"family:improver with model {model}, family report {task} improver <token>).")
     if state == "finished" and is_improvement(status) and not status.get("improve_started") \
             and (status.get("history") or [{}])[-1].get("role") == "improver":
         improve = status.get("improve", {})
@@ -166,9 +260,15 @@ def next_action(task: str, status: dict) -> str:
     if state == "new":
         return f"next: choose the route (family route {task} <role>...)."
     role = next_role(status)
+    model = model_for(role, status, folder)
     if state == "briefed":
-        return f"next: show the human the route ({' -> '.join(status['route'])}) and wait for a go; then family brief {task} {role} <token>."
-    return f"next: {role} (family brief {task} {role} <token>, spawn family:{role}, family report {task} {role} <token>)."
+        then = (parts_action(task, status, folder).removeprefix("next: ") if parts_pending(status, folder)
+                else f"family brief {task} {role} <token> ({role} on {model}).")
+        return f"next: show the human the route ({' -> '.join(status['route'])}) and wait for a go; then {then}"
+    if parts_pending(status, folder):
+        return parts_action(task, status, folder)
+    return (f"next: {role} on {model} (family brief {task} {role} <token>, spawn family:{role} with model {model}, "
+            f"family report {task} {role} <token>).")
 
 
 def wait_for_human(status: dict, reason: str, rounds_used_up: bool = False) -> None:
@@ -227,6 +327,7 @@ def check_plan(folder: Path) -> None:
         raise Fail("plan.md has no decision")
     if not re.search(r"^\s*1\.", plan["Steps"], re.MULTILINE):
         raise Fail("plan.md has no numbered step")
+    check_parts(folder)
 
 
 def check_stack(top: Path) -> None:
@@ -380,6 +481,7 @@ def create_task(title: str, fields: dict) -> str:
     status.update(task=task, title=title, permission=fields["id"], created=now())
     save(folder, status)
     trace.set_current(root(), task, "")  # the command that created it, and Mom's next calls, belong to it
+    trace.add(root(), "prices", task=task, result=trace.refresh_prices())  # each task is priced at today's rates
     return task
 
 
@@ -445,14 +547,31 @@ def changed_files(top: Path):
     return {f for f in names if f and not f.startswith(roles.FAMILY + "/")}
 
 
+def take_option(args: list, name: str):
+    """Removes `name <value>` from args; returns the value or None."""
+    if name not in args:
+        return None
+    at = args.index(name)
+    if at + 1 >= len(args):
+        raise Fail(f"{name} needs a value")
+    value = args[at + 1]
+    del args[at:at + 2]
+    return value
+
+
 def cmd_brief(args) -> int:
     dirty_ok = "--dirty-ok" in args
     args = [a for a in args if a != "--dirty-ok"]
+    part = take_option(args, "--part")
     if len(args) != 3:
-        raise Fail("Usage: family brief <task> <role> <token> [--dirty-ok]")
+        raise Fail("Usage: family brief <task> <role> <token> [--dirty-ok] [--part <n>]")
     task, role, token = args
     require_gate(token)
     folder, status = load(task)
+    if part is not None:
+        return brief_part(folder, status, task, token, part, dirty_ok)
+    if role == "coder" and parts_pending(status, folder) and status.get("state") in ("briefed", "running"):
+        raise Fail(f"The plan of {task} is split into parts. {parts_action(task, status, folder)}")
     if status.get("state") not in ("briefed", "running"):
         raise Fail(f"Task {task} is {status.get('state')}. {next_action(task, status)}")
     if role != next_role(status):
@@ -490,6 +609,59 @@ def cmd_brief(args) -> int:
     trace.add(root(), "brief", task=task, role=role, round=status.get("round", 0), chars=len(brief),
               inputs=[p.name for p in inputs])
     trace.save_text(root(), task, "briefs", role, brief, token)
+    print(brief, end="")
+    return 0
+
+
+def brief_part(folder: Path, status: dict, task: str, token: str, part: str, dirty_ok: bool) -> int:
+    if status.get("state") not in ("briefed", "running") or not parts_pending(status, folder):
+        raise Fail(f"{task} has no part of the coder to brief now. {next_action(task, status)}")
+    parts = {n: (text, files) for n, text, files in plan_parts(folder)}
+    if not part.isdigit() or int(part) not in parts:
+        raise Fail(f"{task} has parts {', '.join(map(str, sorted(parts)))}, not {part}")
+    n = int(part)
+    info = status.setdefault("parts", {"done": {}})
+    if str(n) in info.get("done", {}):
+        raise Fail(f"Part {n} of {task} is already in.")
+    if "mode" not in info:
+        dirty = changed_files(root()) or set()
+        if dirty and not dirty_ok:
+            raise Fail(f"The project has uncommitted changes ({', '.join(sorted(dirty)[:5])}). Parts in parallel need "
+                       f"a clean working copy: ask the human to commit or stash them, or to run the parts one after "
+                       f"another on top of them: family brief {task} coder <token> --part {n} --dirty-ok")
+        info["mode"] = "sequential" if dirty else "parallel"
+        status["baseline"] = sorted(dirty)
+    if info["mode"] == "sequential":
+        first = min(k for k in parts if str(k) not in info.get("done", {}))
+        if n != first:
+            raise Fail(f"The parts of {task} run one after another: Part {first} comes first.")
+    status["state"] = "running"
+    save(folder, status)
+    text, files = parts[n]
+    inputs = [folder / name for name in roles.INPUTS["coder"] if (folder / name.rstrip("/")).exists()]
+    if (family_dir() / "stack.md").exists():
+        inputs.append(family_dir() / "stack.md")
+    if styleguide():
+        inputs.append(styleguide())
+    where = ("You work in your own copy of the project: a git worktree, your working folder. Write project files "
+             "by their path relative to it, never into another copy; your changes file and memory stay at the "
+             "absolute paths above. Do not run the project's commands: this copy has no installed dependencies, "
+             "and the tester runs them on the merged result."
+             if info["mode"] == "parallel" else
+             "The other parts run before or after you in this same working copy: never touch their files.")
+    notes = role_notes("coder", status) + (
+        f"\n## Your part\n\nYou build **Part {n}** of the plan's {len(parts)} parts, and nothing else: {text}\n"
+        f"Change only these files: {', '.join(f'`{f}`' for f in sorted(files))}. Follow the plan's Steps for them. "
+        f"Write `changes-{n}.md` instead of changes.md, with the template's sections. {where}\n")
+    trace.set_current(root(), task, "coder")
+    brief = fill(
+        "child-brief.md", role="coder", task=task, round=0, token=token, folder=folder,
+        memory=family_dir() / "roles" / "coder" / "MEMORY.md", inputs="\n".join(f"- `{p}`" for p in inputs),
+        outputs=f"`{folder / f'changes-{n}.md'}`, the files of Part {n}", drafts=folder / "coder",
+        statuses=" | ".join(roles.statuses("coder")), role_notes=notes,
+    )
+    trace.add(root(), "brief", task=task, role="coder", part=n, chars=len(brief), inputs=[p.name for p in inputs])
+    trace.save_text(root(), task, "briefs", f"coder-part{n}", brief, token)
     print(brief, end="")
     return 0
 
@@ -839,11 +1011,15 @@ def check_report(folder: Path, role: str, token: str, baseline=None) -> dict:
 
 
 def cmd_report(args) -> int:
-    if len(args) != 3:
-        raise Fail("Usage: family report <task> <role> <token>")
+    args = list(args)
+    part, worktree = take_option(args, "--part"), take_option(args, "--worktree")
+    if len(args) != 3 or (worktree and part is None):
+        raise Fail("Usage: family report <task> <role> <token> [--part <n> [--worktree <path>]]")
     task, role, token = args
     require_gate(token)
     folder, status = load(task)
+    if part is not None:
+        return report_part(folder, status, task, token, part, worktree)
     if status.get("state") != "running" or role != next_role(status):
         raise Fail(f"No report from {role} is expected for {task} now. {next_action(task, status)}")
     entry = {"role": role, "round": status.get("round", 0), "at": now()}
@@ -901,6 +1077,162 @@ def cmd_report(args) -> int:
         print(trace.step_line(root().name, task, role))
     print(next_action(task, status))
     return 0
+
+
+def same_repo(path: Path) -> bool:
+    """Whether path is a working copy of this project's repository (a linked worktree of it)."""
+    def common(where):
+        out = subprocess.run(["git", "-C", str(where), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                             capture_output=True, text=True, timeout=10)
+        return Path(out.stdout.strip()).resolve() if out.returncode == 0 and out.stdout.strip() else None
+    try:
+        return path.is_dir() and common(path) is not None and common(path) == common(root())
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def report_part(folder: Path, status: dict, task: str, token: str, part: str, worktree) -> int:
+    info = status.get("parts") or {}
+    if status.get("state") != "running" or not parts_pending(status, folder) or "mode" not in info:
+        raise Fail(f"No part report is expected for {task} now. {next_action(task, status)}")
+    parts = {n: files for n, _, files in plan_parts(folder)}
+    if not part.isdigit() or int(part) not in parts or part in info.get("done", {}):
+        raise Fail(f"Part {part} of {task} is not a part waiting for its report.")
+    n, parallel = int(part), info["mode"] == "parallel"
+    if parallel and not worktree:
+        raise Fail(f"Part {n} ran in its own worktree: give its path, --worktree <path the Agent tool returned>.")
+    report = folder / "coder" / f"report-{n}.md"
+    if report.is_file():
+        trace.save_text(root(), task, "reports", f"coder-part{n}", report.read_text(errors="replace"), token)
+    try:
+        if not report.is_file():
+            raise Fail(f"no report at {report}: save the part's final answer there first")
+        fields = parse_report(report.read_text())
+        if fields["token"] != token:
+            raise Fail("the report does not carry this run's session token")
+        if fields["status"] not in roles.statuses("coder"):
+            raise Fail(f"'{fields['status']}' is not a status the coder can report")
+        if fields["status"] == "done":
+            changed = check_part(folder, status, n, parts, Path(worktree).resolve() if parallel else root())
+    except Fail as err:
+        inbox.add("rejected-report", f"part {n}: {err}", project=root().name, task=task, role="coder")
+        trace.add(root(), "report", task=task, role="coder", part=n, result="rejected", reason=str(err)[:300])
+        status["history"].append({"role": "coder", "round": 0, "at": now(), "part": n, "status": "rejected",
+                                  "reason": str(err)})
+        wait_for_human(status, f"Part {n} of the coder's report was rejected: {err}.")
+        save(folder, status)
+        print(f"rejected: part {n}: {err}")
+        print(next_action(task, status))
+        return 1
+    trace.add(root(), "report", task=task, role="coder", part=n, result=fields["status"])
+    if fields["status"] != "done":
+        inbox.add(fields["status"], f"part {n}: {fields['summary']}", project=root().name, task=task, role="coder")
+        status["history"].append({"role": "coder", "round": 0, "at": now(), "part": n, "status": fields["status"]})
+        wait_for_human(status, f"Part {n} of the coder reported {fields['status']}: {fields['summary'][:300]} "
+                               f"Nothing was merged.")
+        save(folder, status)
+        print(f"accepted: coder part {n} {fields['status']}")
+        print(next_action(task, status))
+        return 0
+    info.setdefault("done", {})[str(n)] = {"worktree": str(Path(worktree).resolve()) if parallel else "",
+                                           "files": sorted(changed)}
+    save(folder, status)
+    print(f"accepted: coder part {n} done ({len(changed)} file(s))")
+    if trace.enabled(root()):
+        print(trace.step_line(root().name, task, "coder"))
+    if len(info["done"]) < len(parts):
+        print(next_action(task, status))
+        return 0
+    merge_parts(folder, status, task)
+    return 0
+
+
+def check_part(folder: Path, status: dict, n: int, parts: dict, top: Path) -> set:
+    """The files part n changed: all in its part, all named in its changes-<n>.md."""
+    changes = folder / f"changes-{n}.md"
+    if not changes.is_file():
+        raise Fail(f"the part reported done but changes-{n}.md does not exist")
+    text = changes.read_text()
+    check_sections(f"changes-{n}.md", text, roles.CHANGES_SECTIONS)
+    if top != root() and not same_repo(top):
+        raise Fail(f"{top} is not a worktree of this project")
+    changed = changed_files(top)
+    if changed is None:
+        raise Fail(f"{top} is not a git working copy")
+    changed -= set(status.get("baseline") or [])
+    if top == root():  # parts one after another: the earlier parts' files are theirs
+        for info in (status.get("parts") or {}).get("done", {}).values():
+            changed -= set(info.get("files") or [])
+    hidden = sorted(f for f in changed if PurePosixPath(f).parts[0].casefold() in roles.NEVER)
+    if hidden:
+        raise Fail(f"files no family child may change were changed ({', '.join(hidden)})")
+    if roles.is_family_repo(root()):
+        touched = sorted(f for f in changed if roles.protected(f))
+        if touched:
+            raise Fail(f"protected files of the family repo changed ({', '.join(touched)})")
+    if not changed:
+        raise Fail(f"part {n} reported done but changed no project file")
+    outside = sorted(f for f in changed if f not in parts[n])
+    if outside:
+        raise Fail(f"part {n} changed {', '.join(outside)}, outside its part")
+    unnamed = sorted(f for f in changed if not mentions(text, f))
+    if unnamed:
+        raise Fail(f"changes-{n}.md does not name {', '.join(unnamed)}")
+    return changed
+
+
+def merge_parts(folder: Path, status: dict, task: str) -> None:
+    """Applies every part's worktree to the main copy, removes the worktrees, joins changes.md."""
+    info, top = status["parts"], root()
+    done = sorted(info["done"].items(), key=lambda kv: int(kv[0]))
+    git = lambda *a, **kw: subprocess.run(["git", *a], capture_output=True, text=True, timeout=120, **kw)  # noqa: E731
+    patches = []
+    for n, part in done:
+        if not part["worktree"]:
+            continue
+        wt = part["worktree"]
+        git("-C", wt, "add", "-A")
+        diff = git("-C", wt, "diff", "--cached", "--binary", "HEAD")
+        if diff.returncode != 0:
+            raise Fail(f"could not read part {n}'s changes in {wt}: {diff.stderr.strip()}")
+        patches.append((n, wt, diff.stdout))
+    for n, wt, patch in patches:
+        check = git("-C", str(top), "apply", "--check", "-", input=patch)
+        if check.returncode != 0:
+            wait_for_human(status, f"Part {n} does not apply to the main copy: {check.stderr.strip()[:300]}. "
+                                   f"Nothing was merged; the worktrees are kept.")
+            save(folder, status)
+            print(f"merge stopped: part {n} does not apply")
+            print(next_action(task, status))
+            return
+    for n, wt, patch in patches:
+        git("-C", str(top), "apply", "-", input=patch)
+        branch = git("-C", wt, "branch", "--show-current").stdout.strip()
+        git("-C", str(top), "worktree", "remove", "--force", wt)
+        if branch and git("-C", str(top), "rev-list", "--count", f"HEAD..{branch}").stdout.strip() == "0":
+            git("-C", str(top), "branch", "-D", branch)
+    texts = [(n, (folder / f"changes-{n}.md").read_text()) for n, _ in done]
+    out = ["# Changes", "", f"Built in {len(texts)} parts; each part's own record is changes-<n>.md.", ""]
+    for section in roles.CHANGES_SECTIONS:
+        out.append(f"## {section}")
+        for n, text in texts:
+            body = plain(dict(sections(text)).get(section, "")).strip()
+            if body:
+                out.append(f"Part {n}:\n{body}")
+        out.append("")
+    (folder / "changes.md").write_text("\n".join(out))
+    files = sorted(f for _, part in done for f in part["files"])
+    info["merged"] = True
+    status["history"].append({"role": "coder", "round": 0, "at": now(), "status": "done", "files": files,
+                              "parts": len(done)})
+    trace.add(top, "merge", task=task, role="coder", parts=len(done), files=len(files))
+    status["step"] += 1
+    if status["step"] >= len(status["route"]):
+        status["state"] = "finished"
+        count_finished(task)
+    save(folder, status)
+    print(f"merged: {len(done)} parts, {len(files)} file(s) in the main copy; changes.md joins their records")
+    print(next_action(task, status))
 
 
 def open_tasks():

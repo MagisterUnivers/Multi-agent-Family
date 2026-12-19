@@ -164,6 +164,96 @@ def size(value) -> int:
 
 USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
+# USD per million tokens. The table is fetched from the Claude pricing page each time the family gets
+# a task (refresh_prices), kept in <permission dir>/prices.json, and read when a run is priced. Without
+# a fetched table the built-in one below is used. A tier is [input, cache write (5 minutes), cache read,
+# output, the largest prompt it covers or None]: Haiku has a higher rate for long prompts.
+PRICES_URL = os.environ.get("FAMILY_PRICES_URL", "https://platform.claude.com/docs/en/about-claude/pricing.md")
+BUILT_IN_PRICES = {"date": "2026-12-18", "source": "built-in", "models": {
+    "fable-5-2": [[8.0, 10.0, 0.20, 40.0, None]],
+    "opus-5-5": [[4.0, 5.0, 0.20, 20.0, None]],
+    "sonnet-5-5": [[2.0, 2.50, 0.10, 10.0, None]],
+    "haiku-5-5": [[0.10, 0.125, 0.01, 0.50, 100_000], [0.50, 0.625, 0.05, 2.50, None]],
+}}
+
+
+def prices_file() -> Path:
+    return gate.permission_dir() / "prices.json"
+
+
+def parse_prices(text: str) -> dict:
+    """The 'Model pricing' table of the pricing page (Markdown) as {model key: [tiers]}; a key is the
+    model's name without 'Claude', lower case, dots and spaces as '-' (Claude Opus 4.8 → opus-4-8)."""
+    section = re.search(r"^## Model pricing\s*$(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    models = {}
+    for row in re.findall(r"^\|\s*Claude ([^|]+?)\s*\|(.*)$", section.group(1) if section else "", re.MULTILINE):
+        name, cells = row[0], [c.strip() for c in row[1].strip().strip("|").split("|")]
+        name = re.sub(r"\(\[[^\]]*\]\([^)]*\)\)|<sup>.*?</sup>", "", name)
+        limit = re.search(r"\(for prompts (up to|over) ([\d,]+) tokens\)", name)
+        name = re.sub(r"\(.*?\)", "", name).strip()
+        dollars = [re.search(r"\$([\d.]+)", c) for c in cells]
+        if len(cells) < 5 or not name or not all(dollars[i] for i in (0, 1, 3, 4)):
+            continue
+        rate = [float(dollars[i].group(1)) for i in (0, 1, 3, 4)]
+        rate.append(int(limit.group(2).replace(",", "")) if limit and limit.group(1) == "up to" else None)
+        models.setdefault(re.sub(r"[\s.]+", "-", name.lower()), []).append(rate)
+    for tiers in models.values():
+        tiers.sort(key=lambda t: t[4] is None)  # a bounded tier first, the open one last
+    return models
+
+
+def refresh_prices() -> str:
+    """Fetches the pricing page (a GET of a public page, nothing sent) and keeps its table. Returns
+    what happened, in a few words. Never raises: a run must not wait on or fail with the network."""
+    try:
+        import urllib.request
+        request = urllib.request.Request(PRICES_URL, headers={"User-Agent": "family-tracer"})
+        with urllib.request.urlopen(request, timeout=5) as page:
+            models = parse_prices(page.read(2_000_000).decode("utf-8", "replace"))
+        if len(models) < 3:
+            return f"prices not updated: the page's table had {len(models)} model(s)"
+        prices_file().parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        table = {"date": datetime.date.today().isoformat(), "source": "the pricing page", "models": models}
+        tmp = prices_file().with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(table, indent=1) + "\n")
+        os.replace(tmp, prices_file())
+        return f"prices updated: {len(models)} models"
+    except Exception as err:  # noqa: BLE001
+        return f"prices not updated ({type(err).__name__}); using those of {load_prices()['date']}"
+
+
+def load_prices() -> dict:
+    try:
+        table = json.loads(prices_file().read_text())
+        if isinstance(table.get("models"), dict) and table["models"]:
+            return table
+    except (OSError, ValueError, AttributeError):
+        pass
+    return BUILT_IN_PRICES
+
+
+def rates_for(model: str, table: dict):
+    """The tiers of a model id (claude-opus-4-8, claude-haiku-5-5-20261001): the longest matching key,
+    else the first listed (newest) of its family, as an estimate; None for an unknown model."""
+    name = re.sub(r"^claude-", "", str(model or "").lower())
+    models = table.get("models") or {}
+    for key in sorted(models, key=len, reverse=True):
+        if name == key or name.startswith(key + "-"):
+            return models[key]
+    family = name.split("-")[0]
+    return next((tiers for key, tiers in models.items() if key.split("-")[0] == family), None) if family else None
+
+
+def price(model: str, u: dict, table: dict = None) -> float:
+    """What one message cost, by its model and its prompt size."""
+    tiers = rates_for(model, table or load_prices())
+    if not tiers:
+        return 0.0
+    tokens_in = [int(u.get(key) or 0) for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")]
+    rate = next((t for t in tiers if t[4] is None or sum(tokens_in) <= t[4]), tiers[-1])
+    return (tokens_in[0] * rate[0] + tokens_in[1] * rate[1] + tokens_in[2] * rate[2]
+            + int(u.get("output_tokens") or 0) * rate[3]) / 1_000_000
+
 
 def blocks(item: dict) -> list:
     message = item.get("message")
@@ -196,9 +286,9 @@ def read_transcript(transcript: str, root: Path = None, allowed=()) -> dict:
                 message = item.get("message")
                 if item.get("type") == "assistant" and isinstance(message, dict):
                     key = message.get("id") or f"line-{len(per_message)}"
-                    if isinstance(message.get("usage"), dict):
-                        per_message[key] = message["usage"]
                     model = message.get("model") or model
+                    if isinstance(message.get("usage"), dict):
+                        per_message[key] = (message["usage"], model)
                     for b in blocks(item):
                         if b.get("type") == "tool_use" and b.get("id") not in seen:
                             seen.add(b.get("id"))
@@ -222,8 +312,10 @@ def read_transcript(transcript: str, root: Path = None, allowed=()) -> dict:
     for call in pending.values():  # a call the run ended on, with no result
         call.pop("at", None)
         calls.append(dict(call, ok=False, error="no result"))
-    total = {k: sum(int(u.get(k) or 0) for u in per_message.values()) for k in USAGE_KEYS}
-    total.update(turns=len(per_message), tool_calls=len(calls), model=model, ms=span_ms(first, last), calls=calls)
+    total = {k: sum(int(u.get(k) or 0) for u, _ in per_message.values()) for k in USAGE_KEYS}
+    table = load_prices()
+    total.update(turns=len(per_message), tool_calls=len(calls), model=model, ms=span_ms(first, last), calls=calls,
+                 cost=round(sum(price(m, u, table) for u, m in per_message.values()), 6))
     return total
 
 
@@ -416,6 +508,11 @@ def k(n) -> str:
     return f"{n / 1_000_000:.1f}M" if n >= 1_000_000 else f"{n / 1000:.1f}k" if n >= 1000 else str(n)
 
 
+def usd(value) -> str:
+    value = float(value or 0)
+    return f"${value:.2f}" if value >= 0.1 else f"${value:.3f}" if value else "$0"
+
+
 def seconds(ms) -> str:
     s = int((ms or 0) / 1000)
     return f"{s // 60}m {s % 60:02d}s" if s >= 60 else f"{s}s"
@@ -431,6 +528,7 @@ def per_role(events: list) -> dict:
             row["ms"] += e.get("ms") or 0
             for key in USAGE_KEYS:
                 row[key] += int(e.get(key) or 0)
+            row["cost"] += float(e.get("cost") or 0)
         elif e.get("kind") == "tool":
             row["tools"] += 1
         if is_failure(e):
@@ -448,6 +546,7 @@ def per_role(events: list) -> dict:
         for e in last.values():
             for key in USAGE_KEYS:
                 row[key] += int(e.get(key) or 0)
+            row["cost"] += float(e.get("cost") or 0)
         row["approx"] = 1
     return rows
 
@@ -457,13 +556,16 @@ def task_summary(project: str, task: str, events: list) -> str:
         return f"trace {task}: no events\n"
     span = span_ms(events[0].get("at"), events[-1].get("at"))
     lines = [f"trace {task} ({project}): {len(events)} events over {seconds(span)}", "",
-             "| role | runs | tokens in | out | cache read | cache write | tool calls | failures | time |",
-             "|---|---|---|---|---|---|---|---|---|"]
-    for role, row in per_role(events).items():
+             "| role | runs | tokens in | out | cache read | cache write | cost | tool calls | failures | time |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
+    rows = per_role(events)
+    for role, row in rows.items():
         name = role + (" (approx.)" if row.get("approx") else "")
         lines.append(f"| {name} | {row['runs']} | {k(row['input_tokens'])} | {k(row['output_tokens'])} | "
                      f"{k(row['cache_read_input_tokens'])} | {k(row['cache_creation_input_tokens'])} | "
-                     f"{row['tools']} | {row['failures']} | {seconds(row['ms'])} |")
+                     f"{usd(row['cost'])} | {row['tools']} | {row['failures']} | {seconds(row['ms'])} |")
+    lines += ["", f"Cost of the run: {usd(sum(r['cost'] for r in rows.values()))} "
+                  f"(prices of {load_prices()['date']}, {load_prices()['source']}; cache writes at the 5-minute rate)"]
     calls = [e for e in events if e.get("kind") == "tool"]
     heavy = sorted(calls, key=lambda e: -(e.get("out") or 0))[:5]
     if heavy:
@@ -490,7 +592,7 @@ def step_line(project: str, task: str, role: str) -> str:
     calls = [e for e in step if e.get("kind") == "tool"]
     failed = [e for e in calls if e.get("ok") is False]
     heavy = max(calls, key=lambda e: e.get("out") or 0, default=None)
-    line = (f"trace: {role}: {k(tokens(child))} tokens (in {k(child.get('input_tokens'))}, out "
+    line = (f"trace: {role}: {usd(child.get('cost'))}, {k(tokens(child))} tokens (in {k(child.get('input_tokens'))}, out "
             f"{k(child.get('output_tokens'))}, cache read {k(child.get('cache_read_input_tokens'))}, cache write "
             f"{k(child.get('cache_creation_input_tokens'))}), {child.get('turns', 0)} turns, {len(calls)} tool calls, "
             f"{len(failed)} failed, {seconds(child.get('ms'))}" + (f", model {child['model']}" if child.get("model") else ""))
@@ -521,12 +623,13 @@ def all_summary(traces: list, owner: bool = True) -> str:
                 signatures[f"{e.get('role') or 'mom'}: {text}"] += 1
     projects = len({p for p, _, _ in traces})
     lines = [f"traces: {len(traces)} task(s)" + (f" in {projects} project(s)" if owner else ""), "",
-             "| role | runs | failures | rejected reports | guard denials | tokens per run | time per run |",
-             "|---|---|---|---|---|---|---|"]
+             "| role | runs | failures | rejected reports | guard denials | tokens per run | cost per run | time per run |",
+             "|---|---|---|---|---|---|---|---|"]
     for role, row in totals.items():
         runs = row["runs"]
         per = k(tokens(row) / runs) if runs else (k(tokens(row)) + " in all (approx.)" if row.get("approx") else "-")
-        lines.append(f"| {role} | {runs} | {row['failures']} | {row['rejected']} | {row['denied']} | {per} | "
+        cost = usd(row["cost"] / runs) if runs else (usd(row["cost"]) + " in all" if row.get("approx") else "-")
+        lines.append(f"| {role} | {runs} | {row['failures']} | {row['rejected']} | {row['denied']} | {per} | {cost} | "
                      f"{seconds(row['ms'] / runs) if runs else '-'} |")
     lines += ["", "Most frequent failures:" if signatures else "Failures: none"]
     lines += [f"- {n}× {text}" for text, n in signatures.most_common(10)]

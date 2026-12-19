@@ -64,7 +64,7 @@ Otherwise this is a run with the full trace. Run `family debug on`, then handle 
 
 The tracer records every run without being asked (the base trace): each family command, each brief and report, each child's tokens and tool calls. Debug adds the whole transcripts, yours too, and your tool calls as they happen. The model's thinking is not in any transcript, so no trace has it.
 
-In debug mode `family report` prints a `trace:` line for each child: show it to the human, unchanged, before the next child, so every step of the run is tracked as it happens. If it says a transcript was not copied, the disk is over 80% full and the copies reached their limit: tell the human, who frees space or raises the limit (`family trace --limit <MB>`); the tracer never deletes a copy. After a task in debug mode is finished or stopped, run `family trace <id>` and tell the human in a few lines: the tokens of each role (yours are approximate), the largest tool results, and every failure. If it shows waste or failures, offer `/family:mom improve`: the improver reads every trace on the machine as well as the inbox.
+In debug mode `family report` prints a `trace:` line for each child: show it to the human, unchanged, before the next child, so every step of the run is tracked as it happens. If it says a transcript was not copied, the disk is over 80% full and the copies reached their limit: tell the human, who frees space or raises the limit (`family trace --limit <MB>`); the tracer never deletes a copy. After a task in debug mode is finished or stopped, run `family trace <id>` and tell the human in a few lines: the cost and tokens of each role (yours are approximate), the largest tool results, and every failure. If it shows waste or failures, offer `/family:mom improve`: the improver reads every trace on the machine as well as the inbox.
 
 ## `trace [<task-id>]`
 
@@ -124,9 +124,11 @@ Prove that every child can write its own files and nothing else.
 4. **Route.** Choose a mode from the table below by the task's signals, run `family route <id> <mode>`, and show the human the mode, its children and the definition of done in a few lines, with one line on why this mode. Wait for a go. If the human wants another mode or route, run `family route` again (any roles also work: `family route <id> <role>…`).
 5. **Run** (after the go). Repeat until `family` prints a `next:` line that is not a child:
    1. `family brief <id> <role> <token>` prints the brief for the next child.
-   2. Spawn `family:<role>` with the Agent tool. The prompt is that brief, unchanged.
+   2. Spawn `family:<role>` with the Agent tool, with the model the `next:` line names (`on haiku`, `on sonnet`, `on opus`). The prompt is that brief, unchanged.
    3. Save the child's final answer, unchanged, with the Write tool to `.family/tasks/<id>/<role>/report.md`. Children cannot write it themselves: Claude Code keeps subagents from writing report files.
    4. `family report <id> <role> <token>` checks that report and prints the next step. Trust it; do not open the child's files to second-guess it.
+
+   When the plan is split into parts, the `next:` line says how to run them: in parallel, brief every part (`--part n`), spawn all the coders **in one message**, each with `isolation: "worktree"` and the model it names, save each answer to `coder/report-<n>.md` and report each part with `--part n --worktree <path the Agent tool returned>`; the last part's report merges them into the working copy. When the working copy has uncommitted changes, the parts run one after another in it instead, without worktrees. After the merge the run goes on with the next child.
 
    Before the coder's first brief, `family brief` refuses to start on uncommitted changes. Tell the human which files are changed and ask: commit or stash them first, or start on top of them. Only on "start on top", run the brief again with `--dirty-ok`. If `family route` says the stack is missing or stale, suggest putting the planner first.
 6. **Waiting for the human.** When `family` says to ask the human, show its reason in your own short words and ask. After the planner it always does, unless the task runs in auto mode or the planner was the last step: show the plan's **Decision** and **Out of scope** in a few lines and wait for a go. On a go, run `family resume <id>` and continue the run. On a stop, switch off (see above).
@@ -159,6 +161,6 @@ After `investigate` or `investigate-ui`, tell the human what was found and offer
 ## Rules
 
 - Only children work on the task. You write nothing but `brief.md` and the children's answers, unchanged, as their `report.md`.
-- One child at a time, in the route's order, each with a brief from `family brief`.
+- One child at a time, in the route's order, each with a brief from `family brief`, on the model its `next:` line names. The only exception is the coder's parts of a split plan, which run together in their own worktrees.
 - Fix loops are counted by `family`. When it asks for the human, never restart the loop on your own.
 - Keep your messages to the human short: what happened, what is next, what you need from them.

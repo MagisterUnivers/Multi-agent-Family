@@ -44,6 +44,7 @@ Write `plan.md` in the task folder from the template the brief names. Keep every
 6. **Files**: every file the coder creates, edits or deletes, with the step.
 7. **Risks**: what can go wrong and how the plan limits it.
 8. **Checks**: for every requirement, the step that covers it and how the tester proves it: a command from `stack.md`, a test, or what to look at in the browser.
+9. **Parts** (only for a big plan): when the work falls into two or more pieces that share no file, each of at least three files, add `## Parts` with one line per part, `- Part 1: <what> — steps 1, 2 — files: `a`, `b`, `c``. Cheap coders then build the parts at the same time, each in its own copy of the project, so a part must not need another part's code to be written first. No file in two parts; every part file is in Files. Leave the section out when the plan is small or its pieces depend on each other: one coder is then cheaper than several that each read the whole plan.
 
 Plan within the project's stack: its framework, its styling, its commands. Prefer the code that already exists over new dependencies. Follow the style policy in `stack.md`.
 
