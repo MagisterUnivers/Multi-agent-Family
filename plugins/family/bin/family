@@ -33,7 +33,7 @@ Usage (run inside the project):
   family debug on|off|status           debug mode for this project: the full trace, transcripts included
   family trace [<task>|--all] [--full] the trace of a task (the latest by default), or of every task on the machine;
                                        --full tells a debug run: every brief, text, tool call and result
-  family trace --limit [<MB>]          the size cap of the transcript copies (default 2048 MB)
+  family trace --limit [<MB>]          the copies' limit once the disk is over 80% full (default 2048 MB)
   family improve due                   is an improvement of the family due? the score and what is missing
   family resume [<task>]               continue a paused task, or one waiting for the human after they answered
   family done <task> --yes             deletes the task folder; role memory stays
@@ -1676,14 +1676,13 @@ def cmd_trace(args) -> int:
     if args[:1] == ["--limit"]:
         if len(args) == 2 and args[1].isdigit() and int(args[1]) > 0:
             trace.set_limit(int(args[1]))
-            gone = trace.prune()
-            print(f"family: transcript copies capped at {trace.limit_mb()} MB" + (f"; deleted {len(gone)}" if gone else ""))
-            return 0
-        if len(args) == 1:
-            used = sum(p.stat().st_size for p in trace.copies()) / 1024 / 1024
-            print(f"family: transcript copies use {used:.1f} of {trace.limit_mb()} MB")
-            return 0
-        raise Fail("Usage: family trace --limit [<MB>]")
+        elif len(args) != 1:
+            raise Fail("Usage: family trace --limit [<MB>]")
+        share = trace.disk_share()
+        print(f"family: transcript copies use {trace.copies_mb():.1f} MB; the disk is {share:.0%} full. "
+              f"Under {trace.DISK_FULL:.0%} they grow freely; past it up to {trace.limit_mb()} MB, then new copies "
+              f"are skipped" + (" (the disk is past it now)" if share > trace.DISK_FULL else "") + ". No copy is ever deleted.")
+        return 0
     full = "--full" in args
     args = [a for a in args if a != "--full"]
     if args == ["--all"]:
