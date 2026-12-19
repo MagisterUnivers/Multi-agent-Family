@@ -274,23 +274,27 @@ class FamilyCliTest(SignedPluginCase):
         self.assertEqual(status["state"], "finished")
         self.assertEqual([h["role"] for h in status["history"]], ["planner", "coder", "tester", "reviewer"])
 
-    def rejected(self, task, role, words, **kw):
+    def rejected(self, task, role, words, retried=False, **kw):
+        """A rejected report: a boundary waits for the human, anything else goes back to the child."""
         self.family("brief", task, role, self.token)
         self.child(task, role, **kw)
         out = self.family("report", task, role, self.token, ok=False)
         self.assertIn("rejected", out)
         self.assertIn(words, out)
         status = self.status(task)
-        self.assertEqual((status["state"], status["history"][-1]["status"]), ("waiting-human", "rejected"))
+        self.assertEqual((status["state"], status["history"][-1]["status"]),
+                         ("running" if retried else "waiting-human", "rejected"))
+        self.assertIn(f"{role} again" if retried else "boundary of the family", out)
+        return out
 
     def test_report_with_a_wrong_token_is_rejected(self):
         self.rejected(self.task("coder"), "coder", "session token", token="f" * 32)
 
     def test_report_with_a_bad_status_is_rejected(self):
-        self.rejected(self.task("coder"), "coder", "not a status", status="fail")
+        self.rejected(self.task("coder"), "coder", "not a status", retried=True, status="fail")
 
     def test_report_without_its_main_output_is_rejected(self):
-        self.rejected(self.task("planner"), "planner", "plan.md does not exist", output=False, files="-")
+        self.rejected(self.task("planner"), "planner", "plan.md does not exist", retried=True, output=False, files="-")
 
     def test_report_naming_another_roles_file_is_rejected(self):
         task = self.task("planner")
@@ -298,7 +302,7 @@ class FamilyCliTest(SignedPluginCase):
         self.rejected(task, "planner", "may not write", files="plan.md, review.md")
 
     def test_report_naming_a_missing_file_is_rejected(self):
-        self.rejected(self.task("planner"), "planner", "does not exist", files="plan.md, planner/ghost.md")
+        self.rejected(self.task("planner"), "planner", "does not exist", retried=True, files="plan.md, planner/ghost.md")
 
     def test_report_without_a_header_is_rejected(self):
         task = self.task("coder")
@@ -1053,6 +1057,78 @@ class FamilyCliTest(SignedPluginCase):
         out = self.family("report", task, "coder", self.token, "--part", "1", "--worktree", str(one))
         self.assertIn("accepted: coder part 1 blocked", out)
         self.assertEqual(self.status(task)["state"], "waiting-human")
+
+    # recovery (module 14)
+    BAD_CHANGES = CHANGES.replace("`src/Header.tsx`", "the header")
+
+    def bad_coder_reports(self, task, folder, times):
+        out = ""
+        for _ in range(times):
+            (folder / "changes.md").write_text(self.BAD_CHANGES)
+            out = self.family("report", task, "coder", self.token, ok=False)
+        return out
+
+    def test_a_rejected_report_goes_back_to_the_child_one_model_up(self):
+        task, folder = self.coder_task()
+        self.child(task, "coder")
+        out = self.bad_coder_reports(task, folder, 1)
+        self.assertIn("next: coder again on opus", out)  # sonnet without a plan, one step up
+        self.assertEqual(self.status(task)["state"], "running")
+        brief = self.family("brief", task, "coder", self.token)
+        self.assertIn("## Your last report was rejected", brief)
+        self.assertIn("changes.md does not name src/Header.tsx", brief)
+        (folder / "changes.md").write_text(CHANGES)
+        self.assertIn("accepted: coder done", self.family("report", task, "coder", self.token))
+        self.assertNotIn("Your last report was rejected", self.family("brief", task, "tester", self.token))
+
+    def test_the_same_check_twice_is_waived_on_the_owners_machine(self):
+        self.permit(scope="owner")
+        task, folder = self.coder_task()
+        self.assertIn("nothing to waive", self.family("report", task, "coder", self.token, "--waive", ok=False))
+        self.child(task, "coder")
+        out = self.bad_coder_reports(task, folder, 2)
+        self.assertIn("the rule likely misfires here", out)
+        self.assertIn(f"family report {task} coder <token> --waive", out)
+        self.assertEqual(self.status(task)["state"], "running")
+        out = self.family("report", task, "coder", self.token, "--waive")
+        self.assertIn("accepted: coder done (waived: changes.md does not name src/Header.tsx)", out)
+        self.assertNotIn("waivable", self.status(task))
+        self.assertEqual(self.status(task)["history"][-1]["waived"], "changes.md does not name src/Header.tsx")
+        self.assertIn("waiver", self.family("inbox"))
+        self.assertIn("1 check(s) waived in a task", self.family("improve", "due"))  # no finished tasks needed
+
+    def test_a_grantee_waives_only_on_the_humans_go(self):
+        task, folder = self.coder_task()
+        self.child(task, "coder")
+        out = self.bad_coder_reports(task, folder, 2)
+        self.assertIn("Ask the human: accept the report without that one check", out)
+        self.assertEqual(self.status(task)["state"], "waiting-human")
+        self.family("resume", task)
+        self.assertIn("accepted: coder done (waived", self.family("report", task, "coder", self.token, "--waive"))
+
+    def test_a_waiver_passes_only_the_check_that_misfired_and_a_third_rejection_waits(self):
+        self.permit(scope="owner")
+        task, folder = self.coder_task()
+        self.child(task, "coder")
+        self.bad_coder_reports(task, folder, 2)
+        (folder / "changes.md").write_text(CHANGES.replace("## Deviations\n- none\n\n", ""))
+        out = self.family("report", task, "coder", self.token, "--waive", ok=False)
+        self.assertIn("changes.md has no section Deviations", out)
+        self.assertIn("rejected 3 times in a row", out)
+        self.assertEqual(self.status(task)["state"], "waiting-human")
+
+    def test_a_boundary_is_never_retried_or_waived(self):
+        self.permit(scope="owner")
+        task, folder = self.coder_task()
+        self.child(task, "coder")
+        (self.root / ".claude").mkdir()
+        (self.root / ".claude/settings.json").write_text("{}")
+        for _ in range(2):
+            out = self.family("report", task, "coder", self.token, ok=False)
+            self.assertIn("boundary of the family", out)
+            self.assertEqual(self.status(task)["state"], "waiting-human")
+            self.family("resume", task)
+        self.assertNotIn("waivable", self.status(task))
 
     def test_an_improvement_is_due_after_enough_evidence_and_tasks(self):
         self.assertIn("not due: evidence weighs 0 of 6; 0 of 2 tasks", self.family("improve", "due", ok=False))

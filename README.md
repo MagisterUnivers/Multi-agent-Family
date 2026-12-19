@@ -22,6 +22,7 @@ It is one Claude Code plugin, built only on what Claude Code already has: subage
 - [Boundaries and protection](#boundaries-and-protection)
 - [Styleguide](#styleguide)
 - [Models and parallel coders](#models-and-parallel-coders)
+- [Recovery](#recovery)
 - [The tracer and self-improvement](#the-tracer-and-self-improvement)
 - [Use](#use)
 - [Install](#install)
@@ -127,6 +128,10 @@ If you keep a styleguide in `~/.claude/family/styleguide/styleguide.md` (rules w
 
 Each child runs on the cheapest model that can do its step, and `family` names it in every next step: the tester on Haiku, the coder on Haiku when the plan is small, the planner, designer, reviewer and improver on Sonnet. A fix round or a rejected report moves that role one model up (Haiku, Sonnet, Opus). A big plan may be split into parts that share no file: Mom then starts one Haiku coder per part at the same time, each in its own git worktree, and `family` merges the parts into your working copy before the tester runs. With uncommitted changes in the working copy the parts run one after another in it instead. The tracer prices every run at the rates of the Claude pricing page, fetched again for every task, so you see what each role and each model cost.
 
+## Recovery
+
+A rejected report does not stop the task. The child runs again, one model up, with the rejection in its brief. When the same check rejects it twice, the rule probably misfires: on the owner's machine Mom skips that one check for this report and says so (elsewhere the human decides). The skipped check, the waiver, is noted for the improver and makes an improvement due right after the task, so the rule is fixed by a pull request you merge. The family never changes itself while a task runs. Its boundaries are never skipped: the session token, the paths each child may write, the protected files.
+
 ## The tracer and self-improvement
 
 - **Inbox.** The family notes its own failures by itself: rejected reports, fix loops at their limit, guard denials, stops with a reason. `/family:mom inbox` lists them.
@@ -189,7 +194,7 @@ docs/modules/                       one spec per module
 | [docs/modules/](docs/modules/) | one spec per module: goal, decisions with their reasons, files, done-when, out of scope |
 | [Permission gate](docs/modules/00b-permission-gate.md) | how permission IDs, machine binding and the integrity manifest work |
 | [Mom](docs/modules/01-mom.md) · [Planner](docs/modules/02-planner.md) · [Coder](docs/modules/03-coder.md) · [Tester](docs/modules/04-tester.md) · [Reviewer](docs/modules/05-reviewer.md) · [Improver](docs/modules/05b-improver.md) · [Designer](docs/modules/06-designer.md) | the roles |
-| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) · [Models](docs/modules/13-models.md) | the features around them |
+| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) · [Models](docs/modules/13-models.md) · [Recovery](docs/modules/14-recovery.md) | the features around them |
 | [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | how to propose a change, how to report a vulnerability |
 
 ## Develop

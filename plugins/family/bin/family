@@ -18,9 +18,10 @@ Usage (run inside the project):
   family brief <task> <role> <token> [--dirty-ok] [--part <n>]
                                        the brief for the next child (--dirty-ok: the human allowed the
                                        coder to start on uncommitted changes; --part: one part of a split plan)
-  family report <task> <role> <token> [--part <n> [--worktree <path>]]
+  family report <task> <role> <token> [--part <n> [--worktree <path>] | --waive]
                                        checks the child's report, records it, prints the next step (and
-                                       the model of the next child); after the last part it merges the parts
+                                       the model of the next child); after the last part it merges the parts;
+                                       --waive accepts it without the check that rejected it twice in a row
   family status [<task>]               tasks with their id, state and next step (also: family tasks)
   family stop [<task>] [--reason "…"]  the human stopped Mom: pause the task (latest open one by default)
   family note "<text>" [<task>]        a family-level problem for the Improver's inbox
@@ -68,6 +69,14 @@ TASK_ID = re.compile(r"\d{4}-\d{2}-\d{2}-[a-z0-9]+(-[a-z0-9]+)*")
 
 class Fail(Exception):
     pass
+
+
+class Strict(Fail):
+    """A rejected report the child may retry, but no waiver passes: without it there is no report."""
+
+
+class Hard(Strict):
+    """A rejection at a boundary of the family: never retried, never waived (module 14)."""
 
 
 # ---------- helpers
@@ -267,6 +276,16 @@ def next_action(task: str, status: dict) -> str:
         return f"next: show the human the route ({' -> '.join(status['route'])}) and wait for a go; then {then}"
     if parts_pending(status, folder):
         return parts_action(task, status, folder)
+    waivable = status.get("waivable") or {}
+    if waivable.get("role") == role:
+        return (f"next: the same check rejected the {role}'s report twice ({waivable.get('reason')}); the rule likely "
+                f"misfires here. Tell the human in one line, then run family report {task} {role} <token> --waive: it "
+                f"accepts the report without that one check and notes the waiver for the improver.")
+    streak = rejected_streak(status, role)
+    if streak:
+        return (f"next: {role} again on {model}: its report was rejected and its new brief says what to fix "
+                f"(family brief {task} {role} <token>, spawn family:{role} with model {model}, save its answer, "
+                f"family report {task} {role} <token>).")
     return (f"next: {role} on {model} (family brief {task} {role} <token>, spawn family:{role} with model {model}, "
             f"family report {task} {role} <token>).")
 
@@ -591,7 +610,7 @@ def cmd_brief(args) -> int:
         inputs.append(family_dir() / "stack.md")
     if role in STYLE_ROLES and styleguide():
         inputs.append(styleguide())
-    last = (status.get("history") or [{}])[-1]
+    last = next((h for h in reversed(status.get("history") or []) if h.get("status") != "rejected"), {})
     if role == "coder" and last.get("status") in roles.VERDICTS.get(last.get("role"), ()):
         inputs.append(folder / roles.MAIN_OUTPUT[last["role"]])
     outputs = [f"`{folder / out}`" for out in roles.OUTPUTS[role]]
@@ -604,13 +623,21 @@ def cmd_brief(args) -> int:
         "child-brief.md", role=role, task=task, round=status.get("round", 0), token=token,
         folder=folder, memory=memory, inputs="\n".join(f"- `{p}`" for p in inputs),
         outputs=", ".join(outputs), drafts=folder / role,
-        statuses=" | ".join(roles.statuses(role)), role_notes=role_notes(role, status),
+        statuses=" | ".join(roles.statuses(role)), role_notes=role_notes(role, status) + retry_note(status, role),
     )
     trace.add(root(), "brief", task=task, role=role, round=status.get("round", 0), chars=len(brief),
               inputs=[p.name for p in inputs])
     trace.save_text(root(), task, "briefs", role, brief, token)
     print(brief, end="")
     return 0
+
+
+def retry_note(status: dict, role: str) -> str:
+    streak = rejected_streak(status, role)
+    if not streak:
+        return ""
+    return (f"\n## Your last report was rejected\n\n{streak[-1].get('reason')}\n\nYour files from that run are still "
+            f"in place. Fix what the rejection names, change nothing else, and return the report block again.\n")
 
 
 def brief_part(folder: Path, status: dict, task: str, token: str, part: str, dirty_ok: bool) -> int:
@@ -672,11 +699,11 @@ def parse_report(text: str) -> dict:
     for line in header.strip().splitlines():
         key, sep, value = line.partition(":")
         if not sep:
-            raise Fail(f"the report header has a line without 'key: value': {line.strip()!r}")
+            raise Strict(f"the report header has a line without 'key: value': {line.strip()!r}")
         fields[key.strip().lower()] = value.strip()
     for key in ("status", "token", "files"):
         if key not in fields:
-            raise Fail(f"the report header has no '{key}:' line")
+            raise Strict(f"the report header has no '{key}:' line")
     fields["summary"] = summary.strip()
     return fields
 
@@ -704,12 +731,12 @@ def check_changes(folder: Path, top: Path, baseline) -> None:
     changed -= set(baseline or [])
     hidden = sorted(f for f in changed if PurePosixPath(f).parts[0].casefold() in roles.NEVER)
     if hidden:
-        raise Fail(f"files no family child may change were changed ({', '.join(hidden)})")
+        raise Hard(f"files no family child may change were changed ({', '.join(hidden)})")
     if roles.is_family_repo(top):
         # a script the coder may edit can write anywhere when a stack command runs it: catch it here
         touched = sorted(f for f in changed if roles.protected(f))
         if touched:
-            raise Fail(f"protected files of the family repo changed ({', '.join(touched)}): only the owner changes them")
+            raise Hard(f"protected files of the family repo changed ({', '.join(touched)}): only the owner changes them")
     if not changed:
         raise Fail("the coder reported done but changed no project file")
     unnamed = sorted(f for f in changed if not mentions(text, f))
@@ -913,7 +940,7 @@ def check_proposal(folder: Path, status_owner: bool) -> None:
     touched = sorted(w for w in words if roles.protected(posixpath.normpath(roles.repo_path(w, str(PLUGIN_ROOT))))
                      or PurePosixPath(w).name.casefold() in guarded)
     if touched:
-        raise Fail(f"proposal.md changes protected files ({', '.join(touched)}): those go to the owner as an issue")
+        raise Hard(f"proposal.md changes protected files ({', '.join(touched)}): those go to the owner as an issue")
     task = plain(parts["Task for the family"]).strip()
     if not task or task.startswith("<"):
         raise Fail("proposal.md has no task for the family")
@@ -924,7 +951,7 @@ def check_proposal(folder: Path, status_owner: bool) -> None:
         leaks = [w for w in (str(Path.home()), str(root()), named)
                  if w and re.search(rf"(?<![\w.-]){re.escape(w)}(?![\w-])", draft)]
         if leaks:
-            raise Fail("the issue draft names this machine's paths or this project; describe the family's failure only")
+            raise Hard("the issue draft names this machine's paths or this project; describe the family's failure only")
 
 
 def dtcg_tokens(node, path=(), group_type=None):
@@ -969,15 +996,16 @@ def check_design(folder: Path) -> None:
         raise Fail(f"design.md's Token mapping does not map {', '.join(unmapped[:5])}")
 
 
-def check_report(folder: Path, role: str, token: str, baseline=None) -> dict:
+def check_report(folder: Path, role: str, token: str, baseline=None, waive: str = "") -> dict:
+    """The report's fields; `waive` is the signature of the one check to skip (module 14)."""
     report = folder / role / "report.md"
     if not report.exists():
-        raise Fail(f"no report at {report}: save the child's final answer there first")
+        raise Strict(f"no report at {report}: save the child's final answer there first")
     fields = parse_report(report.read_text())
     if fields["token"] != token:
-        raise Fail("the report does not carry this run's session token")
+        raise Hard("the report does not carry this run's session token")
     if fields["status"] not in roles.statuses(role):
-        raise Fail(f"'{fields['status']}' is not a status the {role} can report ({' | '.join(roles.statuses(role))})")
+        raise Strict(f"'{fields['status']}' is not a status the {role} can report ({' | '.join(roles.statuses(role))})")
     top = root()
     files = [f.strip() for f in fields["files"].split(",") if f.strip() and f.strip() not in ("-", "none")]
     for name in files:
@@ -986,35 +1014,52 @@ def check_report(folder: Path, role: str, token: str, baseline=None) -> dict:
         try:
             rel = PurePosixPath(real.relative_to(top).as_posix())
         except ValueError:
-            raise Fail(f"the report names {name}, which is outside the project")
+            raise Hard(f"the report names {name}, which is outside the project")
         if not real.exists():
-            raise Fail(f"the report names {name}, which does not exist")
+            raise Strict(f"the report names {name}, which does not exist")
         if not roles.may_write(role, rel):
-            raise Fail(f"the report names {name}, which the {role} may not write")
+            raise Hard(f"the report names {name}, which the {role} may not write")
     if fields["status"] in ("done",) + roles.VERDICTS.get(role, ()) and not (folder / roles.MAIN_OUTPUT[role]).exists():
-        raise Fail(f"the {role} reported '{fields['status']}' but {roles.MAIN_OUTPUT[role]} does not exist")
-    if role == "planner" and fields["status"] == "done":
-        check_plan(folder)
-        check_stack(top)
-    if role == "coder" and fields["status"] == "done":
-        check_changes(folder, top, baseline)
-    if role == "tester" and fields["status"] in ("done", "fail"):
-        check_test_report(folder, fields["status"])
-    if role == "reviewer" and fields["status"] in ("done", "changes"):
-        check_review(folder, fields["status"])
-    if role == "improver" and fields["status"] == "done":
-        check_proposal(folder, bool(json.loads((folder / "status.json").read_text()).get("improve", {}).get("owner")))
-    if role == "designer" and fields["status"] == "done":
-        check_design(folder)
+        raise Strict(f"the {role} reported '{fields['status']}' but {roles.MAIN_OUTPUT[role]} does not exist")
+    try:
+        check_content(folder, role, fields["status"], top, baseline)
+    except Fail as err:
+        if isinstance(err, Strict) or not waive or rejection_check(role, err) != waive:
+            raise
+        fields["waived"] = str(err)
     fields["files"] = files
     return fields
+
+
+def rejection_check(role: str, err) -> str:
+    """Which check a rejection came from: its text without paths or numbers, as the inbox compares notes."""
+    return note_signature({"kind": "rejected-report", "role": role, "detail": str(err)})
+
+
+def check_content(folder: Path, role: str, status: str, top: Path, baseline) -> None:
+    """The role's own checks of what it wrote: the ones a waiver may skip, except their Hard parts."""
+    if role == "planner" and status == "done":
+        check_plan(folder)
+        check_stack(top)
+    if role == "coder" and status == "done":
+        check_changes(folder, top, baseline)
+    if role == "tester" and status in ("done", "fail"):
+        check_test_report(folder, status)
+    if role == "reviewer" and status in ("done", "changes"):
+        check_review(folder, status)
+    if role == "improver" and status == "done":
+        check_proposal(folder, bool(json.loads((folder / "status.json").read_text()).get("improve", {}).get("owner")))
+    if role == "designer" and status == "done":
+        check_design(folder)
 
 
 def cmd_report(args) -> int:
     args = list(args)
     part, worktree = take_option(args, "--part"), take_option(args, "--worktree")
-    if len(args) != 3 or (worktree and part is None):
-        raise Fail("Usage: family report <task> <role> <token> [--part <n> [--worktree <path>]]")
+    waive = "--waive" in args
+    args = [a for a in args if a != "--waive"]
+    if len(args) != 3 or (worktree and part is None) or (waive and part is not None):
+        raise Fail("Usage: family report <task> <role> <token> [--part <n> [--worktree <path>] | --waive]")
     task, role, token = args
     require_gate(token)
     folder, status = load(task)
@@ -1022,23 +1067,32 @@ def cmd_report(args) -> int:
         return report_part(folder, status, task, token, part, worktree)
     if status.get("state") != "running" or role != next_role(status):
         raise Fail(f"No report from {role} is expected for {task} now. {next_action(task, status)}")
+    waivable = status.get("waivable") or {}
+    if waive and waivable.get("role") != role:
+        raise Fail(f"No check of the {role} rejected it twice in a row: there is nothing to waive.")
     entry = {"role": role, "round": status.get("round", 0), "at": now()}
     saved = folder / role / "report.md"
     if saved.is_file():
         trace.save_text(root(), task, "reports", role, saved.read_text(errors="replace"), token)
     try:
-        report = check_report(folder, role, token, status.get("baseline"))
+        report = check_report(folder, role, token, status.get("baseline"), waivable.get("check", "") if waive else "")
     except Fail as err:
         inbox.add("rejected-report", str(err), project=root().name, task=task, role=role)
         trace.add(root(), "report", task=task, role=role, result="rejected", reason=str(err)[:300])
-        entry.update(status="rejected", reason=str(err))
+        entry.update(status="rejected", reason=str(err), check=rejection_check(role, err))
         status["history"].append(entry)
-        wait_for_human(status, f"The {role}'s report was rejected: {err}.")
+        after_rejection(status, task, role, err)
         save(folder, status)
         print(f"rejected: {err}")
         print(next_action(task, status))
         return 1
     verdict = report["status"]
+    status.pop("waivable", None)
+    if report.get("waived"):
+        inbox.add("waiver", f"accepted without the check that rejected it twice: {report['waived']}",
+                  project=root().name, task=task, role=role)
+        trace.add(root(), "waiver", task=task, role=role, reason=report["waived"][:300])
+        entry["waived"] = report["waived"]
     trace.add(root(), "report", task=task, role=role, result=verdict, round=status.get("round", 0))
     entry.update(status=verdict, files=report["files"])
     status["history"].append(entry)
@@ -1072,11 +1126,41 @@ def cmd_report(args) -> int:
             wait_for_human(status, f"The plan is ready in {folder / 'plan.md'}. Show the human its Decision and "
                                    f"Out of scope in a few lines and wait for a go before the {next_role(status)}.")
     save(folder, status)
-    print(f"accepted: {role} {verdict}")
+    print(f"accepted: {role} {verdict}" + (f" (waived: {report['waived']})" if report.get("waived") else ""))
     if trace.enabled(root()):
         print(trace.step_line(root().name, task, role))
     print(next_action(task, status))
     return 0
+
+
+MAX_RETRIES = 2
+
+
+def rejected_streak(status: dict, role: str) -> list:
+    """The role's rejected reports at the end of the history, oldest first."""
+    streak = []
+    for h in reversed(status.get("history") or []):
+        if h.get("role") != role or h.get("status") != "rejected" or h.get("part"):
+            break
+        streak.insert(0, h)
+    return streak
+
+
+def after_rejection(status: dict, task: str, role: str, err: Fail) -> None:
+    """A rejected report: back to the child, a waiver for a check that misfired twice, or the human."""
+    streak = rejected_streak(status, role)
+    status.pop("waivable", None)
+    if isinstance(err, Hard):
+        wait_for_human(status, f"The {role}'s report was rejected at a boundary of the family: {err}. "
+                               f"No retry or waiver passes it.")
+    elif not isinstance(err, Strict) and len(streak) >= 2 and streak[-2].get("check") == streak[-1]["check"]:
+        status["waivable"] = {"role": role, "check": streak[-1]["check"], "reason": str(err)}
+        if gate.check().get("scope") != "owner":
+            wait_for_human(status, f"The same check rejected the {role}'s report twice: {err}. The rule may misfire "
+                                   f"here. Ask the human: accept the report without that one check (on a go, family "
+                                   f"resume {task}, then family report {task} {role} <token> --waive), or stop.")
+    elif len(streak) > MAX_RETRIES:
+        wait_for_human(status, f"The {role}'s report was rejected {len(streak)} times in a row: {err}.")
 
 
 def same_repo(path: Path) -> bool:
@@ -1524,11 +1608,15 @@ def improve_due() -> tuple:
     score, reasons = improve_score(since)
     finished = len(state.get("finished") or [])
     missing = []
-    if score < DUE_SCORE:
+    waivers = [n for n in inbox.read() if n.get("kind") == "waiver" and n.get("state") == "open"
+               and str(n.get("at", "")) > since]
+    if waivers:  # a rule known to misfire: fix it now, not after more tasks (module 14)
+        reasons.append(f"{len(waivers)} check(s) waived in a task")
+    if score < DUE_SCORE and not waivers:
         missing.append(f"evidence weighs {score} of {DUE_SCORE}")
-    if finished < DUE_TASKS:
+    if finished < DUE_TASKS and not waivers:
         missing.append(f"{finished} of {DUE_TASKS} tasks finished since the last improvement")
-    if since:
+    if since and not waivers:
         last = datetime.datetime.strptime(since, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
         hours = (datetime.datetime.now(datetime.timezone.utc) - last).total_seconds() / 3600
         if hours < DUE_HOURS:
