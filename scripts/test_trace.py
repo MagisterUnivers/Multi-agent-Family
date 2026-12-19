@@ -21,6 +21,13 @@ class TraceTest(SignedPluginCase):
         self.permit(scope="owner")
         self.root = self.project("site")
         self.token = self.gate("session").stdout.splitlines()[1].split()[1]
+        self.disk_full = None  # a share for FAMILY_DISK_FULL: 0 makes every disk count as past it, 1 as never
+
+    def env(self):
+        env = super().env()
+        if getattr(self, "disk_full", None) is not None:
+            env["FAMILY_DISK_FULL"] = str(self.disk_full)
+        return env
 
     def family(self, *args, ok=True):
         result = subprocess.run(["python3", str(self.plugin / "bin" / "family"), *args], cwd=self.root,
@@ -234,18 +241,48 @@ class TraceTest(SignedPluginCase):
                      "**Read**", "the file body", "second turn"):
             self.assertIn(text, full)
 
-    def test_copies_over_the_cap_go_oldest_first(self):
-        task = self.started(debug=True)
-        self.assertIn("capped at 1 MB", self.family("trace", "--limit", "1"))
-        for n, agent in enumerate(("old", "new")):
+    def copy_two(self, task):
+        for agent in ("old", "new"):
             big = self.transcript(f"{agent}.jsonl", [{"type": "user", "message": {"content": "x" * 700_000}}])
             self.hook({"hook_event_name": "SubagentStop", "agent_type": "family:coder", "agent_id": agent,
                        "agent_transcript_path": big})
-        copies = self.traces() / task / "transcripts"
-        self.assertFalse((copies / "coder-old.jsonl").exists())
+        return self.traces() / task / "transcripts"
+
+    def test_copies_grow_freely_while_the_disk_has_room(self):
+        self.disk_full = 1.0  # the disk never counts as past it
+        task = self.started(debug=True)
+        self.family("trace", "--limit", "1")
+        copies = self.copy_two(task)
+        self.assertTrue((copies / "coder-old.jsonl").exists())
         self.assertTrue((copies / "coder-new.jsonl").exists())
-        self.assertEqual(len([e for e in self.events(task) if e["kind"] == "child"]), 2)
-        self.assertIn("of 1 MB", self.family("trace", "--limit"))
+        self.assertFalse([e for e in self.events(task) if e["kind"] == "copy-skipped"])
+
+    def test_a_full_disk_skips_new_copies_and_deletes_none(self):
+        self.disk_full = 0.0  # the disk counts as past it: the limit applies
+        task = self.started(debug=True)
+        out = self.family("trace", "--limit", "1")
+        self.assertIn("past it up to 1 MB, then new copies are skipped (the disk is past it now)", out)
+        self.assertIn("No copy is ever deleted", out)
+        copies = self.copy_two(task)
+        self.assertTrue((copies / "coder-old.jsonl").exists(), "the first copy fits and must stay")
+        self.assertFalse((copies / "coder-new.jsonl").exists(), "the second does not fit: skipped")
+        skipped = [e for e in self.events(task) if e["kind"] == "copy-skipped"]
+        self.assertEqual(len(skipped), 1)
+        self.assertIn("No copy is ever deleted", skipped[0]["reason"])
+        self.assertEqual(len([e for e in self.events(task) if e["kind"] == "child"]), 2, "the base trace keeps both")
+        self.family("trace", "--limit", "2")
+        self.assertTrue((copies / "coder-old.jsonl").exists(), "raising the limit deletes nothing either")
+
+    def test_a_skipped_copy_shows_in_the_childs_step(self):
+        self.disk_full = 0.0
+        task = self.started(debug=True)
+        self.family("trace", "--limit", "1")
+        self.copy_two(task)
+        code = ("import sys; sys.path[:0] = [sys.argv[1] + '/security', sys.argv[1] + '/lib']; import trace; "
+                "print(trace.step_line('site', sys.argv[2], 'coder'))")
+        step = subprocess.run(["python3", "-c", code, str(self.plugin), task], capture_output=True, text=True,
+                              env=self.env()).stdout
+        self.assertIn("transcript not copied: the disk is", step)
 
     def test_debug_prints_each_childs_step(self):
         task = self.started(debug=True)

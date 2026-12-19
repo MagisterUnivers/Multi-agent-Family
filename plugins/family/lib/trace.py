@@ -9,7 +9,8 @@ project and outside git, and keep each brief and report (without the session tok
 to it; `family done` leaves them. Events hold no content: paths relative to the project, a
 shell command whole only when it is one of stack.md's commands (else its program alone),
 sizes instead of text. In debug mode (<project>/.family/debug) the transcripts are copied
-too, up to a size cap. Nothing here may break a run.
+too: freely while the disk is under 80% full, past that up to a size limit; a copy is never
+deleted. Nothing here may break a run.
 """
 import collections
 import contextlib
@@ -18,6 +19,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 
 import gate
@@ -26,7 +28,8 @@ import roles
 DEBUG = "debug"            # the switch for the full trace, in .family/
 CURRENT = "trace.json"     # the task and role of the last brief, in .family/
 NO_TASK = "-"
-LIMIT_MB = 2048            # transcript copies above this are deleted, oldest first
+DISK_FULL = float(os.environ.get("FAMILY_DISK_FULL", "0.80"))  # copies grow freely while the disk stays under this share used (tests set it)
+LIMIT_MB = 2048            # once it is fuller, the copies may use this much; past it new copies are skipped
 GUARD_DENIAL = ("family write guard", "family command guard", "family browser guard", "write guard failed")
 
 
@@ -269,39 +272,62 @@ def copies() -> list:
     return sorted(traces_dir().glob("*/*/transcripts/*.jsonl"), key=lambda p: p.stat().st_mtime)
 
 
-def prune() -> list:
-    """Deletes the oldest transcript copies until they fit the cap; returns what it deleted."""
-    found = copies()
-    total, cap, gone = sum(p.stat().st_size for p in found), limit_mb() * 1024 * 1024, []
-    for path in found:
-        if total <= cap:
-            break
-        total -= path.stat().st_size
-        path.unlink(missing_ok=True)
-        gone.append(path)
-    return gone
+def copies_mb() -> float:
+    return sum(p.stat().st_size for p in copies()) / 1024 / 1024
+
+
+def disk_share() -> float:
+    """How full the disk that holds the traces is, from 0 to 1."""
+    disk = shutil.disk_usage(existing(traces_dir()))
+    return disk.used / disk.total
+
+
+def existing(place: Path) -> Path:
+    while not place.exists():
+        place = place.parent
+    return place
+
+
+def no_room(extra: int) -> str:
+    """Why a copy of `extra` more bytes must be skipped, or '' when it fits. The debug copies are
+    the owner's data: the tracer never deletes one to make room, it stops adding."""
+    disk = shutil.disk_usage(existing(traces_dir()))
+    if disk.used + extra <= DISK_FULL * disk.total:
+        return ""
+    used = copies_mb()
+    if used + extra / 1024 / 1024 <= limit_mb():
+        return ""
+    return (f"transcript not copied: the disk is {disk.used / disk.total:.0%} full (over {DISK_FULL:.0%}) and the "
+            f"copies already use {used:.0f} of {limit_mb()} MB; free disk space or raise the limit "
+            f"(family trace --limit <MB>). No copy is ever deleted.")
 
 
 def copy_transcript(root: Path, src: str, name: str, task: str = "") -> None:
-    """Debug mode: appends what is new in a transcript to its copy in the task's trace, then
-    keeps the copies under the cap. The copy's own length says where the last one ended."""
+    """Debug mode: appends what is new in a transcript to its copy in the task's trace, when there
+    is room (no_room). The marker says where the last copy ended, so a skipped part is copied with
+    the next one that fits."""
     try:
         root = Path(root)
         if not enabled(root) or not src or not os.path.isfile(src):
             return
         task = task or current(root).get("task") or NO_TASK
         dest = task_dir(root.name, task) / "transcripts" / f"{safe(name)}.jsonl"
+        why = ""
         with locked():
             dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             marker = dest.with_suffix(".offset")
             start = int(marker.read_text()) if marker.exists() else 0
-            with open(src, "rb") as source:
-                source.seek(start if start <= os.path.getsize(src) else 0)
-                chunk = source.read()
-            with open(dest, "ab") as out:
-                out.write(chunk)
-            marker.write_text(str(start + len(chunk)))
-            prune()
+            start = start if start <= os.path.getsize(src) else 0
+            why = no_room(os.path.getsize(src) - start)
+            if not why:
+                with open(src, "rb") as source:
+                    source.seek(start)
+                    chunk = source.read()
+                with open(dest, "ab") as out:
+                    out.write(chunk)
+                marker.write_text(str(start + len(chunk)))
+        if why:  # after the lock: add() takes it too
+            add(root, "copy-skipped", task=task, name=safe(name), reason=why)
     except Exception:  # noqa: BLE001
         return
 
@@ -471,6 +497,9 @@ def step_line(project: str, task: str, role: str) -> str:
     if heavy and heavy.get("out"):
         line += f"\n  largest result: {heavy.get('tool')} {heavy.get('target') or ''}: {k(heavy.get('out'))} chars"
     line += "".join(f"\n  failed: {failure_text(e)}" for e in failed)
+    skipped = [e for e in events[starts[-1]:] if e.get("kind") == "copy-skipped"] if starts else []
+    if skipped:
+        line += f"\n  {skipped[-1].get('reason')}"
     return line
 
 

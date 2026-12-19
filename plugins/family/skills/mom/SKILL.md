@@ -64,7 +64,7 @@ Otherwise this is a run with the full trace. Run `family debug on`, then handle 
 
 The tracer records every run without being asked (the base trace): each family command, each brief and report, each child's tokens and tool calls. Debug adds the whole transcripts, yours too, and your tool calls as they happen. The model's thinking is not in any transcript, so no trace has it.
 
-In debug mode `family report` prints a `trace:` line for each child: show it to the human, unchanged, before the next child, so every step of the run is tracked as it happens. After a task in debug mode is finished or stopped, run `family trace <id>` and tell the human in a few lines: the tokens of each role (yours are approximate), the largest tool results, and every failure. If it shows waste or failures, offer `/family:mom improve`: the improver reads every trace on the machine as well as the inbox.
+In debug mode `family report` prints a `trace:` line for each child: show it to the human, unchanged, before the next child, so every step of the run is tracked as it happens. If it says a transcript was not copied, the disk is over 80% full and the copies reached their limit: tell the human, who frees space or raises the limit (`family trace --limit <MB>`); the tracer never deletes a copy. After a task in debug mode is finished or stopped, run `family trace <id>` and tell the human in a few lines: the tokens of each role (yours are approximate), the largest tool results, and every failure. If it shows waste or failures, offer `/family:mom improve`: the improver reads every trace on the machine as well as the inbox.
 
 ## `trace [<task-id>]`
 
