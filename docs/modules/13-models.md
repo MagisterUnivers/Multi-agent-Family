@@ -20,14 +20,15 @@ Every child runs on the session's model today, however simple its step. Prices d
 | D6 | **Parallel needs a clean working copy**: a worktree starts from the last commit, so uncommitted changes would be missing from every part. With uncommitted changes the parts run one after another in the main copy, still on `haiku` | the merged result must contain everything the human had |
 | D7 | **Merging is the CLI's**: `family report <task> coder <token> --part <n> [--worktree <path>]` checks one part (its report, its `changes-<n>.md`, that it changed only its part's files). After the last part the CLI applies each worktree's changes to the main copy with `git apply`, removes the worktrees (and their branches when they hold no commit), joins the parts' `changes-<n>.md` into `changes.md`, and moves on to the next role. A part that is blocked or needs the human stops the run before anything is merged | the merge is mechanical and must be the same every time |
 | D8 | **The write guard knows a worktree belongs to its project**: a child working in a linked worktree may write the task files and its memory under the main copy's `.family/`, and its commands are checked against the main copy's `stack.md`; any other path of the main copy stays outside its project | the part coders write their changes files where Mom and the CLI read them, and nothing else of the main copy |
-| D9 | **The tracer prices every run**: each assistant message is priced by its model and its prompt size (Haiku's higher rate above 100,000 prompt tokens), with the table of the pricing page and its date in `lib/trace.py`; the summaries show `$` per role and per run. Cache writes are priced at the 5-minute rate | the owner sees what each role and each model costs, and the improver can propose a new table from it |
+| D9 | **The tracer prices every run at today's rates**: each time the family gets a task (`family new`, `family improve`) it fetches the Claude pricing page as Markdown (a GET of a public page, 5-second timeout, nothing sent), parses its Model pricing table and keeps it in `<permission dir>/prices.json` with its date. Each assistant message is priced by its exact model version (`claude-opus-4-8` at Opus 4.8's rate, not its family's newest) and its prompt size (Haiku's higher rate above 100,000 prompt tokens); an unknown version of a known family takes the family's newest rate as an estimate. When the page cannot be read, or its table has fewer than 3 models, the last table stays; with none, a built-in table. The summaries name the table's date and source. Cache writes are priced at the 5-minute rate | the owner's review (round 1): rates must be current for every task, so the costs are a reliable basis for choosing models |
 | D10 | The tracer and the write guard find the project from a worktree through git's common directory, so a part's events go to the task's trace | one task, one trace, wherever its children ran |
 
 ## Files this module adds or changes
 
 - `plugins/family/lib/roles.py`: `family_root` (the main copy from a worktree); the coder may write `changes-<n>.md`.
 - `plugins/family/hooks/write_guard.py`, `plugins/family/hooks/trace_hook.py`: the main copy's `.family/` and `stack.md` from a worktree.
-- `plugins/family/lib/trace.py`: prices, the cost of each message, `$` in the summaries.
+- `plugins/family/lib/trace.py`: prices fetched per task, the cost of each message by its model version, `$` in the summaries.
+- `scripts/testkit.py`: tests never reach the network: the pricing page is a local file.
 - `plugins/family/bin/family`: the model table and escalation in `next:`; `## Parts` checked; part briefs; `report --part`; the merge.
 - `plugins/family/skills/mom/templates/plan.md`, `plugins/family/agents/planner.md`, `plugins/family/agents/coder.md`: Parts.
 - `plugins/family/skills/mom/SKILL.md`: the model of each child, parts in parallel.
@@ -47,4 +48,4 @@ Every child runs on the session's model today, however simple its step. Prices d
 
 - Parallel testers or reviewers: they check the merged result once.
 - Splitting a plan the planner did not split: the CLI never invents parts.
-- Live prices: the table is the pricing page's on its date; an improvement updates it.
+- Prices of the cloud platforms and the 1-hour cache: the Model pricing table's API rates and the 5-minute cache write only.

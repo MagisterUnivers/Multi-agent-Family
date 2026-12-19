@@ -481,6 +481,7 @@ def create_task(title: str, fields: dict) -> str:
     status.update(task=task, title=title, permission=fields["id"], created=now())
     save(folder, status)
     trace.set_current(root(), task, "")  # the command that created it, and Mom's next calls, belong to it
+    trace.add(root(), "prices", task=task, result=trace.refresh_prices())  # each task is priced at today's rates
     return task
 
 

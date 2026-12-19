@@ -164,27 +164,93 @@ def size(value) -> int:
 
 USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
-# USD per million tokens: input, cache write (5 minutes), cache read, output. From the Claude pricing
-# page on PRICES_DATE; Haiku has a second rate for prompts over 100,000 tokens. A model is matched by
-# its family name, so an older model of a family is priced as the current one (an estimate).
-PRICES_DATE = "2026-12-18"
-PRICES = {
-    "haiku": ((0.10, 0.125, 0.01, 0.50), (0.50, 0.625, 0.05, 2.50)),
-    "sonnet": ((2.0, 2.50, 0.10, 10.0),),
-    "opus": ((4.0, 5.0, 0.20, 20.0),),
-    "fable": ((8.0, 10.0, 0.20, 40.0),),
-}
-LONG_PROMPT = 100_000
+# USD per million tokens. The table is fetched from the Claude pricing page each time the family gets
+# a task (refresh_prices), kept in <permission dir>/prices.json, and read when a run is priced. Without
+# a fetched table the built-in one below is used. A tier is [input, cache write (5 minutes), cache read,
+# output, the largest prompt it covers or None]: Haiku has a higher rate for long prompts.
+PRICES_URL = os.environ.get("FAMILY_PRICES_URL", "https://platform.claude.com/docs/en/about-claude/pricing.md")
+BUILT_IN_PRICES = {"date": "2026-12-18", "source": "built-in", "models": {
+    "fable-5-2": [[8.0, 10.0, 0.20, 40.0, None]],
+    "opus-5-5": [[4.0, 5.0, 0.20, 20.0, None]],
+    "sonnet-5-5": [[2.0, 2.50, 0.10, 10.0, None]],
+    "haiku-5-5": [[0.10, 0.125, 0.01, 0.50, 100_000], [0.50, 0.625, 0.05, 2.50, None]],
+}}
 
 
-def price(model: str, u: dict) -> float:
+def prices_file() -> Path:
+    return gate.permission_dir() / "prices.json"
+
+
+def parse_prices(text: str) -> dict:
+    """The 'Model pricing' table of the pricing page (Markdown) as {model key: [tiers]}; a key is the
+    model's name without 'Claude', lower case, dots and spaces as '-' (Claude Opus 4.8 → opus-4-8)."""
+    section = re.search(r"^## Model pricing\s*$(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    models = {}
+    for row in re.findall(r"^\|\s*Claude ([^|]+?)\s*\|(.*)$", section.group(1) if section else "", re.MULTILINE):
+        name, cells = row[0], [c.strip() for c in row[1].strip().strip("|").split("|")]
+        name = re.sub(r"\(\[[^\]]*\]\([^)]*\)\)|<sup>.*?</sup>", "", name)
+        limit = re.search(r"\(for prompts (up to|over) ([\d,]+) tokens\)", name)
+        name = re.sub(r"\(.*?\)", "", name).strip()
+        dollars = [re.search(r"\$([\d.]+)", c) for c in cells]
+        if len(cells) < 5 or not name or not all(dollars[i] for i in (0, 1, 3, 4)):
+            continue
+        rate = [float(dollars[i].group(1)) for i in (0, 1, 3, 4)]
+        rate.append(int(limit.group(2).replace(",", "")) if limit and limit.group(1) == "up to" else None)
+        models.setdefault(re.sub(r"[\s.]+", "-", name.lower()), []).append(rate)
+    for tiers in models.values():
+        tiers.sort(key=lambda t: t[4] is None)  # a bounded tier first, the open one last
+    return models
+
+
+def refresh_prices() -> str:
+    """Fetches the pricing page (a GET of a public page, nothing sent) and keeps its table. Returns
+    what happened, in a few words. Never raises: a run must not wait on or fail with the network."""
+    try:
+        import urllib.request
+        request = urllib.request.Request(PRICES_URL, headers={"User-Agent": "family-tracer"})
+        with urllib.request.urlopen(request, timeout=5) as page:
+            models = parse_prices(page.read(2_000_000).decode("utf-8", "replace"))
+        if len(models) < 3:
+            return f"prices not updated: the page's table had {len(models)} model(s)"
+        prices_file().parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        table = {"date": datetime.date.today().isoformat(), "source": "the pricing page", "models": models}
+        tmp = prices_file().with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(table, indent=1) + "\n")
+        os.replace(tmp, prices_file())
+        return f"prices updated: {len(models)} models"
+    except Exception as err:  # noqa: BLE001
+        return f"prices not updated ({type(err).__name__}); using those of {load_prices()['date']}"
+
+
+def load_prices() -> dict:
+    try:
+        table = json.loads(prices_file().read_text())
+        if isinstance(table.get("models"), dict) and table["models"]:
+            return table
+    except (OSError, ValueError, AttributeError):
+        pass
+    return BUILT_IN_PRICES
+
+
+def rates_for(model: str, table: dict):
+    """The tiers of a model id (claude-opus-4-8, claude-haiku-5-5-20261001): the longest matching key,
+    else the first listed (newest) of its family, as an estimate; None for an unknown model."""
+    name = re.sub(r"^claude-", "", str(model or "").lower())
+    models = table.get("models") or {}
+    for key in sorted(models, key=len, reverse=True):
+        if name == key or name.startswith(key + "-"):
+            return models[key]
+    family = name.split("-")[0]
+    return next((tiers for key, tiers in models.items() if key.split("-")[0] == family), None) if family else None
+
+
+def price(model: str, u: dict, table: dict = None) -> float:
     """What one message cost, by its model and its prompt size."""
-    family = next((name for name in PRICES if name in str(model or "").lower()), None)
-    if family is None:
+    tiers = rates_for(model, table or load_prices())
+    if not tiers:
         return 0.0
     tokens_in = [int(u.get(key) or 0) for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")]
-    tiers = PRICES[family]
-    rate = tiers[1] if len(tiers) > 1 and sum(tokens_in) > LONG_PROMPT else tiers[0]
+    rate = next((t for t in tiers if t[4] is None or sum(tokens_in) <= t[4]), tiers[-1])
     return (tokens_in[0] * rate[0] + tokens_in[1] * rate[1] + tokens_in[2] * rate[2]
             + int(u.get("output_tokens") or 0) * rate[3]) / 1_000_000
 
@@ -247,8 +313,9 @@ def read_transcript(transcript: str, root: Path = None, allowed=()) -> dict:
         call.pop("at", None)
         calls.append(dict(call, ok=False, error="no result"))
     total = {k: sum(int(u.get(k) or 0) for u, _ in per_message.values()) for k in USAGE_KEYS}
+    table = load_prices()
     total.update(turns=len(per_message), tool_calls=len(calls), model=model, ms=span_ms(first, last), calls=calls,
-                 cost=round(sum(price(m, u) for u, m in per_message.values()), 6))
+                 cost=round(sum(price(m, u, table) for u, m in per_message.values()), 6))
     return total
 
 
@@ -498,7 +565,7 @@ def task_summary(project: str, task: str, events: list) -> str:
                      f"{k(row['cache_read_input_tokens'])} | {k(row['cache_creation_input_tokens'])} | "
                      f"{usd(row['cost'])} | {row['tools']} | {row['failures']} | {seconds(row['ms'])} |")
     lines += ["", f"Cost of the run: {usd(sum(r['cost'] for r in rows.values()))} "
-                  f"(prices of {PRICES_DATE}; cache writes at the 5-minute rate)"]
+                  f"(prices of {load_prices()['date']}, {load_prices()['source']}; cache writes at the 5-minute rate)"]
     calls = [e for e in events if e.get("kind") == "tool"]
     heavy = sorted(calls, key=lambda e: -(e.get("out") or 0))[:5]
     if heavy:
