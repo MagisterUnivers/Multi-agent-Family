@@ -21,7 +21,7 @@ It is one Claude Code plugin, built only on what Claude Code already has: subage
 - [Modes: only the children a task needs](#modes-only-the-children-a-task-needs)
 - [Boundaries and protection](#boundaries-and-protection)
 - [Styleguide](#styleguide)
-- [Debug trace and self-improvement](#debug-trace-and-self-improvement)
+- [The tracer and self-improvement](#the-tracer-and-self-improvement)
 - [Use](#use)
 - [Install](#install)
 - [Project layout](#project-layout)
@@ -122,10 +122,11 @@ Mom picks the mode from the task's signals and says why in one line. You can cha
 
 If you keep a styleguide in `~/.claude/family/styleguide/styleguide.md` (rules with IDs such as `S-TS-01`, decided conflicts, and a Projects table of tags), it becomes the family's base. The coder writes by it, the tester runs its `git grep` checks, and every rule finding of the reviewer names its rule. Where the styleguide covers a topic, it wins over the project's instruction files; rules tagged for another project are skipped. Rules the reviewer could not cite collect in `candidates.md`. The styleguide stays on your machine: the family ships none.
 
-## Debug trace and self-improvement
+## The tracer and self-improvement
 
 - **Inbox.** The family notes its own failures by itself: rejected reports, fix loops at their limit, guard denials, stops with a reason. `/family:mom inbox` lists them.
-- **Trace.** `/family:mom debug <task>` records every family command, every child with its tokens, and every tool call in `~/.claude/family/traces/<project>/<task>/`, outside the project. A trace holds no file contents and no command arguments. `/family:mom trace` shows tokens per role, the largest tool results and every failure; `family trace --all` sums every run and shows which step fails most often.
+- **Tracer.** Every run is traced in `~/.claude/family/traces/<project>/<task>/`, outside the project: each family command, what each child was asked (its brief) and what it returned (its report), its tokens and every tool call it made. The events hold no file contents and no command arguments, and the session token is removed. `/family:mom debug <task>` adds whole transcripts: everything the models wrote, every tool call with its result (the models' thinking is not in any transcript); the copies are never deleted: they grow freely while the disk is under 80% full, past that up to 2 GB, and then new ones are skipped. `/family:mom trace` shows tokens per role, the largest tool results and every failure; `family trace <id> --full` tells a debug run; `family trace --all` sums every run and shows which step fails most often.
+- **Improvements that start themselves.** When enough evidence has piled up since the last improvement (inbox notes weighing at least 6, failures repeated across tasks, a role failing in its last runs), at least 2 tasks have finished and a day has passed, Mom starts an improvement herself after the task she is on (on a grantee's machine she offers it). `family improve due` shows the score.
 - **Improver.** `/family:mom improve` reads the inbox and the traces, finds the cause in the family's prompts, templates or CLI, and writes one proposal. A small one (at most 4 family files, no new dependency, no new permission) Mom approves and builds as a PR; a big one waits for you. On a grantee's machine the proposal becomes an issue draft for the owner, with no project names or paths.
 
 ## Use
@@ -133,11 +134,11 @@ If you keep a styleguide in `~/.claude/family/styleguide/styleguide.md` (rules w
 ```
 /family:mom <task>               a new task: brief, route, then the children one by one
 /family:mom auto <task>          the same, with one go for the whole route (no stop after the plan)
-/family:mom debug <task>         a trial run that records every step (debug stays on until debug off)
+/family:mom debug <task>         the full trace: whole transcripts too (debug stays on until debug off)
 /family:mom tasks                task ids with their state and title
 /family:mom stop                 pause the task and switch Mom off (saying "stop" works too)
 /family:mom resume [<task-id>]   bring Mom back to a task, also from a new session
-/family:mom trace [<task-id>]    the trace of a run: tokens per role, largest tool results, failures
+/family:mom trace [<task-id>]    the trace of a run: tokens per role, largest tool results, failures (every run is traced)
 /family:mom inbox                the family's own failures, collected for the Improver
 /family:mom improve              the Improver proposes one fix from them and the traces: the owner's family builds it as a PR
                                  on a yes; anyone else gets an issue draft to send to the owner
@@ -168,7 +169,7 @@ plugins/family/                     the plugin that gets installed
   skills/mom/templates/             files the CLI copies into .family/
   bin/family                        the CLI behind Mom: folders, task state, report checks
   lib/                              roles and their paths, the inbox, the trace
-  hooks/                            the spawn gate, the write guard, the trace hook
+  hooks/                            the spawn gate, the write guard, the tracer's hook
   security/                         permission gate, signers, revocations, INTEGRITY
 scripts/check.sh                    validation; runs the unit tests in scripts/test_*.py
 docs/modules/                       one spec per module
@@ -183,7 +184,7 @@ docs/modules/                       one spec per module
 | [docs/modules/](docs/modules/) | one spec per module: goal, decisions with their reasons, files, done-when, out of scope |
 | [Permission gate](docs/modules/00b-permission-gate.md) | how permission IDs, machine binding and the integrity manifest work |
 | [Mom](docs/modules/01-mom.md) · [Planner](docs/modules/02-planner.md) · [Coder](docs/modules/03-coder.md) · [Tester](docs/modules/04-tester.md) · [Reviewer](docs/modules/05-reviewer.md) · [Improver](docs/modules/05b-improver.md) · [Designer](docs/modules/06-designer.md) | the roles |
-| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) | the features around them |
+| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) | the features around them |
 | [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | how to propose a change, how to report a vulnerability |
 
 ## Develop

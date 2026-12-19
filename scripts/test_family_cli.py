@@ -928,6 +928,30 @@ class FamilyCliTest(SignedPluginCase):
         (self.root / ".family/tasks" / task / "proposal.md").write_text(text)
         return self.family("report", task, "improver", self.token, ok=None)
 
+    def test_an_improvement_is_due_after_enough_evidence_and_tasks(self):
+        self.assertIn("not due: evidence weighs 0 of 6; 0 of 2 tasks", self.family("improve", "due", ok=False))
+        for text in ("the coder misread the brief", "the tester ran a command twice"):
+            self.family("note", text)
+        first = self.task("planner")
+        self.assertNotIn("then:", self.step(first, "planner"))
+        second = self.task("planner", title="Add a logout button")
+        out = self.step(second, "planner")
+        self.assertIn("then: an improvement of the family is due (2 new inbox note(s) weighing 6). Offer the human", out)
+        self.permit(scope="owner")
+        self.assertIn("Tell the human in one line and start it now", self.family("status", second))
+        self.assertIn("due: 2 new inbox note(s) weighing 6", self.family("improve", "due"))
+        self.family("improve")
+        due = self.family("improve", "due", ok=False)
+        self.assertIn("the last improvement is 0 h old (wait 24 h)", due)
+        self.assertIn("an improvement is open", due)
+        self.assertIn("0 of 2 tasks", due)
+
+    def test_a_failure_seen_in_two_tasks_weighs_more(self):
+        for _ in range(2):
+            task = self.task("planner")
+            self.family("note", "the planner skipped stack.md", task)
+        self.assertIn("1 failure(s) seen in two or more tasks", self.family("improve", "due", ok=False))
+
     def test_improve_with_an_empty_inbox_does_nothing(self):
         self.assertIn("the inbox is empty", self.family("improve"))
 

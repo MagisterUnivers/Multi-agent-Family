@@ -22,14 +22,17 @@ Usage (run inside the project):
   family status [<task>]               tasks with their id, state and next step (also: family tasks)
   family stop [<task>] [--reason "…"]  the human stopped Mom: pause the task (latest open one by default)
   family note "<text>" [<task>]        a family-level problem for the Improver's inbox
-  family improve                       a task for the improver: a proposal from the open inbox notes
+  family improve                       a task for the improver: a proposal from the open inbox notes and the traces
   family improve start <task> [--human-ok]
                                        (owner) a worktree of the family repo to build the proposal in; a big one
                                        needs the human's yes first (--human-ok)
   family improve check                 (in the build worktree) is the change still small enough for Mom's PR?
   family inbox [close <note-id>...]    the open notes of the family inbox; close marks them done
-  family debug on|off|status           debug mode for this project: every step of a run goes to a trace
-  family trace [<task>|--all]          the trace of a task (the latest by default), or of every task on the machine
+  family debug on|off|status           debug mode for this project: the full trace, transcripts included
+  family trace [<task>|--all] [--full] the trace of a task (the latest by default), or of every task on the machine;
+                                       --full tells a debug run: every brief, text, tool call and result
+  family trace --limit [<MB>]          the copies' limit once the disk is over 80% full (default 2048 MB)
+  family improve due                   is an improvement of the family due? the score and what is missing
   family resume [<task>]               continue a paused task, or one waiting for the human after they answered
   family done <task> --yes             deletes the task folder; role memory stays
   family selftest-check                after /family:mom selftest: which writes landed; removes them
@@ -154,7 +157,8 @@ def next_action(task: str, status: dict) -> str:
         return (f"next: show the human the issue draft in {tasks_dir() / task / 'proposal.md'}; they decide whether to "
                 f"send it to the family's owner. Then /family:mom done {task}.")
     if state == "finished":
-        return f"next: finished. Tell the human what each child reported; /family:mom done {task} cleans up."
+        return (f"next: finished. Tell the human what each child reported; /family:mom done {task} cleans up."
+                + due_line())
     if state == "waiting-human":
         return f"next: ask the human. {status.get('waiting') or ''}".rstrip()
     if state == "paused":
@@ -485,6 +489,7 @@ def cmd_brief(args) -> int:
     )
     trace.add(root(), "brief", task=task, role=role, round=status.get("round", 0), chars=len(brief),
               inputs=[p.name for p in inputs])
+    trace.save_text(root(), task, "briefs", role, brief, token)
     print(brief, end="")
     return 0
 
@@ -842,6 +847,9 @@ def cmd_report(args) -> int:
     if status.get("state") != "running" or role != next_role(status):
         raise Fail(f"No report from {role} is expected for {task} now. {next_action(task, status)}")
     entry = {"role": role, "round": status.get("round", 0), "at": now()}
+    saved = folder / role / "report.md"
+    if saved.is_file():
+        trace.save_text(root(), task, "reports", role, saved.read_text(errors="replace"), token)
     try:
         report = check_report(folder, role, token, status.get("baseline"))
     except Fail as err:
@@ -882,11 +890,15 @@ def cmd_report(args) -> int:
             status.setdefault("improve", {})["needs_human"] = size_improvement(folder)
         if status["step"] >= len(route):
             status["state"] = "finished"
+            if not is_improvement(status):
+                count_finished(task)
         elif role == "planner" and not status.get("auto"):
             wait_for_human(status, f"The plan is ready in {folder / 'plan.md'}. Show the human its Decision and "
                                    f"Out of scope in a few lines and wait for a go before the {next_role(status)}.")
     save(folder, status)
     print(f"accepted: {role} {verdict}")
+    if trace.enabled(root()):
+        print(trace.step_line(root().name, task, role))
     print(next_action(task, status))
     return 0
 
@@ -1000,18 +1012,25 @@ def cmd_improve(args) -> int:
         return improve_start(args[1:])
     if args == ["check"]:
         return improve_check()
+    if args == ["due"]:
+        require_gate()
+        due, reasons, missing = improve_due()
+        print(("due: " + "; ".join(reasons)) if due else ("not due: " + "; ".join(missing)
+              + (f". So far: {'; '.join(reasons)}" if reasons else "")))
+        return 0 if due else 1
     if args:
-        raise Fail("Usage: family improve | family improve start <task> [--human-ok] | family improve check")
+        raise Fail("Usage: family improve | family improve start <task> [--human-ok] | family improve check | family improve due")
     fields = require_gate()
     running = [t for t, st in open_tasks() if is_improvement(st) and not st.get("improve_started")]
     if running:
         raise Fail(f"An improvement is already open ({running[0]}): one at a time. /family:mom resume {running[0]} or done.")
     notes = [n for n in inbox.read() if n.get("state") == "open"]
     traces = trace.all_traces()
-    if not notes and not traces:
-        print("family: the inbox is empty and there are no traces; nothing to improve.")
+    if not notes and not any(trace.is_failure(e) for _, _, events in traces for e in events):
+        print("family: the inbox is empty and no trace shows a failure; nothing to improve.")
         return 0
     task = create_task("Improve the family", fields)
+    save_improve_state({"last": now(), "finished": []})
     folder, status = load(task)
     owner = fields.get("scope") == "owner"
     (folder / "inbox.md").write_text(notes_text(notes, owner))
@@ -1103,6 +1122,107 @@ def new_role_or_skill(paths) -> list:
                 and not (PLUGIN_ROOT / rel[len(roles.PLUGIN_PREFIX):]).exists():
             found.append(p)
     return found
+
+
+NOTE_WEIGHTS = {"fix-loop-limit": 3, "human": 3, "rejected-report": 2, "blocked": 2, "stopped": 2,
+                "needs-human": 1, "guard-denial": 1, "review": 1}
+DUE_SCORE, DUE_TASKS, DUE_HOURS, ROLE_RUNS = 6, 2, 24, 5
+FAMILY_FAILURES = ("rejected", "blocked", "needs-human")  # a tester's fail or a reviewer's changes is the code's, not the family's
+
+
+def improve_state() -> dict:
+    try:
+        found = json.loads((gate.permission_dir() / "improve-state.json").read_text())
+        return found if isinstance(found, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_improve_state(state: dict) -> None:
+    path = gate.permission_dir() / "improve-state.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state, indent=2) + "\n")
+
+
+def count_finished(task: str) -> None:
+    state = improve_state()
+    finished = state.setdefault("finished", [])
+    key = f"{root().name}/{task}"
+    if key not in finished:
+        finished.append(key)
+        save_improve_state(state)
+
+
+def note_signature(note: dict) -> str:
+    detail = re.sub(r"[^\s`'\"]*/[^\s`'\"]*", "<path>", str(note.get("detail") or "").lower())
+    return f"{note.get('kind')}|{note.get('role')}|{re.sub(r'[0-9]+', '#', detail)[:60]}"
+
+
+def improve_score(since: str) -> tuple:
+    """The weight of the evidence gathered since the last improvement, and what it is made of."""
+    notes = [n for n in inbox.read() if n.get("state") == "open" and str(n.get("at", "")) > since]
+    score = sum(NOTE_WEIGHTS.get(n.get("kind"), 1) for n in notes)
+    reasons = [f"{len(notes)} new inbox note(s) weighing {score}"] if notes else []
+    tasks_of = {}
+    for n in notes:
+        tasks_of.setdefault(note_signature(n), set()).add(f"{n.get('project')}/{n.get('task')}")
+    repeated = [sig for sig, tasks in tasks_of.items() if len(tasks) >= 2]
+    if repeated:
+        score += 3 * len(repeated)
+        reasons.append(f"{len(repeated)} failure(s) seen in two or more tasks")
+    results = {}
+    for _, _, events in trace.all_traces():
+        for e in events:
+            if e.get("kind") == "report" and str(e.get("at", "")) > since and e.get("role"):
+                results.setdefault(e["role"], []).append((e.get("at"), e.get("result")))
+    for role, seen in sorted(results.items()):
+        last = [r for _, r in sorted(seen)[-ROLE_RUNS:]]
+        failed = sum(1 for r in last if r in FAMILY_FAILURES)
+        if len(last) >= ROLE_RUNS and failed * 3 > len(last):
+            score += 3
+            reasons.append(f"the {role} failed {failed} of its last {len(last)} runs")
+    return score, reasons
+
+
+def improve_due() -> tuple:
+    """(due, reasons, what is missing): enough new evidence, enough tasks since the last
+    improvement, a day's pause, and none open."""
+    state = improve_state()
+    since = state.get("last") or ""
+    score, reasons = improve_score(since)
+    finished = len(state.get("finished") or [])
+    missing = []
+    if score < DUE_SCORE:
+        missing.append(f"evidence weighs {score} of {DUE_SCORE}")
+    if finished < DUE_TASKS:
+        missing.append(f"{finished} of {DUE_TASKS} tasks finished since the last improvement")
+    if since:
+        last = datetime.datetime.strptime(since, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+        hours = (datetime.datetime.now(datetime.timezone.utc) - last).total_seconds() / 3600
+        if hours < DUE_HOURS:
+            missing.append(f"the last improvement is {int(hours)} h old (wait {DUE_HOURS} h)")
+    try:
+        opened = [t for t, st in open_tasks() if is_improvement(st) and not st.get("improve_started")]
+    except Exception:  # noqa: BLE001 - outside a project there are no open tasks to see
+        opened = []
+    if opened:
+        missing.append(f"an improvement is open ({opened[0]})")
+    return not missing, reasons, missing
+
+
+def due_line() -> str:
+    try:
+        due, reasons, _ = improve_due()
+        owner = gate.check().get("scope") == "owner"
+    except Exception:  # noqa: BLE001 - the rule must never break a finished task
+        return ""
+    if not due:
+        return ""
+    if owner:
+        return (f"\nthen: an improvement of the family is due ({'; '.join(reasons)}). Tell the human in one line "
+                f"and start it now: the improve flow (family improve).")
+    return (f"\nthen: an improvement of the family is due ({'; '.join(reasons)}). Offer the human "
+            f"/family:mom improve; start it only on a yes.")
 
 
 def size_reasons(paths, text: str) -> list:
@@ -1215,27 +1335,57 @@ def cmd_debug(args) -> int:
         switch.unlink(missing_ok=True)
         (family_dir() / trace.CURRENT).unlink(missing_ok=True)
     where = trace.traces_dir() / root().name
-    print(f"family: debug is {'on' if switch.exists() else 'off'} for {root().name}; traces in {where}")
+    print(f"family: debug is {'on' if switch.exists() else 'off'} for {root().name} (the base trace is always on); "
+          f"traces in {where}")
     return 0
 
 
 def cmd_trace(args) -> int:
     require_gate()
+    if args[:1] == ["--limit"]:
+        if len(args) == 2 and args[1].isdigit() and int(args[1]) > 0:
+            trace.set_limit(int(args[1]))
+        elif len(args) != 1:
+            raise Fail("Usage: family trace --limit [<MB>]")
+        share = trace.disk_share()
+        print(f"family: transcript copies use {trace.copies_mb():.1f} MB; the disk is {share:.0%} full. "
+              f"Under {trace.DISK_FULL:.0%} they grow freely; past it up to {trace.limit_mb()} MB, then new copies "
+              f"are skipped" + (" (the disk is past it now)" if share > trace.DISK_FULL else "") + ". No copy is ever deleted.")
+        return 0
+    full = "--full" in args
+    args = [a for a in args if a != "--full"]
     if args == ["--all"]:
         print(trace.all_summary(trace.all_traces()), end="")
         return 0
     if len(args) > 1:
-        raise Fail("Usage: family trace [<task>|--all]")
+        raise Fail("Usage: family trace [<task>|--all] [--full] | family trace --limit [<MB>]")
     project = trace.traces_dir() / root().name
     found = sorted(project.glob("*/trace.jsonl"), key=lambda p: p.stat().st_mtime) if project.is_dir() else []
     if args:
         found = [p for p in found if p.parent.name == args[0]]
     if not found:
-        raise Fail(f"family: no trace{' for ' + args[0] if args else ''} in {project}. Debug runs write one: family debug on.")
+        raise Fail(f"family: no trace{' for ' + args[0] if args else ''} in {project}.")
     path = found[-1]
     print(trace.task_summary(root().name, path.parent.name, trace.read(path)), end="")
-    print(f"\nfull trace: {path}")
+    if full:
+        print(full_story(path.parent))
+    print(f"\ntrace folder: {path.parent}")
     return 0
+
+
+def full_story(folder: Path) -> str:
+    """A debug run in order: each brief, the child's transcript, its report; Mom's transcript last."""
+    briefs = sorted((folder / "briefs").glob("*.md"))
+    reports = sorted((folder / "reports").glob("*.md"))
+    copies = sorted((folder / "transcripts").glob("*.jsonl"), key=lambda p: p.stat().st_mtime)
+    if not copies:
+        return "\nNo transcripts were copied for this task: it did not run in debug mode (family debug on)."
+    parts = ["", "## The run, in full", "", "Thinking is not here: Claude Code keeps only its signature.", ""]
+    parts += [f"## Brief {b.stem}\n\n{b.read_text()}" for b in briefs]
+    parts += [trace.story(c) for c in copies if not c.name.startswith("mom-")]
+    parts += [f"## Report {r.stem}\n\n{r.read_text()}" for r in reports]
+    parts += [trace.story(c) for c in copies if c.name.startswith("mom-")]
+    return "\n".join(parts)
 
 
 def cmd_selftest_check(args) -> int:

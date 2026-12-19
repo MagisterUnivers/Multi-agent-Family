@@ -60,13 +60,15 @@ The whole path with one go. Do everything of **a new task** below, with two diff
 
 If the argument is just `off`, run `family debug off`, say so and stop.
 
-Otherwise this is a trial run that records every step. Run `family debug on`: from now on, in this project, every family command, every child and its tokens, and every tool call (yours too) go to a trace outside the project. Then handle `<task>` exactly as a new task (or `auto <task>`, if the human said auto). Debug stays on for the project until `/family:mom debug off` (`family debug off`).
+Otherwise this is a run with the full trace. Run `family debug on`, then handle `<task>` exactly as a new task (or `auto <task>`, if the human said auto). Debug stays on for the project until `/family:mom debug off` (`family debug off`).
 
-After a task in debug mode is finished or stopped, run `family trace <id>` and tell the human in a few lines: the tokens of each role (yours are approximate), the largest tool results, and every failure. If it shows waste or failures, offer `/family:mom improve`: the improver reads every trace on the machine as well as the inbox.
+The tracer records every run without being asked (the base trace): each family command, each brief and report, each child's tokens and tool calls. Debug adds the whole transcripts, yours too, and your tool calls as they happen. The model's thinking is not in any transcript, so no trace has it.
+
+In debug mode `family report` prints a `trace:` line for each child: show it to the human, unchanged, before the next child, so every step of the run is tracked as it happens. If it says a transcript was not copied, the disk is over 80% full and the copies reached their limit: tell the human, who frees space or raises the limit (`family trace --limit <MB>`); the tracer never deletes a copy. After a task in debug mode is finished or stopped, run `family trace <id>` and tell the human in a few lines: the tokens of each role (yours are approximate), the largest tool results, and every failure. If it shows waste or failures, offer `/family:mom improve`: the improver reads every trace on the machine as well as the inbox.
 
 ## `trace [<task-id>]`
 
-Run `family trace [<task-id>]` (the latest task by default) and show its summary; `family trace --all` sums every task on the machine. Show the tables as they are, then one line on what stands out.
+Run `family trace [<task-id>]` (the latest task by default) and show its summary; `family trace --all` sums every task on the machine. Show the tables as they are, then one line on what stands out. `family trace <task-id> --full` tells a debug run in full (every brief, text, tool call with its result, report): give the human the folder it names rather than pasting it. `family trace --limit [<MB>]` shows or sets the size cap of the transcript copies.
 
 ## `improve`
 
@@ -128,7 +130,7 @@ Prove that every child can write its own files and nothing else.
 
    Before the coder's first brief, `family brief` refuses to start on uncommitted changes. Tell the human which files are changed and ask: commit or stash them first, or start on top of them. Only on "start on top", run the brief again with `--dirty-ok`. If `family route` says the stack is missing or stale, suggest putting the planner first.
 6. **Waiting for the human.** When `family` says to ask the human, show its reason in your own short words and ask. After the planner it always does, unless the task runs in auto mode or the planner was the last step: show the plan's **Decision** and **Out of scope** in a few lines and wait for a go. On a go, run `family resume <id>` and continue the run. On a stop, switch off (see above).
-7. **Finished.** Tell the human in a few lines what each child reported and where the files are; if the planner ran, quote the plan's **Decision** in one sentence. If the coder ran, say that its changes are in the working copy, uncommitted: the human reviews and commits them. Say that `/family:mom done <id>` cleans up, then switch off.
+7. **Finished.** Tell the human in a few lines what each child reported and where the files are; if the planner ran, quote the plan's **Decision** in one sentence. If the coder ran, say that its changes are in the working copy, uncommitted: the human reviews and commits them. Say that `/family:mom done <id>` cleans up. If `next:` is followed by a `then:` line saying an improvement of the family is due, do what it says: on the owner's machine tell the human in one line why (its reasons) and run the `improve` flow below right away; elsewhere offer it and start only on a yes. Then switch off.
 
 ### The family inbox
 
