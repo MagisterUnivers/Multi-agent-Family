@@ -305,6 +305,61 @@ class TraceTest(SignedPluginCase):
         self.assertIn("$0.037", summary)
         self.assertIn("Cost of the run: $0.037 (prices of", summary)
 
+    PAGE = """# Pricing
+
+## Model pricing
+
+| Model | Base input tokens | 5m cache writes | 1h cache writes | Cache hits and refreshes | Output tokens |
+| :---- | :---- | :---- | :---- | :---- | :---- |
+| Claude Opus 5.5 | $6 / MTok | $7.50 / MTok | $12 / MTok | $0.60 / MTok<sup>2</sup> | $30 / MTok |
+| Claude Opus 4.8 ([retired](https://example.com/x)) | $5 / MTok | $6.25 / MTok | $10 / MTok | $0.50 / MTok | $25 / MTok |
+| Claude Haiku 5.5 (for prompts up to 100,000 tokens) | $0.10 / MTok | $0.125 / MTok | $0.20 / MTok | $0.01 / MTok | $0.50 / MTok |
+| Claude Haiku 5.5 (for prompts over 100,000 tokens) | $0.50 / MTok | $0.625 / MTok | $1 / MTok | $0.05 / MTok | $2.50 / MTok |
+
+## Cloud platform pricing
+
+| Claude Opus 5.5 | $99 / MTok | $99 / MTok | $99 / MTok | $99 / MTok | $99 / MTok |
+"""
+
+    def priced_child(self, task, model):
+        path = self.transcript(f"{model}.jsonl", [
+            {"type": "user", "timestamp": "2026-12-15T10:00:00Z", "message": {"content": "brief"}},
+            {"type": "assistant", "timestamp": "2026-12-15T10:00:01Z", "message": {
+                "id": "m1", "model": model, "usage": {"input_tokens": 1000, "output_tokens": 1000},
+                "content": [{"type": "text", "text": "a"}]}}])
+        self.hook({"hook_event_name": "SubagentStop", "agent_type": "family:coder", "agent_id": model,
+                   "agent_transcript_path": path})
+        return [e for e in self.events(task) if e["kind"] == "child"][-1]["cost"]
+
+    def test_each_new_task_fetches_todays_prices(self):
+        (self.tmp / "pricing.md").write_text(self.PAGE)
+        task = self.started()
+        self.assertIn("prices updated: 3 models", [e for e in self.events(task) if e["kind"] == "prices"][0]["result"])
+        table = json.loads((self.perm_dir / "prices.json").read_text())
+        self.assertEqual(table["source"], "the pricing page")
+        self.assertEqual(table["models"]["haiku-5-5"][0][4], 100_000, "the bounded tier first")
+        self.assertAlmostEqual(self.priced_child(task, "claude-opus-5-5"), (1000 * 6 + 1000 * 30) / 1e6, places=9)
+        self.assertAlmostEqual(self.priced_child(task, "claude-opus-4-8"), (1000 * 5 + 1000 * 25) / 1e6, places=9,
+                               msg="an older version is priced at its own rate, not its family's newest")
+        self.assertIn("the pricing page", self.family("trace", task))
+
+    def test_without_the_page_the_last_table_stays(self):
+        (self.tmp / "pricing.md").write_text(self.PAGE)
+        self.started()
+        (self.tmp / "pricing.md").unlink()
+        task = self.family("new", "Another button").strip()
+        result = [e for e in self.events(task) if e["kind"] == "prices"][0]["result"]
+        self.assertIn("prices not updated", result)
+        self.assertEqual(json.loads((self.perm_dir / "prices.json").read_text())["models"]["opus-5-5"][0][0], 6.0)
+
+    def test_a_page_without_the_table_changes_nothing(self):
+        (self.tmp / "pricing.md").write_text("# Pricing\n\nMoved.\n")
+        task = self.started()
+        self.assertIn("had 0 model(s)", [e for e in self.events(task) if e["kind"] == "prices"][0]["result"])
+        self.assertFalse((self.perm_dir / "prices.json").exists())
+        self.assertAlmostEqual(self.priced_child(task, "claude-opus-5-5"), (1000 * 4 + 1000 * 20) / 1e6, places=9,
+                               msg="the built-in table")
+
     def test_debug_prints_each_childs_step(self):
         task = self.started(debug=True)
         self.child_run(calls=[("Read", {"file_path": str(self.root / "src/a.ts")}, "x" * 3000, False),

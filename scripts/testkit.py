@@ -49,7 +49,9 @@ class SignedPluginCase(unittest.TestCase):
         shutil.rmtree(self.tmp)
 
     def env(self):
-        return dict(os.environ, FAMILY_PERMISSION_DIR=str(self.perm_dir), FAMILY_MACHINE_ID="test-machine-a")
+        # offline: the pricing page is a local file that tests write when they need one
+        return dict(os.environ, FAMILY_PERMISSION_DIR=str(self.perm_dir), FAMILY_MACHINE_ID="test-machine-a",
+                    FAMILY_PRICES_URL=(self.tmp / "pricing.md").as_uri())
 
     def gate(self, *args, stdin=None):
         return subprocess.run(["python3", str(self.plugin / "security" / "gate.py"), *args],

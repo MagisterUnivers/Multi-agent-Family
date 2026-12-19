@@ -126,7 +126,7 @@ If you keep a styleguide in `~/.claude/family/styleguide/styleguide.md` (rules w
 
 ## Models and parallel coders
 
-Each child runs on the cheapest model that can do its step, and `family` names it in every next step: the tester on Haiku, the coder on Haiku when the plan is small, the planner, designer, reviewer and improver on Sonnet. A fix round or a rejected report moves that role one model up (Haiku, Sonnet, Opus). A big plan may be split into parts that share no file: Mom then starts one Haiku coder per part at the same time, each in its own git worktree, and `family` merges the parts into your working copy before the tester runs. With uncommitted changes in the working copy the parts run one after another in it instead. The tracer prices every run, so you see what each role and each model cost.
+Each child runs on the cheapest model that can do its step, and `family` names it in every next step: the tester on Haiku, the coder on Haiku when the plan is small, the planner, designer, reviewer and improver on Sonnet. A fix round or a rejected report moves that role one model up (Haiku, Sonnet, Opus). A big plan may be split into parts that share no file: Mom then starts one Haiku coder per part at the same time, each in its own git worktree, and `family` merges the parts into your working copy before the tester runs. With uncommitted changes in the working copy the parts run one after another in it instead. The tracer prices every run at the rates of the Claude pricing page, fetched again for every task, so you see what each role and each model cost.
 
 ## Recovery
 
