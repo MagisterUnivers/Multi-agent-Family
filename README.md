@@ -75,6 +75,8 @@ Everything lives in the project you work on, in `.family/` (kept out of git auto
 ```
 .family/
   stack.md              the project's stack and commands (planner)
+  project/              where the rules, design system and content layer live (planner):
+                        rules.md, design-system.md, content.md
   roles/<role>/         each role's long-lived memory
   tasks/<task-id>/      one task: brief.md, plan.md, design/, changes.md,
                         test-report.md, review.md, status.json, <role>/ drafts
@@ -87,7 +89,7 @@ The CLI behind Mom (`plugins/family/bin/family`) is deterministic and covered by
 | Child | Job | Edits code |
 |---|---|---|
 | **Mom** (`/family:mom`) | the main session: takes the task, picks the route, briefs the children, keeps you informed | no |
-| `family:planner` | detects the project's stack and writes the plan: requirements, out of scope, options weighed, decision, steps, files, risks | no |
+| `family:planner` | reads the repository first (its rules, the styleguide, the design system, the content layer), then writes the plan: context, requirements, out of scope, what to reuse or create, options weighed, decision, steps, files, risks. Asks the human before any shared change | no |
 | `family:designer` | reads a Figma frame in Dev Mode through Claude in Chrome and writes the design and W3C DTCG tokens 1:1, mapped onto the project's own tokens | no |
 | `family:coder` | implements the plan in the project's own stack and style; never commits | **yes** |
 | `family:tester` | runs the project's lint, type-check, tests and build, proves every requirement, and writes browser steps for you | no |
@@ -194,7 +196,7 @@ docs/modules/                       one spec per module
 | [docs/modules/](docs/modules/) | one spec per module: goal, decisions with their reasons, files, done-when, out of scope |
 | [Permission gate](docs/modules/00b-permission-gate.md) | how permission IDs, machine binding and the integrity manifest work |
 | [Mom](docs/modules/01-mom.md) · [Planner](docs/modules/02-planner.md) · [Coder](docs/modules/03-coder.md) · [Tester](docs/modules/04-tester.md) · [Reviewer](docs/modules/05-reviewer.md) · [Improver](docs/modules/05b-improver.md) · [Designer](docs/modules/06-designer.md) | the roles |
-| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) · [Models](docs/modules/13-models.md) · [Recovery](docs/modules/14-recovery.md) | the features around them |
+| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) · [Models](docs/modules/13-models.md) · [Recovery](docs/modules/14-recovery.md) · [Planner context](docs/modules/15-planner-context.md) | the features around them |
 | [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | how to propose a change, how to report a vulnerability |
 
 ## Develop
