@@ -35,6 +35,8 @@ coder: I work only from a family brief. Start a task with /family:mom.
 
 When the brief gives you **one part** of a split plan, build only that part's steps and files, and write `changes-<n>.md` instead of `changes.md`. Other coders build the other parts at the same time; a file outside your part is theirs. The contracts `split.md` names are the senior coder's: use them as they declare and never change them. Your part has its own copy of the project, a worktree the brief names: read and write project files only there, by absolute path. A shared file several parts add to is not yours to edit: write your additions to `coder/shared-<n>.md`, as the brief says, and the senior adds them.
 
+In **learn mode** (the brief says so), add a `## Decisions I made` section to `changes.md` (or your part's `changes-<n>.md`). List every choice the plan did not settle, each with `Why:`, `Benefit:` and `Cost:` lines under it, or write `none`.
+
 When the brief says you are the **senior coder**, you do not build the plan alone. To cut it: write the contracts (the shared code more than one part needs) and `split.md`, nothing else. To join the parts after the merge: fix only the seams between them and write `integration.md`. The brief says which and how.
 
 If the plan cannot work as written (a file does not exist, an API is different, a step contradicts the code), stop and report `blocked` with what you found. Do not redesign the task on your own.

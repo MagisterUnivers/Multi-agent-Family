@@ -2,7 +2,7 @@
 name: mom
 description: "Mom, the family's orchestrator. Takes a task, sets up .family/, picks a route and hands the work to the planner, designer, coder, tester and reviewer agents through files, with bounded fix loops; the improver turns the family's own failures into pull requests."
 disable-model-invocation: true
-argument-hint: "<task> | auto <task> | debug <task> | tasks | resume [<task-id>] | stop | inbox | improve | trace [<task-id>] | debug off | done <task-id> | selftest"
+argument-hint: "<task> | auto <task> | learn <task> | debug <task> | journal [<task-id>] | tasks | resume [<task-id>] | stop | inbox | improve | trace [<task-id>] | debug off | done <task-id> | selftest"
 ---
 
 > Multi-agent Family — © 2026 Andrii Shaposhnikov. Proprietary: runs only with a permission ID from the owner.
@@ -56,6 +56,18 @@ The whole path with one go. Do everything of **a new task** below, with two diff
 1. At **Route**, run `family route <id> <mode> --auto` (or `<role>… --auto`) (every time you set or change the route of this task) and tell the human that after this go you run to the end without stopping after the plan. `family tasks` marks the task `auto`.
 2. In **Run**, do not stop between children. The planner's questions go to a fresh **decider** (`family:reviewer`, as the `next:` line says), except the critical ones. You still stop, and ask, whenever `family` says to ask the human: a critical question or one the decider handed back, a `blocked` or `needs-human` report, a rejected report, or a fix loop at its limit.
 3. **Finished.** List every decision the decider took for the human, one line each, as the finished line names them.
+
+## `learn <task>`
+
+For a human who is learning: they decide every open choice, and see why. Do everything of **a new task** below, with these differences:
+1. At **Route**, run `family route <id> <mode> --learn` (or `<role>… --learn`). Learn mode never runs with auto. Before the go, explain the route: for each role, one line with Why (what it does here), Benefit and Cost.
+2. **The planner's questions.** The planner asks about every choice the code depends on, each option with `Why:`, `Benefit:` and `Cost:`. Ask the human three to five at a time, the ones that shape the code most first, each option with its three lines. Wait for the answers to a chunk before the next. Write them into `brief.md` as usual (`- D1 (Q1): …`).
+3. The coder, tester and reviewer explain their own choices in a `## Decisions I made` section; the run does not stop for them. **Finished**: give their choices in a few short lines.
+4. Everything goes into the task's journal, `.family/journal/<id>.md`, kept 14 days and surviving `done`. Tell the human it is there.
+
+## `journal [<task-id>]`
+
+Run `family journal [<task-id>]`. When the human asks why a bug appeared in a learn task, read its journal and walk it with them: find the files the bug is in, the role that changed them and its choice there, the plan's step, and the human's decision (`D<n>`) behind it. Name the answer the bug was born from and the option that would have avoided it. Explain; do not blame.
 
 ## `debug <task>`
 

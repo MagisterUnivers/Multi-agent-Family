@@ -5,7 +5,8 @@
      how many. Kinds: token (design tokens, theme, global styles), component (a shared component's API), content
      (the CMS schema, a shared query or fragment), dependency, delete (a file or export others use), value (a value
      outside the design system), scope (what the user sees, where, how we know it is done), other.
-     In auto mode a fresh decider answers every kind but content, dependency and delete: those wait for the human. -->
+     In auto mode a fresh decider answers every kind but content, dependency and delete: those wait for the human.
+     In learn mode every option but Other has three lines under it: `Why: …`, `Benefit: …`, `Cost: …`. -->
 
 1. [<kind>] <The ticket asks for a red CTA; the design system has no red (design tokens in `<path>`).> Which colour?
    - A. <Use the existing `<token>`> (recommended): <why>

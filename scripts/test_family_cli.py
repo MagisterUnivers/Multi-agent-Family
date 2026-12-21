@@ -9,6 +9,7 @@ Run: python3 scripts/test_family_cli.py
 """
 import datetime
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -2202,6 +2203,70 @@ class FamilyCliTest(SignedPluginCase):
         text = notes.read_text()
         self.assertNotIn("aaaa", text)
         self.assertIn("bbbb", text)
+
+    # module 23: learn mode
+    LEARN_QUESTIONS = """# Questions: Add a login button
+
+1. [component] The header has no outline button. Which style?
+   - A. The existing primary Button (recommended)
+     Why: the header already uses it
+     Benefit: no new component
+     Cost: it does not stand out
+   - B. Other
+"""
+
+    def test_learn_and_auto_together_are_refused(self):
+        task = self.task()
+        self.assertIn("Pick one", self.family("route", task, "planner", "coder", "--learn", "--auto", ok=False))
+
+    def test_in_learn_mode_every_option_says_why_benefit_and_cost(self):
+        task = self.task()
+        self.assertIn("(learn: every open choice goes to the human", self.family("route", task, "planner", "coder", "--learn"))
+        folder = self.root / ".family/tasks" / task
+        self.assertIn("## Learn mode", self.family("brief", task, "planner", self.token))
+        (folder / "planner").mkdir(exist_ok=True)
+        (folder / "planner/questions.md").write_text(QUESTIONS)
+        self.child(task, "planner", status="needs-human", output=False, files="planner/questions.md")
+        out = self.family("report", task, "planner", self.token, ok=None)
+        self.assertIn("Q1 option A has no Why, Benefit, Cost line", out)
+        (folder / "planner/questions.md").write_text(self.LEARN_QUESTIONS)
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner", status="needs-human", output=False, files="planner/questions.md")
+        self.assertIn("Ask the human", self.family("report", task, "planner", self.token))
+        journal = (self.root / ".family/journal" / f"{task}.md").read_text()
+        self.assertIn("## The planner's questions, round 1", journal)
+        self.assertIn("Cost: it does not stand out", journal)
+
+    def test_the_journal_keeps_decisions_plan_and_each_roles_choices_for_fourteen_days(self):
+        task = self.task()
+        self.family("route", task, "planner", "coder", "--learn")
+        folder = self.root / ".family/tasks" / task
+        brief = folder / "brief.md"
+        brief.write_text(brief.read_text().replace("## Decisions\n", "## Decisions\n\n- D1 (Q1): A. the primary Button\n"))
+        self.step(task, "planner")
+        self.family("resume", task)  # the human's go after the plan
+        self.assertIn("Decisions I made", self.family("brief", task, "coder", self.token))
+        self.child(task, "coder")
+        self.assertIn("no `## Decisions I made` section", self.family("report", task, "coder", self.token, ok=None))
+        self.family("brief", task, "coder", self.token)
+        self.child(task, "coder")
+        (folder / "changes.md").write_text(CHANGES + "\n## Decisions I made\n- a guard for a missing user\n"
+                                           "  Why: the header renders before login\n  Benefit: no crash\n  Cost: one branch\n")
+        self.family("report", task, "coder", self.token)
+        journal = self.root / ".family/journal" / f"{task}.md"
+        text = journal.read_text()
+        self.assertIn("- D1 (Q1): A. the primary Button", text)
+        self.assertIn("## The coder's decisions (round 0, done)", text)
+        self.assertIn("Benefit: no crash", text)
+        self.assertIn("Files changed: `src/Header.tsx`", text)
+        self.family("done", task, "--yes")
+        self.assertIn(task, self.family("journal"))
+        self.assertIn("a guard for a missing user", self.family("journal", task))
+        self.assertEqual(self.task(), f"{task}-2", "a new task never writes into an older task's journal")
+        old = datetime.datetime.now().timestamp() - 15 * 86400
+        os.utime(journal, (old, old))
+        self.assertIn("no journal", self.family("journal"))
+        self.assertFalse(journal.exists())
 
     # modes
     def test_review_fix_runs_review_coder_review(self):

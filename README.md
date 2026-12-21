@@ -149,6 +149,9 @@ A rejected report does not stop the task. The child runs again, one model up, wi
 /family:mom <task>               a new task: brief, route, then the children one by one
 /family:mom auto <task>          the same, with one go for the whole route (no stop after the plan;
                                  a fresh decider answers the planner's questions, except the critical ones)
+/family:mom learn <task>         for a learner: every open choice is your question (Why, Benefit, Cost),
+                                 the roles explain theirs, and a journal keeps it all 14 days
+/family:mom journal [<task-id>]  a learn task's questions, answers and choices, to trace a bug to its answer
 /family:mom debug <task>         the full trace: whole transcripts too (debug stays on until debug off)
 /family:mom tasks                task ids with their state and title
 /family:mom stop                 pause the task and switch Mom off (saying "stop" works too)
@@ -199,7 +202,7 @@ docs/modules/                       one spec per module
 | [docs/modules/](docs/modules/) | one spec per module: goal, decisions with their reasons, files, done-when, out of scope |
 | [Permission gate](docs/modules/00b-permission-gate.md) | how permission IDs, machine binding and the integrity manifest work |
 | [Mom](docs/modules/01-mom.md) · [Planner](docs/modules/02-planner.md) · [Coder](docs/modules/03-coder.md) · [Tester](docs/modules/04-tester.md) · [Reviewer](docs/modules/05-reviewer.md) · [Improver](docs/modules/05b-improver.md) · [Designer](docs/modules/06-designer.md) | the roles |
-| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) · [Models](docs/modules/13-models.md) · [Recovery](docs/modules/14-recovery.md) · [Planner context](docs/modules/15-planner-context.md) · [Acceptance](docs/modules/16-acceptance.md) · [Flow audit](docs/modules/17-flow-audit.md) · [Seniors](docs/modules/18-seniors.md) · [Critics](docs/modules/19-critics.md) · [Auto planner](docs/modules/20-auto-planner.md) · [Part worktrees](docs/modules/21-part-worktrees.md) · [Improver forgets](docs/modules/22-improver-forgets.md) | the features around them |
+| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) · [Models](docs/modules/13-models.md) · [Recovery](docs/modules/14-recovery.md) · [Planner context](docs/modules/15-planner-context.md) · [Acceptance](docs/modules/16-acceptance.md) · [Flow audit](docs/modules/17-flow-audit.md) · [Seniors](docs/modules/18-seniors.md) · [Critics](docs/modules/19-critics.md) · [Auto planner](docs/modules/20-auto-planner.md) · [Part worktrees](docs/modules/21-part-worktrees.md) · [Improver forgets](docs/modules/22-improver-forgets.md) · [Learn mode](docs/modules/23-learn-mode.md) | the features around them |
 | [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | how to propose a change, how to report a vulnerability |
 
 ## Develop

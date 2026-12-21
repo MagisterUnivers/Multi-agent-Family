@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- **Learn mode** (module 23): `/family:mom learn <task>` (`family route … --learn`) is for a human who is learning.
+  - The planner asks about every choice the code depends on; every option says Why, Benefit and Cost. Mom asks three to five at a time.
+  - The coder, tester and reviewer explain their own choices in `## Decisions I made`.
+  - Everything goes into `.family/journal/<task>.md`, which survives `done` and is kept 14 days. `family journal` lists and prints the journals, so a bug can be traced back to the answer it was born from.
 - **The improver forgets what is done** (module 22). An inbox note is `open`, `proposed` or `done`.
   - The notes a proposal cites leave the inbox with it, so they are not proposed again and no longer count toward "due". A dropped owner proposal gives them back.
   - When an improvement's branch is merged into the family's `main`, its notes are `done`, the improver's memory lines that cite them are deleted, and the next improver's brief lists it as built.

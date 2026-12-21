@@ -55,6 +55,8 @@ Back every finding with evidence: open the file, the dependency source, or run a
 
 ### 5. Write `review.md`
 
+In **learn mode** (the brief says so), it also has a `## Decisions I made` section: a severity you weighed, a finding you dropped as unproven, each with `Why:`, `Benefit:` and `Cost:` lines, or `none`.
+
 From the template the brief names, sections in its order: **Findings, Quality, Checked and clean, Verdict**.
 - **Findings**, most severe first, numbered: ``1. `path/file.ts:12` — severity — problem — evidence — smallest fix``. Severity is one of `bug`, `rule`, `perf`, `leftover`, `docs`, `scope`, `nit`. A finding with no line (a missing requirement) names the file or `-` as its place: ``2. `-` — scope — R2 is not built — …``. Every numbered line is read as a finding. A `rule` finding names its rule in the problem: the styleguide ID (`S-TS-01`) or the project's rule file (`AGENTS.md`, `eslint.config.mjs`); one that names neither is rejected. `- none` when there are none.
 - **Quality**: one line per criterion of the plan's Quality list, `- Q1 — pass — evidence` or `- Q1 — fail — …`. These are the family's own criteria for this task (the styleguide, the project's rules, the Reuse table), beyond the ticket's. A failed `Q` is also a finding above nit, so the verdict is `changes`. `- none` when there is no plan.
