@@ -1537,6 +1537,16 @@ class FamilyCliTest(SignedPluginCase):
                     self.family("resume", task)
         self.assertIn("never waived", self.family("report", task, "coder", self.token, "--waive", ok=False))
 
+    def test_code_names_in_a_part_or_in_a_change_cell_are_not_files(self):
+        task, folder = self.split_task()
+        plan = folder / "plan.md"
+        plan.write_text(plan.read_text().replace("| `src/a.ts` | new | 1 |", "| `src/a.ts` | new: exports `toFrameLabel` | 1 |"))
+        self.family("brief", task, "coder", self.token)
+        parts = self.PARTS.replace("the left side", "the left side: `LiveFeed` and `toFrameLabel`")
+        self.assertIn("accepted: coder split done (2 parts, 1 contract(s))", self.senior(task, folder, parts=parts))
+        brief = self.family("brief", task, "coder", self.token, "--part", "1")
+        self.assertIn("Change only these files: `src/a.ts`, `src/b.ts`.", brief)
+
     def test_a_plan_that_does_not_cut_goes_to_one_coder(self):
         task, folder = self.split_task()
         self.family("brief", task, "coder", self.token)

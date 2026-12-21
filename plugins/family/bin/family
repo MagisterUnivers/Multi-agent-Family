@@ -193,8 +193,16 @@ def split_parts(folder: Path) -> list:
     if not split.is_file():
         return []
     body = dict(sections(split.read_text())).get("Parts", "")
-    return [(int(m.group(1)), m.group(3).strip(), set(re.findall(r"`([^`\s]+)`", m.group(3))),
+    return [(int(m.group(1)), m.group(3).strip(), set(re.findall(r"`([^`\s]+)`", part_files_text(m.group(3)))),
              re.findall(r"\bR\d+\b", m.group(2) or "")) for m in PART_LINE.finditer(plain(body))]
+
+
+def part_files_text(line: str) -> str:
+    """The text of a Part line that lists its files: after its last `files:`, or the whole line without one.
+    The description before it may name code in backticks (a component, a helper): those are not files
+    (docs/incidents/MODULE-19.md, 2026-12-21)."""
+    found = list(re.finditer(r"\bfiles\s*:", line, re.IGNORECASE))
+    return line[found[-1].end():] if found else line
 
 
 def big_plan(folder: Path) -> bool:
@@ -1340,12 +1348,16 @@ def parse_report(text: str) -> dict:
 
 
 def plan_files(folder: Path) -> set:
-    """The paths in backticks in the plan's Files section."""
+    """The paths in backticks in the plan's Files section: in a table row only its first cell (File), since the
+    Change cell may name code in backticks (docs/incidents/MODULE-19.md, 2026-12-21); a line that is no table
+    row counts whole."""
     plan = folder / "plan.md"
     if not plan.is_file():
         return set()
     body = dict(sections(plan.read_text())).get("Files", "")
-    return set(re.findall(r"`([^`\s]+)`", body))
+    cells = [line.strip().strip("|").split("|")[0] if line.strip().startswith("|") else line
+             for line in body.splitlines()]
+    return set(re.findall(r"`([^`\s]+)`", "\n".join(cells)))
 
 
 def mentions(text: str, path: str) -> bool:
