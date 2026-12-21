@@ -34,6 +34,11 @@ class TraceTest(SignedPluginCase):
                                 capture_output=True, text=True, env=self.env())
         if ok is not None:
             self.assertEqual(result.returncode, 0 if ok else 1, result.stdout + result.stderr)
+        if ok and args[:1] == ("new",) and result.returncode == 0:
+            # Mom writes the ticket's acceptance criteria before the route (module 16)
+            brief = self.root / ".family/tasks" / result.stdout.strip() / "brief.md"
+            brief.write_text(brief.read_text().replace("## Acceptance criteria\n", "## Acceptance criteria\n\n- AC1 "
+                                                       "A login button shows in the header\n", 1))
         return result.stdout
 
     def hook(self, event, script="trace_hook.py"):

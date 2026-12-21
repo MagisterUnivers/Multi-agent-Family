@@ -9,8 +9,9 @@
 - Content: <the CMS models, queries, fragments and blocks this task touches, from the files content.md names, or none>
 
 ## Requirements
-<!-- One checkable requirement per line, from the brief's definition of done. -->
-- R1 <requirement>
+<!-- One checkable requirement per line, citing the brief's acceptance criteria it covers: - R1 (AC1, AC2) <requirement>.
+     Every AC is covered by at least one requirement. One the brief clearly implies but does not state: - R3 (implied) <requirement>. -->
+- R1 (AC1) <requirement>
 
 ## Out of scope
 <!-- What this task does not do. Declared before anything is planned. -->
@@ -61,6 +62,11 @@
 | Requirement | Step | How the tester proves it |
 |---|---|---|
 | R1 | 1 | <command, test or what to look at in the browser> |
+
+## Quality
+<!-- The family's own criteria for this task, beyond the ticket's: what it must keep by the styleguide, the project's rules,
+     the Reuse table and the maps. One per line. The coder keeps them, the reviewer judges them; never the tester. -->
+- Q1 <e.g. the colour comes from a design token, nothing hard-coded>
 
 ## Parts
 <!-- Only for a big plan whose pieces share no file and do not wait for each other; delete the section otherwise.

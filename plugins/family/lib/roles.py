@@ -47,7 +47,7 @@ STATUSES = ("done", "blocked", "needs-human")
 VERDICTS = {"tester": ("fail",), "reviewer": ("changes",)}
 # Sections a planner's plan.md must have, in this order, and those of stack.md.
 PLAN_SECTIONS = ("Context", "Requirements", "Out of scope", "Reuse", "Options", "Decision", "Steps", "Files", "Risks",
-                 "Checks")
+                 "Checks", "Quality")
 STACK_SECTIONS = ("Runtime and package manager", "Framework", "Language", "Styling", "UI building blocks",
                   "Commands", "Conventions", "Style policy")
 # The planner's project maps in .family/project/ (module 15): where the rules, the design system and the
@@ -70,7 +70,7 @@ CHANGES_SECTIONS = ("Steps", "Deviations", "Commands", "For the tester")
 # Sections the tester's test-report.md must have, in this order.
 TEST_SECTIONS = ("Commands", "Requirements", "In the browser", "Failures", "Verdict")
 # Sections of the reviewer's review.md, and the severities of a finding (only nits allow an approve).
-REVIEW_SECTIONS = ("Findings", "Checked and clean", "Verdict")
+REVIEW_SECTIONS = ("Findings", "Quality", "Checked and clean", "Verdict")
 SEVERITIES = ("bug", "rule", "perf", "leftover", "docs", "scope", "nit")
 # Sections of the designer's design/design.md.
 DESIGN_SECTIONS = ("Source", "Component tree", "States", "Spacing and layout", "Assets", "Token mapping", "For the tester")
