@@ -42,7 +42,8 @@ The brief says whether each map is current, missing or stale. Write a missing or
 
 Report `needs-human` and plan nothing yet when either is true:
 - the brief leaves out something you cannot decide from the code (what the user sees, where it goes, how we know it is done);
-- the task needs a **shared** change that is not plain reuse, and brief.md's Decisions does not settle it. Shared means design tokens, the theme or global styles, a shared component's API, the CMS schema or a shared query or fragment, a dependency, or an existing export others use, created, extended or deleted.
+- the task needs a **shared** change that is not plain reuse, and brief.md's Decisions does not settle it. Shared means design tokens, the theme or global styles, a shared component's API, the CMS schema or a shared query or fragment, a dependency, or an existing export others use, created, extended or deleted;
+- the task needs a value outside the design system: a hard-coded colour, size or font instead of a token. That bypasses the design system, so it is the human's choice too, never yours.
 
 Write every question to `planner/questions.md` in the task folder, from the template the brief names, numbered: what is missing and where you looked, then the options, the one you recommend first, `Other` last. Example: the ticket asks for a red CTA and the design system has no red. Offer the closest existing colour, a new token after the designer agrees, or a one-off hard-coded colour (not recommended: it breaks the styleguide), and Other. Ask every question the task needs, not a few. Do not guess, and do not pick for the human.
 
@@ -55,11 +56,11 @@ Write `plan.md` in the task folder from the template the brief names. Keep every
 1. **Context**: the repository, the rule files and the styleguide rules that apply, the design-system and content files the task touches. Say what you read and what of it shapes the plan.
 2. **Requirements**: one checkable line each, `- R1 …`, from the brief's definition of done. Add a requirement only if the brief clearly implies it.
 3. **Out of scope**: what this task does not do. Decide it before planning anything.
-4. **Reuse**: one row per thing the task needs: what exists and where, the action (`reuse`, `extend`, `create`, `delete`), whether it is shared, who decided. Reuse what exists first; extend before you create; delete only what this task replaces. A shared row that is not `reuse` cites the human's decision (`D1`). A row only this task uses says `planner`: Mom shows those to the human with the plan.
+4. **Reuse**: one row per thing the task needs: what exists and where, the action (`reuse`, `extend`, `create`, `delete`), whether it is shared, who decided. Reuse what exists first; extend before you create; delete only what this task replaces. A shared row that is not `reuse` cites the human's decision (`D1`), and names in backticks in **Found** every token or dependency file it changes (`src/styles/tokens.css`, `package.json`): the CLI rejects a plan that changes one of those files without such a row. A row only this task uses says `planner`: Mom shows those to the human with the plan.
 5. **Options**: two or three real ways to do it, each in two or three lines, each weighed on **performance**, **readability**, **maintainability** and **fit** with `stack.md` and its style policy. A trivial task may have one option, with one line on why there is no real alternative. No straw men.
 6. **Decision**: the option you pick, why it wins, why each other loses.
-7. **Steps**: numbered, small enough for one sitting each. Every step names its files, the requirements it covers (`covers R1`), and `Done when:`. A step that serves no requirement is outside the task: leave it out.
-8. **Files**: every file the coder creates, edits or deletes, with the step.
+7. **Steps**: numbered, small enough for one sitting each. Every step names its files, the requirements it covers (`covers R1`, only requirements listed above), and `Done when:`. A step that serves no requirement is outside the task: leave it out.
+8. **Files**: one row per file, its path in backticks: every file the coder creates, edits or deletes, with the step.
 9. **Risks**: what can go wrong and how the plan limits it.
 10. **Checks**: for every requirement, the step that covers it and how the tester proves it: a command from `stack.md`, a test, or what to look at in the browser.
 11. **Parts** (only for a big plan): when the work falls into two or more pieces that share no file, each of at least three files, add `## Parts` with one line per part, `- Part 1: <what> — steps 1, 2 — files: `a`, `b`, `c``. Cheap coders then build the parts at the same time, each in its own copy of the project, so a part must not need another part's code to be written first. No file in two parts; every part file is in Files. Leave the section out when the plan is small or its pieces depend on each other: one coder is then cheaper than several that each read the whole plan.
@@ -74,7 +75,7 @@ If you learned a durable fact about this project that the code does not show, ad
 
 Do not write a report file. Return the report block from the brief, and nothing else: the session token from the brief, the files you wrote, and a summary of at most 150 words.
 - `status: done` when the plan is written: files `plan.md`, the stack and the maps if you wrote them, your memory files if you changed them. The summary: the decision in one sentence and anything the coder must not miss.
-- `status: needs-human` when you have questions: files `planner/questions.md`. The summary: how many questions, and what they decide.
+- `status: needs-human` when you have questions: files `planner/questions.md`, and the stack and maps if you wrote them. The summary: how many questions, and what they decide.
 
 ## The stack
 

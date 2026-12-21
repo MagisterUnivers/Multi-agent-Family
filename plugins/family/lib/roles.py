@@ -58,6 +58,8 @@ MAPS = {
     "design-system.md": ("Tokens", "Theme and global styles", "Shared components", "Icons and fonts"),
     "content.md": ("Source", "Schema", "Queries and fragments", "Composition"),
 }
+# Files that change the project's dependencies: a plan or a coder changes one only with the human's decision.
+DEPENDENCY_MANIFESTS = ("package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb")
 # Files at the project root whose change makes stack.md stale.
 STACK_MANIFESTS = ("package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb",
                    "pnpm-workspace.yaml", "tsconfig.json")

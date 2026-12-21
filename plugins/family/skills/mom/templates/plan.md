@@ -20,6 +20,7 @@
 <!-- One row per thing the task needs. Action: reuse, extend, create or delete. Shared: yes for design tokens, theme or
      global styles, a shared component's API, the CMS schema or a shared query or fragment, a dependency, an export others
      use. A shared row that is not reuse needs the human's decision from brief.md (D1, D2, …); ask before you plan it.
+     A row that changes a token or dependency file names that file in backticks in Found.
      Decided: D<n> for the human, planner for a row only this task uses. -->
 | Need | Found | Action | Shared | Decided |
 |---|---|---|---|---|

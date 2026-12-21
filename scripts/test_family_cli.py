@@ -510,7 +510,8 @@ class FamilyCliTest(SignedPluginCase):
 
     def test_a_plan_without_context_reuse_or_a_step_for_a_requirement_is_rejected(self):
         cases = {
-            "Context does not say": PLAN.replace("- Repository: a test app; rules in CLAUDE.md", "- Repository: <name>"),
+            "Context does not say": PLAN.replace("- Repository: a test app; rules in CLAUDE.md",
+                                                 "- Repository: <name, what it is>"),
             "Reuse table has no row": re.sub(r"\| a button \|.*\n", "", PLAN),
             "the action is one of": PLAN.replace("| reuse | yes |", "| copy | yes |"),
             "Shared is yes or no": PLAN.replace("| reuse | yes |", "| reuse | maybe |"),
@@ -556,7 +557,7 @@ class FamilyCliTest(SignedPluginCase):
                 self.write_maps(Tokens="`src/tokens.css`")
                 plan = PLAN.replace("| `src/Header.tsx` | edit | 1 |", f"| `src/Header.tsx` | edit | 1 |\n| `{path}` | edit | 1 |")
                 (self.root / ".family/tasks" / task / "plan.md").write_text(plan)
-                self.assertIn(f"plan.md edits {path} (design tokens or dependencies)",
+                self.assertIn(f"plan.md changes {path} (design tokens or dependencies) without a shared Reuse row",
                               self.family("report", task, "planner", self.token, ok=False))
                 self.family("done", task, "--yes")
 
@@ -569,6 +570,147 @@ class FamilyCliTest(SignedPluginCase):
         (self.root / ".family/project/content.md").write_text(map_text("content.md", Schema="`src/gql/graphql.ts`"))
         self.assertIn("names paths that do not exist: src/gql/graphql.ts",
                       self.family("report", task, "planner", self.token, ok=False))
+
+    # module 15, round 1: the holes a review and a dry run found
+    TOKEN_ROW = "| a red colour | none in `src/tokens.css` | create | yes | D1 |"
+
+    def plan_report(self, plan, decision=True, tokens="`src/tokens.css`", before=None):
+        """Plays the planner with this plan; the design map names the token file before the brief."""
+        (self.root / "src").mkdir(exist_ok=True)
+        (self.root / "src/tokens.css").write_text(":root{}\n")
+        self.write_maps(Tokens=tokens)
+        task = self.task("planner", "coder")
+        folder = self.root / ".family/tasks" / task
+        if decision:
+            brief = folder / "brief.md"
+            brief.write_text(brief.read_text().replace("## Decisions\n", "## Decisions\n\n- D1 (Q1): a red token\n"))
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        if before:
+            before()
+        (folder / "plan.md").write_text(plan)
+        return task, self.family("report", task, "planner", self.token, ok=None)
+
+    def with_files(self, *paths, row=None, steps=None):
+        plan = PLAN.replace("| `src/Header.tsx` | edit | 1 |", "\n".join(["| `src/Header.tsx` | edit | 1 |"] +
+                                                                            [f"| {p} | edit | 1 |" for p in paths]))
+        if row:
+            plan = plan.replace("| a button | `src/Header.tsx`: the header's Button | reuse | yes | planner |",
+                                "| a button | `src/Header.tsx`: the header's Button | reuse | yes | planner |\n" + row)
+        if steps:
+            plan = plan.replace("files: `src/Header.tsx` — covers R1", f"files: `src/Header.tsx`, {steps} — covers R1")
+        return plan
+
+    def test_a_token_file_is_found_however_the_plan_names_it(self):
+        cases = {"./ path": self.with_files("`./src/tokens.css`"),
+                 "a folder": self.with_files("`src/`"),
+                 "only in Steps": self.with_files(steps="`src/tokens.css`")}
+        for case, plan in cases.items():
+            with self.subTest(case=case):
+                _, out = self.plan_report(plan)
+                self.assertIn("(design tokens or dependencies) without a shared Reuse row", out)
+                self.reset_project()
+        _, out = self.plan_report(self.with_files("src/tokens.css"))
+        self.assertIn("Files row 'src/tokens.css' names no file in backticks", out)
+
+    def reset_project(self):
+        import shutil
+        shutil.rmtree(self.root / ".family/tasks")
+        self.family("init")
+
+    def test_a_decision_covers_only_the_file_its_row_names(self):
+        other = "| a red button | `src/Header.tsx` | extend | yes | D1 |"
+        _, out = self.plan_report(self.with_files("`src/tokens.css`", "`package.json`", row=other))
+        self.assertIn("changes package.json, src/tokens.css (design tokens or dependencies) without", out)
+        self.reset_project()
+        _, out = self.plan_report(self.with_files("`src/tokens.css`", row=self.TOKEN_ROW))
+        self.assertIn("accepted: planner done", out)
+        self.reset_project()
+        deps = "| a date library | none in `package.json` | create | yes | D1 |"
+        _, out = self.plan_report(self.with_files("`package.json`", "`package-lock.json`", row=deps))
+        self.assertIn("accepted: planner done", out, "a decided dependency row covers the lock file too")
+
+    def test_a_planner_cannot_drop_a_token_file_from_the_map(self):
+        def drop():
+            (self.root / ".family/project/design-system.md").write_text(map_text("design-system.md"))
+        _, out = self.plan_report(self.with_files("`src/tokens.css`"), before=drop)
+        self.assertIn("changes src/tokens.css", out)
+
+    def test_a_waiver_of_another_check_never_skips_the_decision_check(self):
+        plan = self.with_files("`src/tokens.css`").replace("### A. ", "A. ").replace("### B. ", "B. ")
+        task, out = self.plan_report(plan)
+        self.assertIn("changes src/tokens.css", out, "the scope checks run before the waivable ones")
+        self.assertIn("changes src/tokens.css", self.family("report", task, "planner", self.token, ok=False))
+        self.family("report", task, "planner", self.token, "--waive", ok=False)
+
+    def test_the_reuse_and_steps_checks_read_what_a_planner_writes(self):
+        jsx = PLAN.replace("| a button | `src/Header.tsx`: the header's Button | reuse | yes | planner |",
+                           "| <Button> red variant | `src/Header.tsx` | `create` | **yes** | planner |")
+        _, out = self.plan_report(jsx)
+        self.assertIn("would create '<Button> red variant', which is shared", out, "a row starting with < is checked")
+        self.reset_project()
+        nested = PLAN.replace("   Done when: the button renders", "   1. sub-step one\n   Done when: the button renders")
+        _, out = self.plan_report(nested)
+        self.assertIn("accepted: planner done", out, "an indented sub-list is not a step")
+        self.reset_project()
+        _, out = self.plan_report(PLAN.replace(" — covers R1", " — covers R9"))
+        self.assertIn("step 1 covers R9, which Requirements does not list", out)
+        self.reset_project()
+        _, out = self.plan_report(self.with_files("`tsconfig.json`"))
+        self.assertIn("accepted: planner done", out, "tsconfig is not a dependency")
+
+    def test_maps_name_tokens_and_aliases_without_going_stale(self):
+        (self.root / "src").mkdir(exist_ok=True)
+        (self.root / "src/tokens.css").write_text(":root{}\n")
+        self.write_maps(Tokens="`src/tokens.css`: `color.brand.500`, `theme.extend.colors`, imported as `@/styles`")
+        self.assertIn("design-system.md`: current", self.family("brief", self.task("planner"), "planner", self.token))
+
+    def test_a_template_map_or_question_copied_unchanged_is_rejected(self):
+        templates = self.plugin / "skills/mom/templates"
+        task = self.task("planner")
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        (self.root / ".family/project/rules.md").write_text((templates / "project-rules.md").read_text())
+        self.assertIn("rules.md's Rule files still has the template's placeholder",
+                      self.family("report", task, "planner", self.token, ok=False))
+        (self.root / ".family/project/rules.md").write_text(map_text("rules.md"))
+        (self.root / ".family/project/content.md").write_text((templates / "project-content.md").read_text())
+        self.assertIn("content.md's Source is empty", self.family("report", task, "planner", self.token, ok=False))
+        task = self.task("planner")
+        self.family("brief", task, "planner", self.token)
+        (self.root / ".family/tasks" / task / "planner").mkdir(exist_ok=True)
+        (self.root / ".family/tasks" / task / "planner/questions.md").write_text((templates / "questions.md").read_text())
+        self.child(task, "planner", status="needs-human", output=False, files="planner/questions.md")
+        self.assertIn("without its questions", self.family("report", task, "planner", self.token, ok=False))
+
+    def test_a_coder_change_to_a_token_file_needs_the_plan_or_a_decision(self):
+        (self.root / "src").mkdir()
+        (self.root / "src/tokens.css").write_text(":root{}\n")
+        self.write_maps(Tokens="`src/tokens.css`")
+        self.commit()
+        task = self.task("planner", "coder")
+        self.step(task, "planner")
+        self.family("resume", task)
+        self.family("brief", task, "coder", self.token)
+        (self.root / "src/Header.tsx").write_text("x")
+        (self.root / "src/tokens.css").write_text(":root{--red:#f00}\n")
+        deviation = CHANGES.replace("## Deviations\n- none", "## Deviations\n- `src/tokens.css`: added a red token")
+        self.coder_rejected(task, "the coder changed src/tokens.css (design tokens or dependencies), which the plan's "
+                                  "Files do not name", deviation)
+        self.family("report", task, "coder", self.token, "--waive", ok=False)
+        self.commit()
+        fix = self.task("coder", title="Make the header red")
+        self.family("brief", fix, "coder", self.token)
+        (self.root / "src/Header.tsx").write_text("y")
+        (self.root / "src/tokens.css").write_text(":root{--red:#e00}\n")
+        changes = CHANGES + "- `src/tokens.css`: a red token\n"
+        self.coder_rejected(fix, "with no plan and no decision in brief.md", changes)
+        brief = self.root / ".family/tasks" / fix / "brief.md"
+        brief.write_text(brief.read_text().replace("## Decisions\n", "## Decisions\n\n- D1: the human asked for a red token\n"))
+        self.assertIn("accepted: coder done", self.family("report", fix, "coder", self.token))
+
+    def test_the_go_after_the_plan_names_the_reuse_rows(self):
+        self.assertIn("every Reuse row that creates, extends or deletes", self.step(self.task("planner", "coder"), "planner"))
 
     def test_the_designer_and_the_coder_get_the_maps_they_need(self):
         self.write_maps()
