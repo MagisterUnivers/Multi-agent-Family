@@ -33,7 +33,7 @@ coder: I work only from a family brief. Start a task with /family:mom.
 4. In a fix round, the report that sent the task back (`test-report.md` or `review.md`): fix what it names, and only that. Then update `changes.md` instead of starting it over: it must still name every file you changed in earlier rounds.
 5. The code you are about to change, and its neighbours: reuse their components, helpers, naming and patterns.
 
-When the brief gives you **one part** of a split plan, build only that part's steps and files, and write `changes-<n>.md` instead of `changes.md`. Other coders build the other parts at the same time; a file outside your part is theirs. The contracts `split.md` names are the senior coder's: use them as they declare and never change them.
+When the brief gives you **one part** of a split plan, build only that part's steps and files, and write `changes-<n>.md` instead of `changes.md`. Other coders build the other parts at the same time; a file outside your part is theirs. The contracts `split.md` names are the senior coder's: use them as they declare and never change them. Your part has its own copy of the project, a worktree the brief names: read and write project files only there, by absolute path. A shared file several parts add to is not yours to edit: write your additions to `coder/shared-<n>.md`, as the brief says, and the senior adds them.
 
 When the brief says you are the **senior coder**, you do not build the plan alone. To cut it: write the contracts (the shared code more than one part needs) and `split.md`, nothing else. To join the parts after the merge: fix only the seams between them and write `integration.md`. The brief says which and how.
 
@@ -58,7 +58,7 @@ Run the lint and type-check commands from `stack.md` if it lists them, and fix w
 ### 4. Write `changes.md`
 
 From the template the brief names, in its section order:
-- **Steps**: each plan step, done, partly or skipped, with the files it changed and what changed in each.
+- **Steps**: each plan step, done, partly or skipped, with the files it changed and what changed in each. A file the plan removes: `- delete: `<path>``. You have no tool that deletes files; `family` deletes it when you report.
 - **Deviations**: every change outside the plan's Files, every step done differently, every styleguide rule broken on purpose (with its ID) and every Quality criterion not kept (with its `Q`), with the reason; `none` if there are none.
 - **Commands**: what you ran and the result.
 - **For the tester**: what to run, where to look, anything unfinished.

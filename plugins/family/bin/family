@@ -18,7 +18,7 @@ Usage (run inside the project):
   family brief <task> <role> <token> [--dirty-ok] [--part <n>]
                                        the brief for the next child (--dirty-ok: the human allowed the
                                        coder to start on uncommitted changes; --part: one part of a split plan)
-  family report <task> <role> <token> [--part <n> [--worktree <path>] | --waive]
+  family report <task> <role> <token> [--part <n> | --waive]
                                        checks the child's report, records it, prints the next step (and
                                        the model of the next child); after the last part it merges the parts;
                                        --waive accepts it without the check that rejected it twice in a row
@@ -260,6 +260,7 @@ def check_split(folder: Path, status: dict) -> tuple:
     changed -= set(status.get("baseline") or [])
     planned = plan_files(folder)
     contracts = [norm(p) for p in map_paths(found["Contracts"])]
+    shared = [norm(p) for p in map_paths(found["Shared"])]
     parts = split_parts(folder)
     if not parts:
         if not re.match(r"[-*\s]*none\b", plain(found["Parts"]).strip(), re.IGNORECASE):
@@ -268,7 +269,7 @@ def check_split(folder: Path, status: dict) -> tuple:
         if changed or contracts:
             raise Strict(f"split.md cuts no part, so there is no contract to write; one coder builds the plan. "
                          f"Undo {', '.join(sorted(changed) or contracts)}")
-        return [], set(), True
+        return [], [], set(), True
     unnamed = sorted(changed - set(contracts))
     if unnamed:
         raise Strict(f"the senior changed {', '.join(unnamed)}, which split.md's Contracts does not name: before the "
@@ -276,6 +277,12 @@ def check_split(folder: Path, status: dict) -> tuple:
     for c in contracts:
         if not in_plan(c, planned):
             raise Strict(f"contract {c} is not in the plan's Files")
+    for f in shared:
+        if not in_plan(f, planned):
+            raise Strict(f"shared file {f} is not in the plan's Files")
+        if f in contracts:
+            raise Strict(f"{f} is both a contract and a shared file: a contract is written before the parts, a "
+                         f"shared file is added to after them")
     if len(parts) < 2 or sorted(n for n, _, _, _ in parts) != list(range(1, len(parts) + 1)):
         raise Strict("split.md Parts must number two or more parts 1, 2, …, or say none — <why>")
     known, seen = set(plan_requirements(folder)), {}
@@ -290,14 +297,17 @@ def check_split(folder: Path, status: dict) -> tuple:
                 raise Strict(f"split.md Parts overlap: {f} is in Part {seen[f]} and Part {n}")
             if f in contracts:
                 raise Strict(f"split.md Part {n} names {f}, which is a contract: the parts use contracts, never change them")
+            if f in shared:
+                raise Strict(f"split.md Part {n} names {f}, which is shared: the parts write their additions to "
+                             f"coder/shared-<n>.md and the senior adds them")
             if not in_plan(f, planned):
                 raise Strict(f"split.md Part {n} names {f}, which is not in the plan's Files")
             seen[f] = n
-    missing = sorted(f for f in planned if not f.endswith("/") and f not in seen and f not in contracts)
+    missing = sorted(f for f in planned if not f.endswith("/") and f not in seen and f not in contracts + shared)
     if missing:
-        raise Strict(f"no part builds {', '.join(missing)} and it is no contract: every file of the plan's Files is "
-                     f"in one part or the contracts")
-    return contracts, changed, False
+        raise Strict(f"no part builds {', '.join(missing)} and it is no contract or shared file: every file of the "
+                     f"plan's Files is in one part, the contracts or Shared")
+    return contracts, shared, changed, False
 
 
 def check_integration(folder: Path, status: dict) -> list:
@@ -322,6 +332,16 @@ def check_integration(folder: Path, status: dict) -> list:
     return fixed
 
 
+def shared_note(status: dict) -> str:
+    shared = (status.get("parts") or {}).get("shared") or []
+    if not shared:
+        return ""
+    drafts = sorted((tasks_dir() / status["task"] / "coder").glob("shared-*.md"))
+    return (f"- Add what the parts need to the shared files {', '.join(f'`{f}`' for f in shared)}: their additions are "
+            f"in {', '.join(f'`{p}`' for p in drafts) or 'no file (no part needed any)'}. Name each shared file you "
+            f"change under Fixed.\n")
+
+
 def report_senior(folder: Path, status: dict, task: str, token: str, phase: str) -> int:
     """The senior coder's split or integration: checked, then the juniors' build or the tester."""
     entry = {"role": "coder", "round": 0, "at": now(), "phase": phase}
@@ -337,7 +357,7 @@ def report_senior(folder: Path, status: dict, task: str, token: str, phase: str)
         if fields["status"] not in roles.STATUSES:
             raise Strict(f"'{fields['status']}' is not a status the senior coder can report ({' | '.join(roles.STATUSES)})")
         if fields["status"] == "done" and phase == "split":
-            contracts, changed, solo = check_split(folder, status)
+            contracts, shared, changed, solo = check_split(folder, status)
         elif fields["status"] == "done":
             changed = check_integration(folder, status)
     except Fail as err:
@@ -368,8 +388,7 @@ def report_senior(folder: Path, status: dict, task: str, token: str, phase: str)
         info["solo"] = True
         said = "the plan does not cut: one coder builds it"
     elif phase == "split":
-        info.update(split=True, contracts=sorted(contracts),
-                    contract_hashes={c: file_hash(root() / c) for c in sorted(contracts)})
+        info.update(split=True, contracts=sorted(contracts), shared=sorted(shared))
         said = f"{len(split_parts(folder))} parts, {len(contracts)} contract(s)"
     else:
         info["integrated"] = True
@@ -529,19 +548,69 @@ def parts_action(task: str, status: dict, folder: Path) -> str:
     info = status.get("parts") or {}
     done = sorted(int(k) for k in info.get("done", {}))
     left = [n for n, _, _, _ in parts if n not in done]
-    mode = info.get("mode") or ("sequential" if status.get("baseline") else "parallel")
     model = model_for("coder", status, folder)
     progress = f" Parts in: {', '.join(map(str, done))}." if done else ""
-    if mode == "parallel":
-        return (f"next: coder in {len(parts)} parts on {model}, in parallel.{progress} For each part n of "
-                f"{', '.join(map(str, left))}: family brief {task} coder <token> --part n. Then spawn every one of them "
-                f"in ONE message: family:coder with model {model} and isolation worktree, the part's brief as the prompt. "
-                f"Save each answer to {folder / 'coder'}/report-<n>.md and run family report {task} coder <token> "
-                f"--part n --worktree <the worktree path the Agent tool returned>. The last part's report merges them.")
-    return (f"next: coder part {left[0]} on {model}, one part after another (the working copy has uncommitted "
-            f"changes from before the senior, so the parts share it).{progress} family brief {task} coder <token> --part {left[0]}, spawn "
-            f"family:coder with model {model} (no worktree), save its answer to {folder / 'coder'}/report-{left[0]}.md, "
-            f"family report {task} coder <token> --part {left[0]}.")
+    return (f"next: coder in {len(parts)} parts on {model}, in parallel.{progress} For each part n of "
+            f"{', '.join(map(str, left))}: family brief {task} coder <token> --part n (it cuts the part's worktree). "
+            f"Then spawn every one of them in ONE message: family:coder with model {model}, the part's brief as the "
+            f"prompt, without isolation (the brief names the part's worktree). Save each answer to "
+            f"{folder / 'coder'}/report-<n>.md and run family report {task} coder <token> --part n. The last part's "
+            f"report merges them.")
+
+
+def part_worktree(task: str, n: int) -> Path:
+    return family_dir() / "worktrees" / task / f"part-{n}"
+
+
+def cut_worktree(status: dict, task: str, n: int) -> Path:
+    """Part n's own copy of the project (module 21): a worktree of HEAD with the main copy's uncommitted files (the
+    contracts, changes from before the senior) committed in it as the part's base. Cut once; a retry keeps it."""
+    cut = status["parts"].setdefault("worktrees", {})
+    known = cut.get(str(n))
+    if known and Path(known["path"]).is_dir():
+        return Path(known["path"])
+    top, path = root(), part_worktree(task, n)
+    git = lambda *a: subprocess.run(["git", *a], capture_output=True, text=True, timeout=120)  # noqa: E731
+    if path.exists():
+        git("-C", str(top), "worktree", "remove", "--force", str(path))
+        shutil.rmtree(path, ignore_errors=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    made = git("-C", str(top), "worktree", "add", "--detach", "-q", str(path), "HEAD")
+    if made.returncode != 0:
+        raise Fail(f"could not cut part {n}'s worktree: {made.stderr.strip()} (parts need a commit to start from)")
+    for name in sorted(changed_files(top) or ()):
+        source, target = top / name, path / name
+        if source.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+        elif target.is_file():
+            target.unlink()
+    git("-C", str(path), "add", "-A")
+    based = git("-C", str(path), "-c", "user.name=family", "-c", "user.email=family@localhost", "-c",
+                "commit.gpgsign=false", "commit", "-q", "--no-verify", "--allow-empty", "-m", f"family: part {n}'s base")
+    head = git("-C", str(path), "rev-parse", "HEAD")
+    if based.returncode != 0 or head.returncode != 0:
+        raise Fail(f"could not commit part {n}'s base in {path}: {(based.stderr or head.stderr).strip()}")
+    cut[str(n)] = {"path": str(path), "base": head.stdout.strip()}
+    return path
+
+
+DELETE_LINE = re.compile(r"^\s*[-*]\s*delete:\s*`([^`]+)`", re.IGNORECASE | re.MULTILINE)
+
+
+def apply_deletions(changes: Path, top: Path, planned: set, own=None) -> None:
+    """The files a coder's changes file marks `- delete: `path``: deleted in its copy, only where the plan allows
+    (module 21: no child can delete a file)."""
+    if not changes.is_file():
+        return
+    for name in map(norm, DELETE_LINE.findall(changes.read_text())):
+        if not in_plan(name, planned):
+            raise Strict(f"{changes.name} deletes {name}, which is not in the plan's Files")
+        if own is not None and name not in own:
+            raise Strict(f"{changes.name} deletes {name}, outside its part")
+        target = top / name
+        if target.is_file() or target.is_symlink():
+            target.unlink()
 
 
 def is_improvement(status: dict) -> bool:
@@ -1464,8 +1533,10 @@ def role_notes_of(role: str, status: dict) -> str:
                 f"Declarations and the smallest shared code only, no part's logic. Change no other file.\n"
                 f"- Then write `split.md` from the template `{TEMPLATES / 'split.md'}`: each contract and what it "
                 f"declares; one line per part, `- Part 1 (R1, R3): <what> — files: `a`, `b``, with the plan's "
-                f"requirements it serves. Every file of the plan's Files goes into exactly one part or the contracts; "
-                f"a part may need the contracts, never another part's code.\n"
+                f"requirements it serves. Every file of the plan's Files goes into exactly one part, the contracts or "
+                f"Shared; a part may need the contracts, never another part's code. A file several parts add to (a "
+                f"stylesheet, a barrel, an index) goes under Shared: the parts write their additions to drafts and you add "
+                f"them when you join the parts.\n"
                 f"- When the plan does not cut (its pieces wait for each other), write `none — <why>` under Parts and "
                 f"no contract: one coder then builds the plan.\n"
                 f"- Do not write changes.md. Run only the commands in `{family_dir() / 'stack.md'}` and read-only git; "
@@ -1473,6 +1544,7 @@ def role_notes_of(role: str, status: dict) -> str:
     if phase == "integrate":
         return (f"\n## You are the senior coder: join the parts\n\n"
                 f"- The parts you cut are built and merged into this copy; `changes.md` joins their records.\n"
+                + shared_note(status) +
                 f"- Check the seams: a declaration made twice, a name that differs between parts, an import between "
                 f"parts or of a contract, a contract used differently than it declares. Run the commands in "
                 f"`{family_dir() / 'stack.md'}` (lint, type-check) to find them.\n"
@@ -1772,12 +1844,7 @@ def brief_part(folder: Path, status: dict, task: str, token: str, part: str) -> 
     info = status.setdefault("parts", {"done": {}})
     if str(n) in info.get("done", {}):
         raise Fail(f"Part {n} of {task} is already in.")
-    if "mode" not in info:  # a worktree starts from the last commit: changes from before the senior would be missing
-        info["mode"] = "sequential" if status.get("baseline") else "parallel"
-    if info["mode"] == "sequential":
-        first = min(k for k in parts if str(k) not in info.get("done", {}))
-        if n != first:
-            raise Fail(f"The parts of {task} run one after another: Part {first} comes first.")
+    copy = cut_worktree(status, task, n)
     status["state"] = "running"
     save(folder, status)
     text, files, reqs = parts[n]
@@ -1787,17 +1854,20 @@ def brief_part(folder: Path, status: dict, task: str, token: str, part: str) -> 
     inputs += [map_file(name) for name in MAP_INPUTS["coder"] if map_file(name).is_file()]
     if styleguide():
         inputs.append(styleguide())
-    contracts = info.get("contracts") or []
+    contracts, shared_files = info.get("contracts") or [], info.get("shared") or []
     shared = (f"The senior coder wrote the shared code every part builds on, the contracts: "
-              f"{', '.join(f'`{root() / c}`' for c in contracts)}. Read them, use them as they declare, and never change "
-              f"them" + ("; they are not in your worktree: read them at these paths in the main copy and import them by "
-                         "their project path. " if info["mode"] == "parallel" else ". ")) if contracts else ""
-    where = ("You work in your own copy of the project: a git worktree, your working folder. Write project files "
-             "by their path relative to it, never into another copy; your changes file and memory stay at the "
-             "absolute paths above. Do not run the project's commands: this copy has no installed dependencies, "
-             "and the tester runs them on the merged result."
-             if info["mode"] == "parallel" else
-             "The other parts run before or after you in this same working copy: never touch their files.")
+              f"{', '.join(f'`{copy / c}`' for c in contracts)}. Read them, use them as they declare, and never change "
+              f"them. " if contracts else "")
+    if shared_files:
+        shared += (f"Several parts add to {', '.join(f'`{f}`' for f in shared_files)}: never edit them. Write what your "
+                   f"part needs added to them in `{folder / 'coder' / f'shared-{n}.md'}`, under one `## `path`` heading "
+                   f"per file; the senior adds them when it joins the parts. ")
+    where = (f"Your copy of the project is `{copy}`, a git worktree cut for this part from the task's state: the "
+             f"contracts are in it. Read and write project files only there, by absolute path (`{copy}/<path>`), never "
+             f"in the main copy at `{root()}`. Your changes file and memory stay at the absolute paths above. A file of "
+             f"your part the plan removes: write `- delete: `<path>`` in your changes file; the family deletes it when "
+             f"you report. Do not run the project's commands: this copy has no installed dependencies, and the tester "
+             f"runs them on the merged result.")
     notes = role_notes("coder", status) + (
         f"\n## Your part\n\nYou build **Part {n}** of the {len(parts)} parts the senior coder cut (split.md), and "
         f"nothing else: {text}\n" + (f"It serves {', '.join(reqs)} of the plan's Requirements. " if reqs else "") +
@@ -2166,6 +2236,8 @@ def check_report(folder: Path, role: str, token: str, baseline=None, waive: str 
             raise Hard(f"the report names {name}, which the {role} may not write")
     if fields["status"] in ("done",) + roles.VERDICTS.get(role, ()) and not (folder / roles.MAIN_OUTPUT[role]).exists():
         raise Strict(f"the {role} reported '{fields['status']}' but {roles.MAIN_OUTPUT[role]} does not exist")
+    if role == "coder" and fields["status"] == "done":
+        apply_deletions(folder / "changes.md", top, plan_files(folder))
     try:
         check_content(folder, role, fields["status"], top, baseline)
     except Fail as err:
@@ -2204,11 +2276,11 @@ def check_content(folder: Path, role: str, status: str, top: Path, baseline) -> 
 
 def cmd_report(args) -> int:
     args = list(args)
-    part, worktree = take_option(args, "--part"), take_option(args, "--worktree")
+    part = take_option(args, "--part")
     waive = "--waive" in args
     args = [a for a in args if a != "--waive"]
-    if len(args) != 3 or (worktree and part is None) or (waive and part is not None):
-        raise Fail("Usage: family report <task> <role> <token> [--part <n> [--worktree <path>] | --waive]")
+    if len(args) != 3 or (waive and part is not None):
+        raise Fail("Usage: family report <task> <role> <token> [--part <n> | --waive]")
     task, role, token = args
     require_gate(token)
     folder, status = load(task)
@@ -2220,10 +2292,8 @@ def cmd_report(args) -> int:
         return report_judge(folder, status, task, token, role)
     if part is not None:
         if role == "tester":
-            if worktree:
-                raise Fail("Junior testers run in this copy: report them without --worktree.")
             return report_test_part(folder, status, task, token, part)
-        return report_part(folder, status, task, token, part, worktree)
+        return report_part(folder, status, task, token, part)
     if status.get("state") != "running" or role != next_role(status):
         raise Fail(f"No report from {role} is expected for {task} now. {next_action(task, status)}")
     phase = coder_phase(status, folder) if role == "coder" else ""
@@ -2353,16 +2423,15 @@ def same_repo(path: Path) -> bool:
         return False
 
 
-def report_part(folder: Path, status: dict, task: str, token: str, part: str, worktree) -> int:
+def report_part(folder: Path, status: dict, task: str, token: str, part: str) -> int:
     info = status.get("parts") or {}
-    if status.get("state") != "running" or not parts_pending(status, folder) or "mode" not in info:
+    if status.get("state") != "running" or not parts_pending(status, folder):
         raise Fail(f"No part report is expected for {task} now. {next_action(task, status)}")
     parts = {n: files for n, _, files, _ in split_parts(folder)}
-    if not part.isdigit() or int(part) not in parts or part in info.get("done", {}):
+    cut = (info.get("worktrees") or {}).get(part)
+    if not part.isdigit() or int(part) not in parts or part in info.get("done", {}) or not cut:
         raise Fail(f"Part {part} of {task} is not a part waiting for its report.")
-    n, parallel = int(part), info["mode"] == "parallel"
-    if parallel and not worktree:
-        raise Fail(f"Part {n} ran in its own worktree: give its path, --worktree <path the Agent tool returned>.")
+    n, copy = int(part), Path(cut["path"])
     report = folder / "coder" / f"report-{n}.md"
     if report.is_file():
         trace.save_text(root(), task, "reports", f"coder-part{n}", report.read_text(errors="replace"), token)
@@ -2374,8 +2443,13 @@ def report_part(folder: Path, status: dict, task: str, token: str, part: str, wo
             raise Fail("the report does not carry this run's session token")
         if fields["status"] not in roles.statuses("coder"):
             raise Fail(f"'{fields['status']}' is not a status the coder can report")
+        head = subprocess.run(["git", "-C", str(copy), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30)
+        if not copy.is_dir() or head.returncode != 0 or head.stdout.strip() != cut["base"]:
+            raise Fail(f"part {n}'s worktree {copy} is gone or no longer on the base the family cut: nothing of it "
+                       f"can be merged safely")
         if fields["status"] == "done":
-            changed = check_part(folder, status, n, parts, Path(worktree).resolve() if parallel else root())
+            apply_deletions(folder / f"changes-{n}.md", copy, plan_files(folder), parts[n])
+            changed = check_part(folder, status, n, parts, copy)
     except Fail as err:
         inbox.add("rejected-report", f"part {n}: {err}", project=root().name, task=task, role="coder")
         trace.add(root(), "report", task=task, role="coder", part=n, result="rejected", reason=str(err)[:300])
@@ -2396,8 +2470,7 @@ def report_part(folder: Path, status: dict, task: str, token: str, part: str, wo
         print(f"accepted: coder part {n} {fields['status']}")
         print(next_action(task, status))
         return 0
-    info.setdefault("done", {})[str(n)] = {"worktree": str(Path(worktree).resolve()) if parallel else "",
-                                           "files": sorted(changed)}
+    info.setdefault("done", {})[str(n)] = {"worktree": str(copy), "base": cut["base"], "files": sorted(changed)}
     save(folder, status)
     print(f"accepted: coder part {n} done ({len(changed)} file(s))")
     if trace.enabled(root()):
@@ -2416,19 +2489,11 @@ def check_part(folder: Path, status: dict, n: int, parts: dict, top: Path) -> se
         raise Fail(f"the part reported done but changes-{n}.md does not exist")
     text = changes.read_text()
     check_sections(f"changes-{n}.md", text, roles.CHANGES_SECTIONS)
-    if top != root() and not same_repo(top):
+    if not same_repo(top):
         raise Fail(f"{top} is not a worktree of this project")
-    changed = changed_files(top)
+    changed = changed_files(top)  # against the part's base: only what the part did
     if changed is None:
         raise Fail(f"{top} is not a git working copy")
-    changed -= set(status.get("baseline") or [])
-    if top == root():  # parts one after another: the earlier parts' files are theirs, the contracts the senior's
-        for info in (status.get("parts") or {}).get("done", {}).values():
-            changed -= set(info.get("files") or [])
-        changed -= set((status.get("parts") or {}).get("contracts") or [])
-        for c, digest in ((status.get("parts") or {}).get("contract_hashes") or {}).items():
-            if file_hash(top / c) != digest:
-                raise Fail(f"part {n} changed the contract {c}: the parts use the contracts, never change them")
     hidden = sorted(f for f in changed if PurePosixPath(f).parts[0].casefold() in roles.NEVER)
     if hidden:
         raise Fail(f"files no family child may change were changed ({', '.join(hidden)})")
@@ -2454,11 +2519,9 @@ def merge_parts(folder: Path, status: dict, task: str) -> None:
     git = lambda *a, **kw: subprocess.run(["git", *a], capture_output=True, text=True, timeout=120, **kw)  # noqa: E731
     patches = []
     for n, part in done:
-        if not part["worktree"]:
-            continue
         wt = part["worktree"]
         git("-C", wt, "add", "-A")
-        diff = git("-C", wt, "diff", "--cached", "--binary", "HEAD")
+        diff = git("-C", wt, "diff", "--cached", "--binary", part["base"])
         if diff.returncode != 0:
             raise Fail(f"could not read part {n}'s changes in {wt}: {diff.stderr.strip()}")
         patches.append((n, wt, diff.stdout))
@@ -2473,10 +2536,9 @@ def merge_parts(folder: Path, status: dict, task: str) -> None:
             return
     for n, wt, patch in patches:
         git("-C", str(top), "apply", "-", input=patch)
-        branch = git("-C", wt, "branch", "--show-current").stdout.strip()
         git("-C", str(top), "worktree", "remove", "--force", wt)
-        if branch and git("-C", str(top), "rev-list", "--count", f"HEAD..{branch}").stdout.strip() == "0":
-            git("-C", str(top), "branch", "-D", branch)
+    shutil.rmtree(family_dir() / "worktrees" / task, ignore_errors=True)
+    git("-C", str(top), "worktree", "prune")
     texts = [(n, (folder / f"changes-{n}.md").read_text()) for n, _ in done]
     out = ["# Changes", "", f"Built in {len(texts)} parts; each part's own record is changes-<n>.md.", ""]
     for section in roles.CHANGES_SECTIONS:

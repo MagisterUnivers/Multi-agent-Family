@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- **Part worktrees** (module 21), from a live run's incident (`docs/incidents/MODULE-18.md`):
+  - `family brief --part n` cuts each part's worktree itself, from HEAD plus the main copy's uncommitted files, contracts included, and commits that as the part's base. Mom spawns parts without `isolation`, and parts always run in parallel.
+  - `family report --part n` takes no `--worktree`. It refuses a worktree moved off its base.
+  - The coder may write inside its part's worktree.
+  - `split.md` gains `## Shared`: files several parts add to. Each part writes its additions to `coder/shared-<n>.md`, and the senior adds them.
+  - A coder marks a planned file for deletion with `- delete: `path``, and `family` deletes it.
 - **Command rules** (module 20b, the improver's proposal from a live run with about 150 guard denials): every brief of the coder, tester and reviewer, in every phase, has a `## Commands` paragraph. It says what the command guard refuses: chaining, pipes, `cd`, `cat`, `ls`, `find`, `grep`, `rm`, and git beyond `roles.GIT_READ`. It also says what to use instead. No permission changes.
 - **Auto planner** (module 20): every planner question has a kind (`1. [token] …`). In auto mode a fresh **decider** (`family:reviewer`) answers the questions that are not critical, from the ticket's criteria, the maps and the styleguide, picking one of the planner's options or handing the question back. The CLI writes its answers into brief.md as `D<n> (Q<n>, arbiter)` and the planner runs again. Critical questions (`content`, `dependency`, `delete`) still wait for the human; the end lists every decision taken for the human.
 - **Critics** (module 19): every plan goes to a fresh **critic** (`family:reviewer`) before the human's go. It comments in `plan-review.md` (`C1 — blocking|minor — problem — evidence`); a blocking comment needs evidence the arbiter can check. The planner answers every comment in `plan-answers.md`, accepted (and fixed) or disputed. A disputed blocking comment goes to a fresh **arbiter**, who sees only `disputes.md`, the brief, the plan and the maps, and upholds or drops it; an upheld one goes back to the planner once. The go shows the comments, answers and rulings.

@@ -68,6 +68,7 @@ Mom creates these files in the target project from the templates in `plugins/fam
 | 19 ✓ | **Critics** | a fresh critic comments on every plan, the planner answers each comment, a fresh arbiter settles the blocking ones it disputes | [19-critics](docs/modules/19-critics.md) |
 | 20 ✓ | **Auto planner** | in auto mode a fresh decider answers the planner's questions, except the critical ones; the end lists what it decided | [20-auto-planner](docs/modules/20-auto-planner.md) |
 | 20b ✓ | **Command rules** | every brief of a child with Bash says what the command guard refuses and what to use instead (the improver's proposal) | [20b-command-rules](docs/modules/20b-command-rules.md) |
+| 21 ✓ | **Part worktrees** | the CLI cuts each part's worktree from the task's state; shared files go through the senior; planned deletions | [21-part-worktrees](docs/modules/21-part-worktrees.md) |
 
 **v0 (2026-12-14):** every module is built and unit-tested; the live checks run on real tasks ([the list](docs/modules/08-release.md#live-checks-on-real-data)).
 
