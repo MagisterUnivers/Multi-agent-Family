@@ -17,11 +17,11 @@ FAMILY = ".family"
 
 # Hand-off files a role writes at the root of a task folder; a trailing "/" means a folder.
 OUTPUTS = {
-    "planner": ("plan.md",),
+    "planner": ("plan.md", "plan-answers.md"),  # its answers to the critic (module 19)
     "designer": ("design/",),
     "coder": ("changes.md", "split.md", "integration.md"),  # the senior coder's split and integration (module 18)
     "tester": ("test-report.md",),
-    "reviewer": ("review.md",),
+    "reviewer": ("review.md", "plan-review.md", "arbitration.md"),  # also the plan's critic and arbiter (module 19)
     "improver": ("proposal.md",),
 }
 # The file that must exist when a role reports its work as finished.
@@ -72,6 +72,10 @@ TEST_SECTIONS = ("Commands", "Requirements", "In the browser", "Failures", "Verd
 # The senior coder's split.md and integration.md, and a junior tester's test-report-<n>.md (module 18).
 SPLIT_SECTIONS = ("Contracts", "Parts")
 INTEGRATION_SECTIONS = ("Seams checked", "Fixed", "Left for the tester")
+# The plan's critic, the planner's answers and the arbiter's rulings (module 19).
+PLAN_REVIEW_SECTIONS = ("Comments",)
+ANSWER_SECTIONS = ("Answers", "Upheld")
+ARBITRATION_SECTIONS = ("Rulings",)
 TEST_PART_SECTIONS = ("Requirements", "Failures", "Verdict")
 # Sections of the reviewer's review.md, and the severities of a finding (only nits allow an approve).
 REVIEW_SECTIONS = ("Findings", "Quality", "Checked and clean", "Verdict")

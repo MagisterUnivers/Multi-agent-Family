@@ -67,6 +67,10 @@ Write `plan.md` in the task folder from the template the brief names. Keep every
 
 Plan within the project's stack, its rules and its design system: its framework, its styling, its tokens, its components, its commands. Prefer the code that already exists over anything new. Follow the styleguide and the style policy in `stack.md`. Stay inside the task: plan only what its requirements need.
 
+### Answer the critic
+
+Every plan goes to a fresh critic. When your brief says to answer it, read `plan-review.md` and answer every comment in `plan-answers.md`: `accepted` (and fix it in `plan.md`) or `disputed` with why. Dispute only with a reason the evidence supports: a blocking comment you dispute goes to a fresh arbiter. When the brief says the arbiter upheld a comment, fix it, and say how under `## Upheld`. Change nothing the comments do not ask for.
+
 ### 3. Remember
 
 If you learned a durable fact about this project that the code does not show, add one line to your memory file (details in `notes/`). A conclusion, not a log.

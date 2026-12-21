@@ -205,10 +205,24 @@ class FamilyCliTest(SignedPluginCase):
         self.family("done", task, "--yes")
         return re.search(r"fingerprint:? `?([0-9a-z]+)", brief).group(1)
 
-    def step(self, task, role, **kw):
+    def step(self, task, role, critic="- none", **kw):
+        """Plays one child; after an accepted plan, its critic too (module 19), unless critic is None."""
         self.family("brief", task, role, self.token)
         self.child(task, role, **kw)
-        return self.family("report", task, role, self.token)
+        out = self.family("report", task, role, self.token)
+        if role == "planner" and critic is not None and "next: critic" in out:
+            out = self.judge(task, "critic", critic)
+        return out
+
+    def judge(self, task, role, lines, ok=True):
+        """Plays the plan's critic (plan-review.md) or arbiter (arbitration.md)."""
+        folder = self.root / ".family/tasks" / task
+        self.family("brief", task, role, self.token)
+        name, section = ("plan-review.md", "Comments") if role == "critic" else ("arbitration.md", "Rulings")
+        (folder / name).write_text(f"# {role}\n\n## {section}\n{lines}\n")
+        (folder / role).mkdir(exist_ok=True)
+        (folder / role / "report.md").write_text(f"status: done\ntoken: {self.token}\nfiles: {name}\n---\n{role}\n")
+        return self.family("report", task, role, self.token, ok=ok)
 
     # init
     def test_init_creates_role_folders_and_excludes_family(self):
@@ -308,14 +322,14 @@ class FamilyCliTest(SignedPluginCase):
     def test_full_route_finishes(self):
         task = self.task("planner", "coder", "tester", "reviewer")
         for role in ("planner", "coder", "tester"):
-            self.assertIn(f"accepted: {role} done", self.step(task, role))
+            self.assertIn(f"accepted: {'critic' if role == 'planner' else role} done", self.step(task, role))
             if role == "planner":
                 self.family("resume", task)  # the human's go after the plan
         out = self.step(task, "reviewer")
         self.assertIn("finished", out)
         status = self.status(task)
         self.assertEqual(status["state"], "finished")
-        self.assertEqual([h["role"] for h in status["history"]], ["planner", "coder", "tester", "reviewer"])
+        self.assertEqual([h["role"] for h in status["history"]], ["planner", "critic", "coder", "tester", "reviewer"])
 
     def rejected(self, task, role, words, retried=False, **kw):
         """A rejected report: a boundary waits for the human, anything else goes back to the child."""
@@ -449,7 +463,7 @@ class FamilyCliTest(SignedPluginCase):
 
     def test_a_complete_plan_is_accepted(self):
         task = self.task("planner")
-        self.assertIn("accepted: planner done", self.step(task, "planner"))
+        self.assertIn("accepted: planner done", self.step(task, "planner", critic=None))
 
     def test_a_plan_without_a_section_is_rejected(self):
         for section in ("Context", "Requirements", "Out of scope", "Reuse", "Options", "Decision", "Steps", "Files", "Risks", "Checks"):
@@ -757,9 +771,9 @@ class FamilyCliTest(SignedPluginCase):
         implied = PLAN.replace("- R1 (AC1) A login button shows in the header",
                                "- R1 (AC1) A login button shows in the header\n- R2 (implied) It has an accessible name")
         implied = implied.replace(" — covers R1", " — covers R1, R2")
-        _, out = self.plan_report(implied, decision=False)
+        task, out = self.plan_report(implied, decision=False)
         self.assertIn("accepted: planner done", out)
-        self.assertIn("every (implied) requirement and the Quality list", out)
+        self.assertIn("every (implied) requirement and the Quality list", self.judge(task, "critic", "- none"))
 
     def test_a_second_criterion_needs_its_own_requirement(self):
         task = self.task()
@@ -1230,6 +1244,7 @@ class FamilyCliTest(SignedPluginCase):
         stack.write_text(stack.read_text().replace("## Commands\nnone", "## Commands\n| What | Command |\n|---|---|\n"
                                                                           "| test | `pnpm test` |"))
         self.assertIn("accepted: planner done", self.family("report", task, "planner", self.token))
+        self.judge(task, "critic", "- none")
         self.family("resume", task)
         self.family("brief", task, "coder", self.token)
         self.child(task, "coder")
@@ -1430,6 +1445,102 @@ class FamilyCliTest(SignedPluginCase):
         task = self.task("coder", "tester")
         (self.root / ".family/tasks" / task / "plan.md").write_text(PLAN)
         self.assertIn("coder on haiku", self.family("resume", task))
+
+    # the plan's critic and arbiter (module 19)
+    BLOCKING = "- C1 — blocking — the CTA red is hard-coded, not a token — Steps, `src/Header.tsx`, AC1"
+    MINOR = "- C2 — minor — Risks could name the dark theme — Risks"
+
+    def planned(self, route=("planner", "coder")):
+        task = self.task(*route)
+        self.family("brief", task, "planner", self.token)
+        (self.root / ".family/tasks" / task / "planner").mkdir(parents=True, exist_ok=True)
+        (self.root / ".family/tasks" / task / "planner" / "notes.md").write_text("my own reasons")
+        self.child(task, "planner")
+        out = self.family("report", task, "planner", self.token)
+        return task, self.root / ".family/tasks" / task, out
+
+    def answer(self, task, folder, answers, upheld="- none", ok=True):
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        (folder / "plan-answers.md").write_text(f"# Answers\n\n## Answers\n{answers}\n\n## Upheld\n{upheld}\n")
+        return self.family("report", task, "planner", self.token, ok=ok)
+
+    def test_every_plan_goes_to_a_fresh_critic_before_the_go(self):
+        task, folder, out = self.planned()
+        self.assertIn("next: critic on sonnet", out)
+        self.assertIn("spawn family:reviewer", out)
+        self.assertIn("is with its critic", self.family("brief", task, "planner", self.token, ok=False))
+        brief = self.family("brief", task, "critic", self.token)
+        self.assertIn("You are the plan's critic", brief)
+        self.assertIn(str(folder / "plan.md"), brief)
+        self.assertNotIn("notes.md", brief)  # the planner's own reasons stay with the planner
+        self.assertIn(str(folder / "plan-review.md"), brief.split("## Finish")[0])
+        out = self.judge(task, "critic", "- none")
+        self.assertIn("accepted: critic done (the plan holds)", out)
+        self.assertIn("next: ask the human. The plan is ready", out)
+        self.assertNotIn("critic's comments", out)
+
+    def test_a_critic_comment_needs_its_form_and_blocking_needs_evidence(self):
+        task, folder, _ = self.planned()
+        self.assertIn("give no evidence the arbiter can check",
+                      self.judge(task, "critic", "- C1 — blocking — the colour feels off — trust me", ok=False))
+        self.assertIn("is not `- C1 — blocking|minor",
+                      self.judge(task, "critic", "- C1 the colour", ok=False))
+        self.assertIn("never waived", self.family("report", task, "critic", self.token, "--waive", ok=False))
+
+    def test_the_planner_answers_every_comment_and_a_disputed_minor_needs_no_arbiter(self):
+        task, folder, _ = self.planned()
+        out = self.judge(task, "critic", self.BLOCKING + "\n" + self.MINOR)
+        self.assertIn("accepted: critic done (2 comment(s))", out)
+        self.assertIn("next: planner on sonnet (it answers the critic: plan-review.md)", out)
+        brief = self.family("brief", task, "planner", self.token)
+        self.assertIn("Answer the plan's critic", brief)
+        self.assertIn(str(folder / "plan-review.md"), brief)
+        self.assertIn("does not answer C2", self.answer(task, folder, "- C1 — accepted — the red is a token now", ok=False))
+        out = self.answer(task, folder, "- C1 — accepted — the red is a token now\n- C2 — disputed — no dark theme here")
+        self.assertIn("accepted: planner done", out)
+        self.assertIn("next: ask the human. The plan is ready", out)
+        self.assertIn("the critic's comments in one line each", out)
+        self.assertFalse((folder / "disputes.md").exists())
+
+    def test_a_disputed_blocking_comment_goes_to_the_arbiter_and_an_upheld_one_back_once(self):
+        task, folder, _ = self.planned()
+        self.judge(task, "critic", self.BLOCKING + "\n" + self.MINOR)
+        out = self.answer(task, folder, "- C1 — disputed — the ticket names this exact hex\n- C2 — accepted — added")
+        self.assertIn("next: arbiter on sonnet", out)
+        disputes = (folder / "disputes.md").read_text()
+        self.assertIn("## C1", disputes)
+        self.assertIn("the ticket names this exact hex", disputes)
+        self.assertNotIn("C2", disputes)
+        brief = self.family("brief", task, "arbiter", self.token)
+        self.assertIn("You are the arbiter", brief)
+        self.assertIn(str(folder / "disputes.md"), brief)
+        self.assertNotIn("plan-answers.md", brief.split("## Write")[0])
+        self.assertNotIn("plan-review.md", brief.split("## Write")[0])
+        self.assertIn("rules on no C1", self.judge(task, "arbiter", "- none", ok=False))
+        out = self.judge(task, "arbiter", "- C1 — uphold — AC1 asks for the brand red; the tokens have it")
+        self.assertIn("accepted: arbiter done (upheld C1)", out)
+        self.assertIn("next: planner on sonnet (it fixes what the arbiter upheld", out)
+        self.assertIn("Fix what the arbiter upheld", self.family("brief", task, "planner", self.token))
+        answers = "- C1 — disputed — the ticket names this exact hex\n- C2 — accepted — added"
+        self.assertIn("does not say how the plan now meets C1", self.answer(task, folder, answers, ok=False))
+        out = self.answer(task, folder, answers, upheld="- C1 — the CTA takes the brand red token")
+        self.assertIn("next: ask the human. The plan is ready", out)
+        roles_seen = [h["role"] for h in self.status(task)["history"] if h["status"] != "rejected"]
+        self.assertEqual(roles_seen, ["planner", "critic", "planner", "arbiter", "planner"])
+
+    def test_dropped_disputes_end_the_step_and_auto_mode_goes_straight_on(self):
+        task = self.task()
+        self.family("route", task, "planner", "coder", "--auto")
+        folder = self.root / ".family/tasks" / task
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        self.family("report", task, "planner", self.token)
+        self.judge(task, "critic", self.BLOCKING)
+        self.answer(task, folder, "- C1 — disputed — the ticket names this exact hex")
+        out = self.judge(task, "arbiter", "- C1 — drop — the ticket's AC1 quotes the hex itself")
+        self.assertIn("accepted: arbiter done (every dispute dropped)", out)
+        self.assertIn("next: coder on", out)
 
     # seniors and parts (modules 13 and 18)
     FILES = ("types", "a", "b", "c", "d", "e")

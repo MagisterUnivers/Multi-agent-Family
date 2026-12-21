@@ -152,7 +152,7 @@ def next_role(status: dict):
 
 MODEL_LADDER = ("haiku", "sonnet", "opus")
 BASE_MODEL = {"planner": "sonnet", "designer": "sonnet", "coder": "sonnet", "tester": "haiku",
-              "reviewer": "sonnet", "improver": "sonnet"}
+              "reviewer": "sonnet", "improver": "sonnet", "critic": "sonnet", "arbiter": "sonnet"}
 SMALL_PLAN_FILES, SMALL_PLAN_STEPS = 3, 5
 
 
@@ -389,6 +389,9 @@ def report_senior(folder: Path, status: dict, task: str, token: str, phase: str)
 def senior_label(status: dict, folder: Path) -> str:
     if tester_phase(status, folder) == "senior":
         return " (the senior tester: the project's commands once, the requirements no part cites, the seams)"
+    if plan_phase(status) in ("answer", "fix"):
+        return {"answer": " (it answers the critic: plan-review.md)",
+                "fix": " (it fixes what the arbiter upheld: arbitration.md)"}[plan_phase(status)]
     return {"split": " (the senior coder: it writes the contracts and cuts the plan into parts)",
             "integrate": " (the senior coder: it joins the merged parts)"}.get(coder_phase(status, folder), "")
 
@@ -581,6 +584,15 @@ def next_action(task: str, status: dict) -> str:
         return parts_action(task, status, folder)
     if tester_phase(status, folder) == "parts":
         return tests_action(task, status, folder)
+    judge = plan_phase(status)
+    if judge in PLAN_JUDGES:
+        model = model_for(judge, status, folder)
+        what = ("a fresh reader of the plan: it comments, it never edits" if judge == "critic" else
+                "it settles the blocking comments the planner disputes, fresh, from disputes.md")
+        again = " again: its report was rejected and its new brief says what to fix" if rejected_streak(status, judge) else ""
+        return (f"next: {judge}{again} on {model} ({what}). family brief {task} {judge} <token>, spawn family:reviewer "
+                f"with model {model} and that brief, save its answer to {folder / judge / 'report.md'}, family report "
+                f"{task} {judge} <token>.")
     waivable = status.get("waivable") or {}
     if waivable.get("role") == role:
         return (f"next: the same check rejected the {role}'s report twice ({waivable.get('reason')}); the rule likely "
@@ -652,6 +664,291 @@ def check_plan(folder: Path) -> None:
         raise Fail("plan.md has no decision")
     if not re.search(r"^\s*1\.", plan["Steps"], re.MULTILINE):
         raise Fail("plan.md has no numbered step")
+
+
+# ---------- the plan's critic and arbiter (module 19)
+
+PLAN_JUDGES = ("critic", "arbiter")  # steps inside the planner's, run by the family:reviewer agent
+DASH = r"\s+[—–-]+\s+"
+COMMENT_LINE = re.compile(r"^\s*[-*]\s*(C\d+)" + DASH + r"(blocking|minor)" + DASH + r"(.+?)" + DASH + r"(.+?)\s*$", re.I)
+ANSWER_LINE = re.compile(r"^\s*[-*]\s*(C\d+)" + DASH + r"(accepted|disputed)" + DASH + r"(.+?)\s*$", re.I)
+RULING_LINE = re.compile(r"^\s*[-*]\s*(C\d+)" + DASH + r"(uphold|drop)" + DASH + r"(.+?)\s*$", re.I)
+UPHELD_LINE = re.compile(r"^\s*[-*]\s*(C\d+)" + DASH + r"(.+?)\s*$")
+EVIDENCE = re.compile(r"`[^`]+`|\b(?:AC|R|Q|D)\d+\b|\bS-[A-Z]+-\d+\b|\b(?:" + "|".join(roles.PLAN_SECTIONS) + r")\b")
+
+
+def plan_phase(status: dict) -> str:
+    """Where the planner's step is: '' (the author), 'critic', 'answer', 'arbiter', 'fix' or 'done'."""
+    if next_role(status) != "planner":
+        return ""
+    return (status.get("plan_review") or {}).get("phase", "")
+
+
+def section_lines(path: Path, section: str) -> list:
+    if not path.is_file():
+        return []
+    body = plain(dict(sections(path.read_text())).get(section, ""))
+    return [line for line in body.splitlines() if line.strip() and line.strip().lower() not in ("- none", "none")]
+
+
+def plan_comments(folder: Path) -> dict:
+    """{C1: (severity, problem, evidence)} of plan-review.md; raises Strict on a line that does not parse."""
+    found = {}
+    for line in section_lines(folder / "plan-review.md", "Comments"):
+        match = COMMENT_LINE.match(line)
+        if not match:
+            raise Strict(f"plan-review.md comment '{line.strip()[:60]}' is not `- C1 — blocking|minor — <problem> — <evidence>`")
+        found[match.group(1).upper()] = (match.group(2).lower(), match.group(3), match.group(4))
+    return found
+
+
+def check_plan_review(folder: Path) -> dict:
+    path = folder / "plan-review.md"
+    if not path.is_file():
+        raise Strict("the critic reported done but plan-review.md does not exist")
+    try:
+        check_sections("plan-review.md", path.read_text(), roles.PLAN_REVIEW_SECTIONS)
+    except Fail as err:
+        raise Strict(str(err)) from err
+    comments = plan_comments(folder)
+    bare = [c for c, (sev, _, evidence) in comments.items() if sev == "blocking" and not EVIDENCE.search(evidence)]
+    if bare:
+        raise Strict(f"blocking comment(s) {', '.join(bare)} give no evidence the arbiter can check: a plan section, a "
+                     f"`path`, an AC, R, Q or D id, or a styleguide rule id")
+    return comments
+
+
+def plan_answers(folder: Path) -> dict:
+    found = {}
+    for line in section_lines(folder / "plan-answers.md", "Answers"):
+        match = ANSWER_LINE.match(line)
+        if not match:
+            raise Strict(f"plan-answers.md answer '{line.strip()[:60]}' is not `- C1 — accepted|disputed — <what or why>`")
+        found[match.group(1).upper()] = (match.group(2).lower(), match.group(3))
+    return found
+
+
+def check_answers(folder: Path) -> None:
+    path = folder / "plan-answers.md"
+    if not path.is_file():
+        raise Strict("the planner answered no comment: write plan-answers.md, one line per comment of plan-review.md")
+    try:
+        check_sections("plan-answers.md", path.read_text(), roles.ANSWER_SECTIONS)
+    except Fail as err:
+        raise Strict(str(err)) from err
+    missing = [c for c in plan_comments(folder) if c not in plan_answers(folder)]
+    if missing:
+        raise Strict(f"plan-answers.md does not answer {', '.join(missing)}: answer every comment, accepted or disputed")
+
+
+def disputes(folder: Path) -> list:
+    """The blocking comments the planner disputed: these go to the arbiter."""
+    comments, answers = plan_comments(folder), plan_answers(folder)
+    return [c for c, (sev, _, _) in comments.items() if sev == "blocking" and answers.get(c, ("",))[0] == "disputed"]
+
+
+def rulings(folder: Path) -> dict:
+    found = {}
+    for line in section_lines(folder / "arbitration.md", "Rulings"):
+        match = RULING_LINE.match(line)
+        if not match:
+            raise Strict(f"arbitration.md ruling '{line.strip()[:60]}' is not `- C1 — uphold|drop — <why>`")
+        found[match.group(1).upper()] = (match.group(2).lower(), match.group(3))
+    return found
+
+
+def upheld(folder: Path) -> list:
+    return [c for c, (ruling, _) in rulings(folder).items() if ruling == "uphold"]
+
+
+def write_disputes(folder: Path, ids: list) -> None:
+    comments, answers = plan_comments(folder), plan_answers(folder)
+    out = ["# Disputes", "", "Each blocking comment of the plan's critic that its author disputes. Judge each one alone.", ""]
+    for c in ids:
+        _, problem, evidence = comments[c]
+        out += [f"## {c}", f"- The critic (blocking): {problem}", f"- Its evidence: {evidence}",
+                f"- The planner (disputed): {answers[c][1]}", ""]
+    (folder / "disputes.md").write_text("\n".join(out))
+
+
+def plan_review_continues(folder: Path, status: dict) -> bool:
+    """After the planner reports done: the next step inside the planner's, or False when the step ends."""
+    info = status.setdefault("plan_review", {})
+    phase = info.get("phase", "")
+    if phase == "":
+        info["phase"] = "critic"
+        return True
+    if phase == "answer":
+        ids = disputes(folder)
+        if ids:
+            write_disputes(folder, ids)
+            info.update(phase="arbiter", disputes=ids)
+            return True
+    return False
+
+
+def plan_ready(folder: Path, status: dict) -> str:
+    argued = (" and the critic's comments in one line each, with the planner's answers and the arbiter's rulings "
+              "(plan-review.md, plan-answers.md, arbitration.md)" if section_lines(folder / "plan-review.md", "Comments")
+              else "")
+    return (f"The plan is ready in {folder / 'plan.md'}. Show the human its Decision and Out of scope in a few lines, "
+            f"every Reuse row that creates, extends or deletes something, every (implied) requirement and the Quality "
+            f"list{argued}, and wait for a go before the {next_role(status)}.")
+
+
+def end_plan_step(folder: Path, status: dict, task: str) -> None:
+    """The planner's step is over: on to the next child, after the human's go unless the task runs in auto mode."""
+    status.setdefault("plan_review", {})["phase"] = "done"
+    status["step"] += 1
+    if status["step"] >= len(status["route"]):
+        status["state"] = "finished"
+        if not is_improvement(status):
+            count_finished(task)
+        audit(folder, status, task)
+    elif not status.get("auto"):
+        wait_for_human(status, plan_ready(folder, status))
+
+
+def judge_inputs(folder: Path, role: str) -> list:
+    names = ("brief.md", "plan.md") if role == "critic" else ("brief.md", "plan.md", "disputes.md")
+    inputs = [folder / name for name in names if (folder / name).exists()]
+    if (family_dir() / "stack.md").exists():
+        inputs.append(family_dir() / "stack.md")
+    inputs += [map_file(name) for name in roles.MAPS if map_file(name).is_file()]
+    if styleguide():
+        inputs.append(styleguide())
+    return inputs
+
+
+def judge_notes(role: str, status: dict) -> str:
+    if role == "critic":
+        return (f"\n## You are the plan's critic\n\n"
+                f"- A planner wrote plan.md. You did not write it and owe it nothing. Read it against the ticket's "
+                f"acceptance criteria in brief.md (word for word), the human's decisions there, the project's maps, "
+                f"stack.md, the styleguide and the code it names. Look for: a criterion the plan misses or narrows, a "
+                f"Reuse row that creates what already exists, a step that would break the code, a Quality criterion no "
+                f"diff can show, an option that is a straw man, a file the Steps need that Files lacks.\n"
+                f"- Write `plan-review.md` from the template `{TEMPLATES / 'plan-review.md'}`: one line per comment, "
+                f"`- C1 — blocking|minor — <problem> — <evidence>`. Blocking only when the plan misses or breaks a "
+                f"criterion, a decision, a rule or the code, with evidence the arbiter can check: a plan section, a "
+                f"`path`, an AC, R, Q or D id, a styleguide rule id. Taste is not a comment. `- none` when the plan holds.\n"
+                f"- Never edit the plan. Run only the commands in `{family_dir() / 'stack.md'}` and read-only git, "
+                f"never in a write mode.\n")
+    ids = (status.get("plan_review") or {}).get("disputes") or []
+    return (f"\n## You are the arbiter\n\n"
+            f"- The plan's critic and its author disagree on {', '.join(ids)}: `disputes.md` has each comment, its "
+            f"evidence and the author's reason. Judge each one alone, by the evidence: the ticket's acceptance criteria "
+            f"and the human's decisions in brief.md, the project's rules and maps, the styleguide and the code. Not by "
+            f"who argues better: you hold no view of your own on the plan.\n"
+            f"- Write `arbitration.md` from the template `{TEMPLATES / 'arbitration.md'}`: `- C1 — uphold|drop — <why, "
+            f"with the evidence you checked>`, one line per dispute. Uphold: the planner must fix it. Drop: the plan "
+            f"stays.\n"
+            f"- Never edit the plan. Run only read-only git.\n")
+
+
+def brief_judge(folder: Path, status: dict, task: str, token: str, role: str) -> int:
+    if status.get("state") not in ("briefed", "running") or plan_phase(status) != role:
+        raise Fail(f"No {role} is expected for {task} now. {next_action(task, status)}")
+    status["state"] = "running"
+    save(folder, status)
+    inputs = judge_inputs(folder, role)
+    out = "plan-review.md" if role == "critic" else "arbitration.md"
+    trace.set_current(root(), task, "reviewer")
+    brief = fill(
+        "child-brief.md", role=role, task=task, round=status.get("round", 0), token=token, folder=folder,
+        memory=family_dir() / "roles" / "reviewer" / "MEMORY.md", inputs="\n".join(f"- `{p}`" for p in inputs),
+        outputs=f"`{folder / out}`", drafts=folder / "reviewer", statuses=" | ".join(roles.STATUSES),
+        role_notes=judge_notes(role, status) + retry_note(status, role),
+    )
+    trace.add(root(), "brief", task=task, role=role, chars=len(brief), inputs=[p.name for p in inputs])
+    trace.save_text(root(), task, "briefs", role, brief, token)
+    print(brief, end="")
+    return 0
+
+
+def report_judge(folder: Path, status: dict, task: str, token: str, role: str) -> int:
+    if status.get("state") != "running" or plan_phase(status) != role:
+        raise Fail(f"No report from the {role} is expected for {task} now. {next_action(task, status)}")
+    entry = {"role": role, "round": status.get("round", 0), "at": now()}
+    saved = folder / role / "report.md"
+    if saved.is_file():
+        trace.save_text(root(), task, "reports", role, saved.read_text(errors="replace"), token)
+    try:
+        if not saved.is_file():
+            raise Strict(f"no report at {saved}: save the child's final answer there first")
+        fields = parse_report(saved.read_text())
+        if fields["token"] != token:
+            raise Hard("the report does not carry this run's session token")
+        if fields["status"] not in roles.STATUSES:
+            raise Strict(f"'{fields['status']}' is not a status the {role} can report ({' | '.join(roles.STATUSES)})")
+        if fields["status"] == "done" and role == "critic":
+            check_plan_review(folder)
+        elif fields["status"] == "done":
+            ids = (status.get("plan_review") or {}).get("disputes") or []
+            missing = [c for c in ids if c not in rulings(folder)]
+            if missing:
+                raise Strict(f"arbitration.md rules on no {', '.join(missing)}: one ruling per dispute")
+    except Fail as err:
+        inbox.add("rejected-report", str(err), project=root().name, task=task, role=role)
+        trace.add(root(), "report", task=task, role=role, result="rejected", reason=str(err)[:300])
+        entry.update(status="rejected", reason=str(err), check=rejection_check(role, err))
+        status["history"].append(entry)
+        after_rejection(status, task, role, err)
+        save(folder, status)
+        print(f"rejected: {err}")
+        print(next_action(task, status))
+        return 1
+    verdict = fields["status"]
+    trace.add(root(), "report", task=task, role=role, result=verdict)
+    entry.update(status=verdict, summary=" ".join(fields["summary"].split())[:300])
+    status["history"].append(entry)
+    info = status["plan_review"]
+    if verdict != "done":
+        inbox.add(verdict, fields["summary"], project=root().name, task=task, role=role)
+        wait_for_human(status, f"The {role} reported {verdict}: {fields['summary'][:300]}")
+        said = verdict
+    elif role == "critic" and plan_comments(folder):
+        info["phase"] = "answer"
+        said = f"done ({len(plan_comments(folder))} comment(s))"
+    elif role == "arbiter" and upheld(folder):
+        info.update(phase="fix", upheld=upheld(folder))
+        said = f"done (upheld {', '.join(upheld(folder))})"
+    else:
+        end_plan_step(folder, status, task)
+        said = "done (the plan holds)" if role == "critic" else "done (every dispute dropped)"
+    save(folder, status)
+    print(f"accepted: {role} {said}")
+    print(next_action(task, status))
+    return 0
+
+
+def check_plan_phase(folder: Path, status: dict) -> None:
+    """The planner's answers to the critic, and its fixes of what the arbiter upheld."""
+    phase = plan_phase(status)
+    if phase == "answer":
+        check_answers(folder)
+    elif phase == "fix":
+        done = {m.group(1).upper() for m in map(UPHELD_LINE.match, section_lines(folder / "plan-answers.md", "Upheld")) if m}
+        missing = [c for c in (status.get("plan_review") or {}).get("upheld") or [] if c not in done]
+        if missing:
+            raise Strict(f"plan-answers.md's Upheld does not say how the plan now meets {', '.join(missing)}")
+
+
+def judge_notes_for_planner(status: dict) -> str:
+    phase = plan_phase(status)
+    if phase == "answer":
+        return (f"\n## Answer the plan's critic\n\n"
+                f"- A fresh critic read your plan: `plan-review.md`. For each comment, fix it in plan.md and answer "
+                f"`accepted`, or answer `disputed` with why. A blocking comment you dispute goes to a fresh arbiter, who "
+                f"sees the plan, the comment, its evidence and your reason, nothing else.\n"
+                f"- Write `plan-answers.md` from the template `{TEMPLATES / 'plan-answers.md'}`: one line per comment, "
+                f"`- C1 — accepted|disputed — <what you changed, or why not>`. Change nothing the comments do not ask for.\n")
+    if phase == "fix":
+        ids = (status.get("plan_review") or {}).get("upheld") or []
+        return (f"\n## Fix what the arbiter upheld\n\n"
+                f"- The arbiter upheld {', '.join(ids)} (`arbitration.md`): fix each in plan.md, and nothing else.\n"
+                f"- Under `## Upheld` in `plan-answers.md`, one line each: `- C1 — <how the plan now meets it>`.\n")
+    return ""
 
 
 # ---------- the planner's scope (module 15): never waived
@@ -1214,6 +1511,10 @@ def cmd_brief(args) -> int:
     task, role, token = args
     require_gate(token)
     folder, status = load(task)
+    if role in PLAN_JUDGES:
+        return brief_judge(folder, status, task, token, role)
+    if role == "planner" and plan_phase(status) in PLAN_JUDGES:
+        raise Fail(f"The plan of {task} is with its {plan_phase(status)}. {next_action(task, status)}")
     if part is not None:
         if role == "tester":
             return brief_test_part(folder, status, task, token, part)
@@ -1250,6 +1551,10 @@ def cmd_brief(args) -> int:
     outputs = [f"`{folder / out}`" for out in roles.OUTPUTS[role]]
     if role == "coder":
         outputs = [f"`{folder / CODER_OUTPUT[coder_phase(status, folder)]}`"]
+    if role == "planner":
+        outputs = [f"`{folder / 'plan.md'}`"] + ([f"`{folder / 'plan-answers.md'}`"] if plan_phase(status) else [])
+        inputs += [folder / name for name in ("plan-review.md", "arbitration.md")
+                   if plan_phase(status) and (folder / name).exists()]
     trace.set_current(root(), task, role)
     if role == "planner":
         outputs.append(f"`{family_dir() / 'stack.md'}` (the project's stack, shared by every task)")
@@ -1261,7 +1566,9 @@ def cmd_brief(args) -> int:
         "child-brief.md", role=role, task=task, round=status.get("round", 0), token=token,
         folder=folder, memory=memory, inputs="\n".join(f"- `{p}`" for p in inputs),
         outputs=", ".join(outputs), drafts=folder / role,
-        statuses=" | ".join(roles.statuses(role)), role_notes=role_notes(role, status) + retry_note(status, role),
+        statuses=" | ".join(roles.statuses(role)),
+        role_notes=role_notes(role, status) + (judge_notes_for_planner(status) if role == "planner" else "")
+        + retry_note(status, role),
     )
     trace.add(root(), "brief", task=task, role=role, round=status.get("round", 0), chars=len(brief),
               inputs=[p.name for p in inputs])
@@ -1728,6 +2035,12 @@ def cmd_report(args) -> int:
     task, role, token = args
     require_gate(token)
     folder, status = load(task)
+    # Before the next_role guard: while the critic and arbiter judge the plan, next_role is still the planner,
+    # so the guard refused every judge's report (docs/incidents/MODULE-19.md, 2026-12-21).
+    if role in PLAN_JUDGES:
+        if waive:
+            raise Fail(f"The {role}'s checks are never waived.")
+        return report_judge(folder, status, task, token, role)
     if part is not None:
         if role == "tester":
             if worktree:
@@ -1755,6 +2068,8 @@ def cmd_report(args) -> int:
         report = check_report(folder, role, token, status.get("baseline"), waivable.get("check", "") if waive else "")
         if senior_tester:
             check_juniors_stand(folder, status)
+        if role == "planner" and report["status"] == "done":
+            check_plan_phase(folder, status)
     except Fail as err:
         inbox.add("rejected-report", str(err), project=root().name, task=task, role=role)
         trace.add(root(), "report", task=task, role=role, result="rejected", reason=str(err)[:300])
@@ -1786,6 +2101,10 @@ def cmd_report(args) -> int:
     elif verdict in ("blocked", "needs-human"):
         inbox.add(verdict, report["summary"], project=root().name, task=task, role=role)
         wait_for_human(status, f"The {role} reported {verdict}: {report['summary'][:300]}")
+    elif role == "planner" and verdict == "done" and plan_review_continues(folder, status):
+        pass  # the critic, then the arbiter of what the planner disputes (module 19)
+    elif role == "planner" and verdict == "done":
+        end_plan_step(folder, status, task)
     elif verdict in roles.VERDICTS.get(role, ()) and "coder" in route:
         if status.get("round", 0) >= MAX_ROUNDS:
             inbox.add("fix-loop-limit", f"{role} still reported '{verdict}' after {MAX_ROUNDS} fix rounds: "
@@ -1809,11 +2128,6 @@ def cmd_report(args) -> int:
             if not is_improvement(status):
                 count_finished(task)
             audit(folder, status, task)
-        elif role == "planner" and not status.get("auto"):
-            wait_for_human(status, f"The plan is ready in {folder / 'plan.md'}. Show the human its Decision and "
-                                   f"Out of scope in a few lines, every Reuse row that creates, extends or deletes "
-                                   f"something, every (implied) requirement and the Quality list, and wait for a go "
-                                   f"before the {next_role(status)}.")
     save(folder, status)
     print(f"accepted: {role} {verdict}" + (f" (waived: {report['waived']})" if report.get("waived") else ""))
     if trace.enabled(root()):
