@@ -67,9 +67,3 @@
 <!-- The family's own criteria for this task, beyond the ticket's: what it must keep by the styleguide, the project's rules,
      the Reuse table and the maps. One per line. The coder keeps them, the reviewer judges them; never the tester. -->
 - Q1 <e.g. the colour comes from a design token, nothing hard-coded>
-
-## Parts
-<!-- Only for a big plan whose pieces share no file and do not wait for each other; delete the section otherwise.
-     Each part is built by its own coder at the same time. -->
-- Part 1: <what> — steps 1, 2 — files: `<path>`, `<path>`, `<path>`
-- Part 2: <what> — steps 3, 4 — files: `<path>`, `<path>`, `<path>`

@@ -1431,24 +1431,39 @@ class FamilyCliTest(SignedPluginCase):
         (self.root / ".family/tasks" / task / "plan.md").write_text(PLAN)
         self.assertIn("coder on haiku", self.family("resume", task))
 
-    def split_plan(self, parts):
-        files = "".join(f"| `src/{n}.ts` | new | 1 |\n" for n in "abcd")
-        return PLAN.replace("| `src/Header.tsx` | edit | 1 |\n", files) + "\n## Parts\n" + parts
+    # seniors and parts (modules 13 and 18)
+    FILES = ("types", "a", "b", "c", "d", "e")
+    PARTS = "- Part 1 (R1): the left side — files: `src/a.ts`, `src/b.ts`\n- Part 2: the right side — files: `src/c.ts`, `src/d.ts`, `src/e.ts`\n"
+    CONTRACTS = "- `src/types.ts` — the Side type both parts use\n"
 
-    PARTS = "- Part 1: the left side — files: `src/a.ts`, `src/b.ts`\n- Part 2: the right side — files: `src/c.ts`, `src/d.ts`\n"
+    def big_plan(self):
+        files = "".join(f"| `src/{n}.ts` | new | 1 |\n" for n in self.FILES)
+        return PLAN.replace("| `src/Header.tsx` | edit | 1 |\n", files)
 
-    def test_a_plan_with_overlapping_or_unplanned_parts_is_rejected(self):
-        self.plan_rejected("src/b.ts is in Part 1 and Part 2", plan=self.split_plan(
-            "- Part 1: x — files: `src/a.ts`, `src/b.ts`\n- Part 2: y — files: `src/b.ts`, `src/c.ts`\n"))
-        self.plan_rejected("two or more parts", plan=self.split_plan("- Part 1: x — files: `src/a.ts`\n"))
-        self.plan_rejected("not in the plan's Files", plan=self.split_plan(
-            "- Part 1: x — files: `src/a.ts`\n- Part 2: y — files: `src/z.ts`\n"))
-
-    def split_task(self):
+    def split_task(self, dirty=False):
         self.commit()
         task = self.task("coder", "tester")
         folder = self.root / ".family/tasks" / task
-        (folder / "plan.md").write_text(self.split_plan(self.PARTS))
+        (folder / "plan.md").write_text(self.big_plan())
+        if dirty:
+            (self.root / "notes.txt").write_text("work in progress")
+        return task, folder
+
+    def senior(self, task, folder, parts=None, contracts=None, writes=("types.ts",), ok=True):
+        """The senior coder's split: its contract files, split.md and its report."""
+        for name in writes:
+            (self.root / "src").mkdir(exist_ok=True)
+            (self.root / "src" / name).write_text(f"export type {name.split('.')[0].title()} = string\n")
+        (folder / "split.md").write_text(f"# Split\n\n## Contracts\n{self.CONTRACTS if contracts is None else contracts}\n"
+                                         f"## Parts\n{self.PARTS if parts is None else parts}")
+        (folder / "coder").mkdir(exist_ok=True)
+        (folder / "coder" / "report.md").write_text(f"status: done\ntoken: {self.token}\nfiles: split.md\n---\nsplit\n")
+        return self.family("report", task, "coder", self.token, ok=ok)
+
+    def split(self, dirty=False):
+        task, folder = self.split_task(dirty)
+        self.family("brief", task, "coder", self.token, *(["--dirty-ok"] if dirty else []))
+        self.senior(task, folder)
         return task, folder
 
     def part(self, task, folder, n, files, cwd, status="done"):
@@ -1465,40 +1480,103 @@ class FamilyCliTest(SignedPluginCase):
         subprocess.run(["git", "-C", str(self.root), "worktree", "add", "-q", "-b", name, str(path)], check=True)
         return path
 
-    def test_parts_run_in_parallel_worktrees_and_merge_into_the_main_copy(self):
-        task, folder = self.split_task()
-        out = self.family("resume", task)
-        self.assertIn("coder in 2 parts on haiku, in parallel", out)
-        self.assertIn("isolation worktree", out)
-        self.assertIn("split into parts", self.family("brief", task, "coder", self.token, ok=False))
-        brief = self.family("brief", task, "coder", self.token, "--part", "1")
-        self.assertIn("You build **Part 1**", brief)
-        self.assertIn("changes-1.md", brief)
-        self.assertIn("Do not run the project's commands", brief)
-        self.family("brief", task, "coder", self.token, "--part", "2")
+    def build_in_parallel(self, task, folder):
+        for n in (1, 2):
+            self.family("brief", task, "coder", self.token, "--part", str(n))
         one, two = self.worktree("part-1"), self.worktree("part-2")
         self.part(task, folder, 1, ["a.ts", "b.ts"], one)
-        self.part(task, folder, 2, ["c.ts", "d.ts"], two)
-        self.assertIn("--worktree", self.family("report", task, "coder", self.token, "--part", "1", ok=False))
-        out = self.family("report", task, "coder", self.token, "--part", "1", "--worktree", str(one))
-        self.assertIn("accepted: coder part 1 done (2 file(s))", out)
-        self.assertIn("Parts in: 1", out)
-        out = self.family("report", task, "coder", self.token, "--part", "2", "--worktree", str(two))
-        self.assertIn("merged: 2 parts, 4 file(s)", out)
-        self.assertIn("tester on haiku", out)
-        for name in "abcd":
+        self.part(task, folder, 2, ["c.ts", "d.ts", "e.ts"], two)
+        self.family("report", task, "coder", self.token, "--part", "1", "--worktree", str(one))
+        return self.family("report", task, "coder", self.token, "--part", "2", "--worktree", str(two))
+
+    def integrate(self, task, folder, fixed="- none", writes=(), ok=True):
+        self.family("brief", task, "coder", self.token)
+        for name in writes:
+            (self.root / name).write_text("// the seam\n")
+        (folder / "integration.md").write_text(f"# Integration\n\n## Seams checked\n- imports — read\n\n## Fixed\n{fixed}\n\n"
+                                               f"## Left for the tester\n- the whole header\n")
+        (folder / "coder" / "report.md").write_text(f"status: done\ntoken: {self.token}\nfiles: integration.md\n---\njoined\n")
+        return self.family("report", task, "coder", self.token, ok=ok)
+
+    def test_a_small_plan_has_no_senior(self):
+        task = self.task("coder", "tester")
+        (self.root / ".family/tasks" / task / "plan.md").write_text(PLAN)
+        self.assertNotIn("senior", self.family("resume", task))
+
+    def test_a_big_plan_starts_with_the_senior_coder(self):
+        task, folder = self.split_task()
+        self.assertIn("coder on sonnet (the senior coder: it writes the contracts", self.family("resume", task))
+        brief = self.family("brief", task, "coder", self.token)
+        self.assertIn("You are the senior coder: cut the plan", brief)
+        self.assertIn(str(folder / "split.md"), brief.split("## Finish")[0])
+        self.assertNotIn("Write `changes.md`", brief)
+        out = self.senior(task, folder)
+        self.assertIn("accepted: coder split done (2 parts, 1 contract(s))", out)
+        self.assertIn("coder in 2 parts on haiku, in parallel", out)
+        self.assertEqual(self.status(task)["parts"]["contracts"], ["src/types.ts"])
+
+    def test_a_bad_split_is_rejected_and_never_waived(self):
+        task, folder = self.split_task()
+        self.family("brief", task, "coder", self.token)
+        cases = {
+            "which split.md's Contracts does not name": dict(writes=("types.ts", "a.ts")),
+            "src/b.ts is in Part 1 and Part 2": dict(parts=self.PARTS.replace("`src/c.ts`", "`src/b.ts`, `src/c.ts`")),
+            "names src/z.ts, which is not in the plan's Files": dict(parts=self.PARTS.replace("`src/e.ts`", "`src/e.ts`, `src/z.ts`")),
+            "no part builds src/e.ts": dict(parts=self.PARTS.replace(", `src/e.ts`", "")),
+            "cites R9, which plan.md's Requirements do not have": dict(parts=self.PARTS.replace("(R1)", "(R1, R9)")),
+            "which is a contract": dict(parts=self.PARTS.replace("`src/a.ts`", "`src/a.ts`, `src/types.ts`")),
+            "cuts no part, so there is no contract": dict(parts="none — the pieces wait for each other\n"),
+            "two or more parts": dict(parts="- Part 1 (R1): all — files: `src/a.ts`, `src/b.ts`, `src/c.ts`, `src/d.ts`, `src/e.ts`\n"),
+        }
+        for words, kw in cases.items():
+            with self.subTest(words=words):
+                for name in ("a.ts", "types.ts"):
+                    (self.root / "src" / name).unlink(missing_ok=True)
+                self.assertIn(words, self.senior(task, folder, ok=False, **kw))
+                if self.status(task)["state"] == "waiting-human":
+                    self.family("resume", task)
+        self.assertIn("never waived", self.family("report", task, "coder", self.token, "--waive", ok=False))
+
+    def test_a_plan_that_does_not_cut_goes_to_one_coder(self):
+        task, folder = self.split_task()
+        self.family("brief", task, "coder", self.token)
+        out = self.senior(task, folder, parts="none — every step needs the one before\n", contracts="none\n", writes=())
+        self.assertIn("the plan does not cut: one coder builds it", out)
+        self.assertIn("next: coder on sonnet (family brief", out)
+        brief = self.family("brief", task, "coder", self.token)
+        self.assertIn("## For the coder", brief)
+        self.assertIn(str(folder / "changes.md"), brief.split("## Finish")[0])
+
+    def test_juniors_build_against_the_contracts_and_the_senior_joins_them(self):
+        task, folder = self.split()
+        self.assertIn("split into parts", self.family("brief", task, "coder", self.token, ok=False))
+        brief = self.family("brief", task, "coder", self.token, "--part", "1")
+        self.assertIn("You build **Part 1** of the 2 parts the senior coder cut", brief)
+        self.assertIn("It serves R1", brief)
+        self.assertIn(f"`{self.root / 'src/types.ts'}`", brief)
+        self.assertIn("they are not in your worktree", brief)
+        self.assertIn("Do not run the project's commands", brief)
+        out = self.build_in_parallel(task, folder)
+        self.assertIn("merged: 2 parts, 5 file(s)", out)
+        self.assertIn("coder on sonnet (the senior coder: it joins the merged parts)", out)
+        for name in "abcde":
             self.assertTrue((self.root / "src" / f"{name}.ts").is_file())
-        self.assertFalse(one.exists() or two.exists())
-        branches = subprocess.run(["git", "-C", str(self.root), "branch"], capture_output=True, text=True).stdout
-        self.assertNotIn("part-1", branches)
-        changes = (folder / "changes.md").read_text()
-        self.assertIn("Built in 2 parts", changes)
-        self.assertIn("`src/a.ts`", changes)
-        self.assertIn("`src/d.ts`", changes)
-        self.assertEqual(self.status(task)["parts"]["merged"], True)
+        self.assertIn("Built in 2 parts", (folder / "changes.md").read_text())
+        brief = self.family("brief", task, "coder", self.token)
+        self.assertIn("You are the senior coder: join the parts", brief)
+        self.assertIn("integration.md's Fixed does not name src/a.ts",
+                      self.integrate(task, folder, writes=("src/a.ts",), ok=False))
+        self.assertIn("outside the plan's Files", self.integrate(task, folder, fixed="- `src/a.ts` — one import",
+                                                                  writes=("README.md",), ok=False))
+        (self.root / "README.md").unlink()
+        out = self.integrate(task, folder, fixed="- `src/a.ts` — the import of Side")
+        self.assertIn("accepted: coder integrate done (integrated, 1 seam fix(es))", out)
+        self.assertIn("junior testers on haiku", out)
+        roles_seen = [(h["role"], h.get("phase")) for h in self.status(task)["history"] if h["status"] != "rejected"]
+        self.assertEqual(roles_seen, [("coder", "split"), ("coder", None), ("coder", "integrate")])
 
     def test_a_part_that_leaves_its_files_stops_the_run_before_the_merge(self):
-        task, folder = self.split_task()
+        task, folder = self.split()
         self.family("brief", task, "coder", self.token, "--part", "1")
         one = self.worktree("part-1")
         self.part(task, folder, 1, ["a.ts", "c.ts"], one)
@@ -1510,37 +1588,74 @@ class FamilyCliTest(SignedPluginCase):
         self.assertIn("coder in 2 parts on sonnet", self.family("resume", task))  # the retried part moves up
 
     def test_a_worktree_of_another_repo_is_refused(self):
-        task, folder = self.split_task()
+        task, folder = self.split()
         self.family("brief", task, "coder", self.token, "--part", "1")
         other = self.project("other")
         self.part(task, folder, 1, ["a.ts", "b.ts"], other)
         out = self.family("report", task, "coder", self.token, "--part", "1", "--worktree", str(other), ok=False)
         self.assertIn("is not a worktree of this project", out)
 
-    def test_parts_run_one_after_another_on_uncommitted_changes(self):
-        task, folder = self.split_task()
-        (self.root / "notes.txt").write_text("work in progress")
-        self.assertIn("--dirty-ok", self.family("brief", task, "coder", self.token, "--part", "1", ok=False))
-        brief = self.family("brief", task, "coder", self.token, "--part", "1", "--dirty-ok")
+    def test_parts_run_one_after_another_on_uncommitted_changes_and_never_change_a_contract(self):
+        task, folder = self.split(dirty=True)
         self.assertIn("one part after another", self.family("resume", task))
+        brief = self.family("brief", task, "coder", self.token, "--part", "1")
         self.assertIn("never touch their files", brief)
+        self.assertNotIn("not in your worktree", brief)
         self.assertIn("Part 1 comes first", self.family("brief", task, "coder", self.token, "--part", "2", ok=False))
         self.part(task, folder, 1, ["a.ts", "b.ts"], self.root)
         out = self.family("report", task, "coder", self.token, "--part", "1")
         self.assertIn("coder part 2 on haiku", out)
         self.family("brief", task, "coder", self.token, "--part", "2")
-        self.part(task, folder, 2, ["c.ts", "d.ts"], self.root)
-        out = self.family("report", task, "coder", self.token, "--part", "2")
-        self.assertIn("merged: 2 parts, 4 file(s)", out)  # notes.txt was there before: not the parts'
+        self.part(task, folder, 2, ["c.ts", "d.ts", "e.ts"], self.root)
+        (self.root / "src" / "types.ts").write_text("export type Side = number\n")
+        out = self.family("report", task, "coder", self.token, "--part", "2", ok=False)
+        self.assertIn("part 2 changed the contract src/types.ts", out)
+        self.assertNotIn("merged", out)
 
     def test_a_blocked_part_waits_for_the_human_and_merges_nothing(self):
-        task, folder = self.split_task()
+        task, folder = self.split()
         self.family("brief", task, "coder", self.token, "--part", "1")
         one = self.worktree("part-1")
         self.part(task, folder, 1, [], one, status="blocked")
         out = self.family("report", task, "coder", self.token, "--part", "1", "--worktree", str(one))
         self.assertIn("accepted: coder part 1 blocked", out)
         self.assertEqual(self.status(task)["state"], "waiting-human")
+
+    def junior_test(self, folder, n, verdict="pass", result="pass"):
+        (folder / f"test-report-{n}.md").write_text(
+            f"# Test report, Part {n}\n\n## Requirements\n- R1 — {result} — read src/a.ts\n\n## Failures\n"
+            + ("- `src/a.ts:1` the side is wrong\n" if verdict == "fail" else "- none\n") + f"\n## Verdict\n{verdict}\n")
+        (folder / "tester").mkdir(exist_ok=True)
+        (folder / "tester" / f"report-{n}.md").write_text(
+            f"status: {'fail' if verdict == 'fail' else 'done'}\ntoken: {self.token}\nfiles: test-report-{n}.md\n---\npart {n}\n")
+
+    def test_junior_testers_prove_their_parts_and_a_junior_failure_stands(self):
+        task, folder = self.split()
+        self.build_in_parallel(task, folder)
+        self.integrate(task, folder)
+        self.assertIn("tested by junior testers first", self.family("brief", task, "tester", self.token, ok=False))
+        self.assertIn("not a part waiting for its junior tester",
+                      self.family("brief", task, "tester", self.token, "--part", "2", ok=False))  # part 2 cites nothing
+        brief = self.family("brief", task, "tester", self.token, "--part", "1")
+        self.assertIn("Prove these requirements of the plan, and nothing else: R1", brief)
+        self.assertIn("Do not run the project's commands", brief)
+        self.assertIn(str(folder / "test-report-1.md"), brief.split("## Finish")[0])
+        self.junior_test(folder, 1, verdict="fail", result="fail")
+        out = self.family("report", task, "tester", self.token, "--part", "1")
+        self.assertIn("accepted: tester part 1 fail (R1)", out)
+        self.assertIn("tester on sonnet (the senior tester", out)
+        brief = self.family("brief", task, "tester", self.token)
+        self.assertIn("You are the senior tester", brief)
+        self.assertIn(str(folder / "test-report-1.md"), brief)
+        self.child(task, "tester")
+        self.assertIn("does not fail R1, which a junior tester failed", self.family("report", task, "tester", self.token, ok=False))
+        self.child(task, "tester", status="fail")
+        (folder / "test-report.md").write_text(test_report("fail", requirements="- R1 — fail — the side\n- AC1 — fail — the side",
+                                                           failures="- `src/a.ts:1` the side is wrong"))
+        out = self.family("report", task, "tester", self.token)
+        self.assertIn("accepted: tester fail", out)
+        self.assertIn("next: coder on", out)
+        self.assertNotIn("senior", out)  # a fix round is one coder, then one tester
 
     # recovery (module 14)
     BAD_CHANGES = CHANGES.replace("`src/Header.tsx`", "the header")

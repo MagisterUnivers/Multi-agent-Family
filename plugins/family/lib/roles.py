@@ -19,7 +19,7 @@ FAMILY = ".family"
 OUTPUTS = {
     "planner": ("plan.md",),
     "designer": ("design/",),
-    "coder": ("changes.md",),
+    "coder": ("changes.md", "split.md", "integration.md"),  # the senior coder's split and integration (module 18)
     "tester": ("test-report.md",),
     "reviewer": ("review.md",),
     "improver": ("proposal.md",),
@@ -37,8 +37,8 @@ MAIN_OUTPUT = {
 INPUTS = {
     "planner": ("brief.md",),
     "designer": ("brief.md", "plan.md"),
-    "coder": ("brief.md", "plan.md", "design/"),
-    "tester": ("brief.md", "plan.md", "design/", "changes.md"),
+    "coder": ("brief.md", "plan.md", "design/", "split.md"),
+    "tester": ("brief.md", "plan.md", "design/", "changes.md", "split.md", "integration.md"),
     "reviewer": ("brief.md", "plan.md", "test-report.md"),  # not changes.md: the reviewer judges the code, not its reasons
     "improver": ("brief.md", "inbox.md", "traces.md"),
 }
@@ -69,6 +69,10 @@ STACK_CONFIGS = tuple(f"{tool}.config.{ext}" for tool in ("next", "nuxt", "vite"
 CHANGES_SECTIONS = ("Steps", "Deviations", "Commands", "For the tester")
 # Sections the tester's test-report.md must have, in this order.
 TEST_SECTIONS = ("Commands", "Requirements", "In the browser", "Failures", "Verdict")
+# The senior coder's split.md and integration.md, and a junior tester's test-report-<n>.md (module 18).
+SPLIT_SECTIONS = ("Contracts", "Parts")
+INTEGRATION_SECTIONS = ("Seams checked", "Fixed", "Left for the tester")
+TEST_PART_SECTIONS = ("Requirements", "Failures", "Verdict")
 # Sections of the reviewer's review.md, and the severities of a finding (only nits allow an approve).
 REVIEW_SECTIONS = ("Findings", "Quality", "Checked and clean", "Verdict")
 SEVERITIES = ("bug", "rule", "perf", "leftover", "docs", "scope", "nit")
@@ -154,6 +158,8 @@ def _in_task(role: str, parts: tuple) -> bool:
         return True
     if role == "coder" and len(parts) == 1 and re.fullmatch(r"changes-\d+\.md", parts[0]):
         return True  # a part's changes (module 13)
+    if role == "tester" and len(parts) == 1 and re.fullmatch(r"test-report-\d+\.md", parts[0]):
+        return True  # a junior tester's part (module 18)
     for out in OUTPUTS[role]:
         if out.endswith("/"):
             if len(parts) > 1 and parts[0] == out[:-1]:

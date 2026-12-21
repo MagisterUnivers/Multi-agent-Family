@@ -64,6 +64,7 @@ Mom creates these files in the target project from the templates in `plugins/fam
 | 15 ✓ | **Planner context** | the planner reads the repository's rules, the styleguide, the design system and the content layer before it plans; maps in `.family/project/` say where they live; a Reuse table in every plan; the human decides every shared change (a token, a shared component, the CMS schema, a dependency) through the planner's questions | [15-planner-context](docs/modules/15-planner-context.md) |
 | 16 ✓ | **Acceptance** | the ticket's acceptance criteria reach the brief word for word; every requirement cites them and every one is covered; a Quality list of the family's own criteria per task, judged by the reviewer, never blocking the tester | [16-acceptance](docs/modules/16-acceptance.md) |
 | 17 ✓ | **Flow audit** | the trace against the children's reports at the end of every task, and the human's own fixes at `done`: inbox notes for runs that passed every check but went wrong | [17-flow-audit](docs/modules/17-flow-audit.md) |
+| 18 ✓ | **Seniors** | a senior coder writes the contracts, cuts a big plan and joins the parts; junior coders and testers on Haiku work the parts; a senior tester runs the commands once | [18-seniors](docs/modules/18-seniors.md) |
 
 **v0 (2026-12-14):** every module is built and unit-tested; the live checks run on real tasks ([the list](docs/modules/08-release.md#live-checks-on-real-data)).
 
