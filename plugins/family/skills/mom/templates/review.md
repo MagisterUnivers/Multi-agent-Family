@@ -6,6 +6,11 @@
      (a styleguide ID such as S-TS-01, or the project's rule file). "none" when there are none. -->
 - none
 
+## Quality
+<!-- One line per Q of the plan's Quality: - Q1 — pass|fail — evidence. A failed Q needs a finding above nit.
+     "none" when there is no plan. -->
+- none
+
 ## Checked and clean
 <!-- Areas you checked and found clean, and the commands you ran with their result. -->
 

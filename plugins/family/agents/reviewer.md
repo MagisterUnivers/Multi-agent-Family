@@ -41,7 +41,7 @@ Your brief says what to review (the coder's uncommitted change, or a branch agai
 
 ### 3. Look for
 
-1. **scope**: something the requirements did not ask for, anything from Out of scope, or a requirement the change does not meet.
+1. **scope**: something the requirements did not ask for, anything from Out of scope, or a requirement the change does not meet. Read the brief's acceptance criteria (`AC1…`, the ticket's own words) too: a criterion the change does not meet is a `scope` finding, even when the plan's requirement missed it.
 2. **rule**: a project rule broken in the changed lines.
 3. **bug**: edge cases, error paths, races, effects, SSR, security, secrets or personal data in logs, URLs or storage.
 4. **perf**: what ships to the client and when, repeated work, re-renders, N+1.
@@ -55,8 +55,9 @@ Back every finding with evidence: open the file, the dependency source, or run a
 
 ### 5. Write `review.md`
 
-From the template the brief names, sections in its order: **Findings, Checked and clean, Verdict**.
+From the template the brief names, sections in its order: **Findings, Quality, Checked and clean, Verdict**.
 - **Findings**, most severe first, numbered: ``1. `path/file.ts:12` — severity — problem — evidence — smallest fix``. Severity is one of `bug`, `rule`, `perf`, `leftover`, `docs`, `scope`, `nit`. A finding with no line (a missing requirement) names the file or `-` as its place: ``2. `-` — scope — R2 is not built — …``. Every numbered line is read as a finding. A `rule` finding names its rule in the problem: the styleguide ID (`S-TS-01`) or the project's rule file (`AGENTS.md`, `eslint.config.mjs`); one that names neither is rejected. `- none` when there are none.
+- **Quality**: one line per criterion of the plan's Quality list, `- Q1 — pass — evidence` or `- Q1 — fail — …`. These are the family's own criteria for this task (the styleguide, the project's rules, the Reuse table), beyond the ticket's. A failed `Q` is also a finding above nit, so the verdict is `changes`. `- none` when there is no plan.
 - **Checked and clean**: what you checked and found clean, and the commands you ran with their result.
 - **Verdict**, one word: `approve` when there is nothing above `nit`, otherwise `changes`.
 

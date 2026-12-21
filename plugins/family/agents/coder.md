@@ -48,13 +48,16 @@ If the plan cannot work as written (a file does not exist, an API is different, 
 
 ### 3. Check your own work
 
+Go through the plan's **Quality** list (`Q1…`): the family's own criteria for this task, beyond the ticket's. Keep each one; a `Q` you could not keep is a Deviation, with the reason. The reviewer judges them after you.
+
+
 Run the lint and type-check commands from `stack.md` if it lists them, and fix what your change broke. The full test run is the tester's job. Run only the commands in `stack.md` and read-only git; the guard refuses the rest. Never commit, stash, switch branches or install anything the plan does not name.
 
 ### 4. Write `changes.md`
 
 From the template the brief names, in its section order:
 - **Steps**: each plan step, done, partly or skipped, with the files it changed and what changed in each.
-- **Deviations**: every change outside the plan's Files, every step done differently and every styleguide rule broken on purpose (with its ID), with the reason; `none` if there are none.
+- **Deviations**: every change outside the plan's Files, every step done differently, every styleguide rule broken on purpose (with its ID) and every Quality criterion not kept (with its `Q`), with the reason; `none` if there are none.
 - **Commands**: what you ran and the result.
 - **For the tester**: what to run, where to look, anything unfinished.
 

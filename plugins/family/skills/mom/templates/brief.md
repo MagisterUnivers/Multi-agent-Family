@@ -6,9 +6,11 @@ Task `{{task}}`, created {{date}}. {{permission}}
 
 {{title}}
 
-## Definition of done
+## Acceptance criteria
 
-<!-- Mom writes checkable criteria here before choosing the route. -->
+<!-- The ticket's acceptance criteria, word for word, one per line: - AC1 <the criterion as the ticket says it>.
+     No retelling; the ticket's link goes under Links. Without a ticket: the human's own words, each marked (from the human).
+     Mom writes them before choosing the route; family route refuses a planner, coder or tester without them. -->
 
 ## Decisions
 

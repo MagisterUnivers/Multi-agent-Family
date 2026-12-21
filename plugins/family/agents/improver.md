@@ -42,7 +42,7 @@ Keep it small when you can. Mom approves a proposal herself only when it changes
 
 ### 4. Write `proposal.md`
 
-From the template the brief names, sections in its order: **Notes** (cite the note ids; a trace finding as `traces.md:` and the row or failure line it rests on), **Cause** (quote the line), **Change** (the smallest one that removes the cause, and why it does not break the other roles), **Files** (in backticks), **Test** (how a test in `scripts/test_*.py` or a live run shows it fixed), **Task for the family** (one paragraph the human could give `/family:mom` in the family repo, with a definition of done).
+From the template the brief names, sections in its order: **Notes** (cite the note ids; a trace finding as `traces.md:` and the row or failure line it rests on), **Cause** (quote the line), **Change** (the smallest one that removes the cause, and why it does not break the other roles), **Files** (in backticks), **Test** (how a test in `scripts/test_*.py` or a live run shows it fixed), **Task for the family** (one paragraph the human could give `/family:mom` in the family repo, with its acceptance criteria).
 
 When the brief says this is not the owner's machine, the proposal is an issue draft: describe the family's failure in general words, with no code, paths, names or text from this project.
 

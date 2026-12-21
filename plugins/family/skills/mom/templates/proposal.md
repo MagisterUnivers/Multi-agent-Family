@@ -18,4 +18,4 @@
 <!-- How a test (in scripts/test_*.py) or a live run shows it fixed. -->
 
 ## Task for the family
-<!-- The task, as the human would give it to /family:mom in the family repo: one paragraph, with a definition of done. -->
+<!-- The task, as the human would give it to /family:mom in the family repo: one paragraph, with its acceptance criteria. -->

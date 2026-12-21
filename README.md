@@ -64,8 +64,8 @@ flowchart LR
     I -. PR to the family .-> O([Owner])
 ```
 
-1. **Brief.** Mom writes down the task in your words and a definition of done that a tester can check.
-2. **Route.** She picks a mode (the children this task needs), shows it to you with the definition of done, and waits for a go.
+1. **Brief.** Mom writes down the task in your words and the ticket's acceptance criteria word for word (`AC1…`), or yours when there is no ticket.
+2. **Route.** She picks a mode (the children this task needs), shows it to you with the acceptance criteria, and waits for a go.
 3. **Children, one at a time.** For each child, the `family` CLI prints a brief with its inputs, outputs and boundaries. Mom spawns the child with that brief, saves its answer and lets the CLI check the report. A report that does not match the files on disk or in git is rejected.
 4. **Fix loops.** A failing test report or a review with changes sends the task back to the coder, at most twice.
 5. **Done.** Mom tells you what each child did. The coder's changes stay in your working copy, uncommitted: you review and commit them.
@@ -196,7 +196,7 @@ docs/modules/                       one spec per module
 | [docs/modules/](docs/modules/) | one spec per module: goal, decisions with their reasons, files, done-when, out of scope |
 | [Permission gate](docs/modules/00b-permission-gate.md) | how permission IDs, machine binding and the integrity manifest work |
 | [Mom](docs/modules/01-mom.md) · [Planner](docs/modules/02-planner.md) · [Coder](docs/modules/03-coder.md) · [Tester](docs/modules/04-tester.md) · [Reviewer](docs/modules/05-reviewer.md) · [Improver](docs/modules/05b-improver.md) · [Designer](docs/modules/06-designer.md) | the roles |
-| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) · [Models](docs/modules/13-models.md) · [Recovery](docs/modules/14-recovery.md) · [Planner context](docs/modules/15-planner-context.md) | the features around them |
+| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) · [Models](docs/modules/13-models.md) · [Recovery](docs/modules/14-recovery.md) · [Planner context](docs/modules/15-planner-context.md) · [Acceptance](docs/modules/16-acceptance.md) | the features around them |
 | [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | how to propose a change, how to report a vulnerability |
 
 ## Develop

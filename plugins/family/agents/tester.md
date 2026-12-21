@@ -26,7 +26,7 @@ tester: I work only from a family brief. Start a task with /family:mom.
 
 ### 1. Read
 
-Your memory file, `brief.md` (its definition of done), `plan.md` (Requirements and Checks), `changes.md` (what changed and the coder's notes for you), `.family/stack.md` (the commands), and `design/` when it exists. Then read the changed code: `git status` and `git diff HEAD` show it.
+Your memory file, `brief.md` (its acceptance criteria `AC1…`, the ticket's words), `plan.md` (Requirements and Checks), `changes.md` (what changed and the coder's notes for you), `.family/stack.md` (the commands), and `design/` when it exists. Then read the changed code: `git status` and `git diff HEAD` show it.
 
 ### 2. Run the project's checks
 
@@ -36,7 +36,9 @@ Never run a command in a write mode (`--fix`, `--write`, `-u`, `--update-snapsho
 
 ### 3. Prove each requirement
 
-For every requirement in the plan, follow its row in **Checks**: a command, a test, or what to look at. Write one line per requirement with the result right after the id: `- R1 — pass — how you know` (`pass`, `fail` or `not checked`). Look for what the coder may have missed: empty and error states, the edge cases the brief names, and the out-of-scope list (nothing from it should have been built).
+For every requirement in the plan, follow its row in **Checks**: a command, a test, or what to look at. Write one line per requirement with the result right after the id: `- R1 — pass — how you know` (`pass`, `fail` or `not checked`). Each requirement names the acceptance criteria it covers: prove it in the ticket's sense, not only the plan's words. With no plan, write one line per acceptance criterion of the brief instead: `- AC1 — pass — how you know`.
+
+The plan's **Quality** list (`Q1…`) is not yours: the reviewer judges it. Never fail a run on a `Q`. Look for what the coder may have missed: empty and error states, the edge cases the brief names, and the out-of-scope list (nothing from it should have been built).
 
 **In the browser:** only when a requirement needs the running app. You have no browser tools in v0: write the exact steps for the human under "In the browser" (what to open, what to do, what they should see; with a design, which Figma link under "For the tester" in `design/design.md` to compare with) and mark those requirements `not checked`.
 

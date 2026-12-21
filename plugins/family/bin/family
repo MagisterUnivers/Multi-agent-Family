@@ -408,6 +408,75 @@ def guarded_files(paths, status: dict) -> list:
     return sorted(p for p in paths if is_dependency_file(p) or any(touches(p, t) for t in tokens))
 
 
+# ---------- acceptance criteria and quality (module 16)
+
+CRITERIA_ROLES = {"planner", "coder", "tester"}  # the routes that build or test against the ticket's criteria
+CRITERION_LINE = re.compile(r"^\s*[-*]\s*\**(AC\d+)\b", re.MULTILINE)
+QUALITY_LINE = re.compile(r"^\s*[-*]\s*\**(Q\d+)\b\**\s*(.*)$", re.MULTILINE)
+
+
+def brief_criteria(folder: Path) -> list:
+    """The ticket's acceptance criteria in brief.md: AC1, AC2, … (an older brief's Definition of done too)."""
+    brief = folder / "brief.md"
+    if not brief.is_file():
+        return []
+    found = dict(sections(brief.read_text()))
+    body = found.get("Acceptance criteria", found.get("Definition of done", ""))
+    return list(dict.fromkeys(CRITERION_LINE.findall(uncommented(body))))
+
+
+def quality_items(body: str) -> list:
+    """The plan's Quality criteria, without the template's placeholder."""
+    return [q for q, text in QUALITY_LINE.findall(uncommented(body)) if text.strip() and not text.strip().startswith("<")]
+
+
+def check_criteria(folder: Path, body: str) -> None:
+    """Every requirement cites the brief's criteria it covers, or says (implied); every criterion is covered."""
+    criteria = brief_criteria(folder)
+    if not criteria:
+        return  # a task from before module 16, or an improvement: nothing to trace
+    covered = set()
+    for req, rest in REQUIREMENT_LINE.findall(uncommented(body)):
+        if not req.startswith("R"):
+            continue
+        cited = re.findall(r"\bAC\d+\b", rest)
+        if not cited and "(implied)" not in rest.lower():
+            raise Strict(f"plan.md's {req} cites no acceptance criterion: write - {req} (AC1) …, or (implied) for one "
+                         f"the brief clearly implies")
+        unknown = [c for c in cited if c not in criteria]
+        if unknown:
+            raise Strict(f"plan.md's {req} cites {', '.join(unknown)}, which brief.md's Acceptance criteria does not list")
+        covered.update(cited)
+    left = [c for c in criteria if c not in covered]
+    if left:
+        raise Strict(f"plan.md covers no requirement for {', '.join(left)}: every acceptance criterion of the ticket "
+                     f"needs one")
+
+
+def plan_quality(folder: Path) -> list:
+    plan = folder / "plan.md"
+    return quality_items(dict(sections(plan.read_text())).get("Quality", "")) if plan.is_file() else []
+
+
+def check_review_quality(folder: Path, status: str, body: str) -> None:
+    """The reviewer's result for each of the plan's Quality criteria; a failed one never with an approval."""
+    expected = plan_quality(folder)
+    if not expected:
+        return
+    results = {}
+    for q, rest in QUALITY_LINE.findall(plain(body)):
+        words = re.findall(r"\b(pass|fail)\b", rest.lower())
+        if q not in results and words:
+            results[q] = words[0]
+    missing = [q for q in expected if q not in results]
+    if missing:
+        raise Fail(f"review.md's Quality gives no result (pass or fail) for {', '.join(missing)}")
+    failed = [q for q in expected if results[q] == "fail"]
+    if failed and status == "done":
+        raise Fail(f"the reviewer approved, but {', '.join(failed)} failed: a failed quality criterion needs a "
+                   f"finding and changes")
+
+
 def check_plan_scope(folder: Path, status: dict) -> None:
     """Module 15's checks of a plan. All Strict and run before any check a waiver may skip, so a waiver of another
     check never lets a plan past them: what was read, a requirement for every step, the human's shared decisions."""
@@ -424,6 +493,10 @@ def check_plan_scope(folder: Path, status: dict) -> None:
     listed = set(re.findall(r"^\s*-\s*(R\d+)\b", plan["Requirements"], re.MULTILINE))
     if not listed:
         raise Strict("plan.md lists no requirement (- R1 …)")
+    check_criteria(folder, plan["Requirements"])
+    if "Quality" not in plan or not quality_items(plan["Quality"]):
+        raise Strict("plan.md has no Quality criterion (- Q1 …): what this task must keep by the styleguide, the "
+                     "project's rules and the Reuse table")
     for number, step in re.findall(r"^(\d+)\.(.*?)(?=^\d+\.|\Z)", plan["Steps"], re.MULTILINE | re.DOTALL):
         cited = set(re.findall(r"\bR\d+\b", step))
         if not cited:
@@ -733,6 +806,9 @@ def cmd_route(args) -> int:
                    "fix loops are added by family itself.")
     if status.get("history"):
         raise Fail(f"Task {args[0]} has already started; its route can no longer change.")
+    if set(route) & CRITERIA_ROLES and not brief_criteria(folder):
+        raise Fail(f"{folder / 'brief.md'} lists no acceptance criteria (- AC1 …). Copy them from the ticket word for "
+                   f"word, or write the human's own, marked (from the human), before choosing the route.")
     if "improver" in route:
         open_one = [t for t, st in open_tasks() if is_improvement(st) and not st.get("improve_started")
                     and st.get("state") != "finished" and t != args[0]]
@@ -1003,7 +1079,7 @@ def lists_a_failure(body: str) -> bool:
     return "`" in text or re.search(r"\S+:\d+", text) is not None or len(text.split()) >= 3
 
 
-REQUIREMENT_LINE = re.compile(r"^\s*(?:[-*]|\d+\.)\s*\**(R\d+)\b\**(.*)$", re.MULTILINE)
+REQUIREMENT_LINE = re.compile(r"^\s*(?:[-*]|\d+\.)\s*\**(R\d+|AC\d+)\b\**(.*)$", re.MULTILINE)
 
 
 def plan_requirements(folder: Path) -> list:
@@ -1036,7 +1112,7 @@ def check_test_report(folder: Path, status: str) -> None:
         raise Fail(f"the tester reported '{status}' but test-report.md's Verdict says '{found or 'nothing'}'"
                    f" (expected '{expected}')")
     results = requirement_results(parts["Requirements"])
-    missing = [r for r in plan_requirements(folder) if r not in results]
+    missing = [r for r in plan_requirements(folder) or brief_criteria(folder) if r not in results]
     if missing:
         raise Fail(f"test-report.md gives no result (pass, fail or not checked) for {', '.join(missing)}")
     if status == "fail" and not lists_a_failure(parts["Failures"]):
@@ -1079,6 +1155,7 @@ def check_review(folder: Path, status: str) -> None:
     if found != expected:
         raise Fail(f"the reviewer reported '{status}' but review.md's Verdict says '{found or 'nothing'}'"
                    f" (expected '{expected}')")
+    check_review_quality(folder, status, parts["Quality"])
     findings = review_findings(parts["Findings"])
     unknown = sorted({sev for _, _, sev in findings if sev not in roles.SEVERITIES})
     if unknown:
@@ -1363,8 +1440,9 @@ def cmd_report(args) -> int:
                 count_finished(task)
         elif role == "planner" and not status.get("auto"):
             wait_for_human(status, f"The plan is ready in {folder / 'plan.md'}. Show the human its Decision and "
-                                   f"Out of scope in a few lines, and every Reuse row that creates, extends or deletes "
-                                   f"something, and wait for a go before the {next_role(status)}.")
+                                   f"Out of scope in a few lines, every Reuse row that creates, extends or deletes "
+                                   f"something, every (implied) requirement and the Quality list, and wait for a go "
+                                   f"before the {next_role(status)}.")
     save(folder, status)
     print(f"accepted: {role} {verdict}" + (f" (waived: {report['waived']})" if report.get("waived") else ""))
     if trace.enabled(root()):

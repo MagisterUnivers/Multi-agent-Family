@@ -25,7 +25,7 @@ PLAN = """# Plan: Add a login button
 - Design system: the header's Button
 
 ## Requirements
-- R1 A login button shows in the header
+- R1 (AC1) A login button shows in the header
 
 ## Out of scope
 - The login page itself
@@ -61,6 +61,9 @@ A: the header already has a Button; B adds a component for one use.
 | Requirement | Step | How the tester proves it |
 |---|---|---|
 | R1 | 1 | the header shows the button |
+
+## Quality
+- Q1 the button is the header's own Button, nothing hard-coded
 """
 
 QUESTIONS = """# Questions: Add a login button
@@ -92,15 +95,15 @@ CHANGES = """# Changes
 """
 
 
-def test_report(verdict="pass", requirements="- R1 — pass — the header shows the button",
+def test_report(verdict="pass", requirements="- R1 — pass — the header shows the button\n- AC1 — pass — the header shows the button",
                 failures="- none", commands="| `pnpm test` | 0 | 12 passed |"):
     return (f"# Test report\n\n## Commands\n| Command | Exit | Result |\n|---|---|---|\n{commands}\n\n"
             f"## Requirements\n{requirements}\n\n## In the browser\nnot needed\n\n"
             f"## Failures\n{failures}\n\n## Verdict\n{verdict}\n")
 
 
-def review(verdict="approve", findings="- none"):
-    return (f"# Review\n\n## Findings\n{findings}\n\n## Checked and clean\n- the header\n\n"
+def review(verdict="approve", findings="- none", quality="- Q1 — pass — the header's Button"):
+    return (f"# Review\n\n## Findings\n{findings}\n\n## Quality\n{quality}\n\n## Checked and clean\n- the header\n\n"
             f"## Verdict\n{verdict}\n")
 
 
@@ -138,6 +141,11 @@ class FamilyCliTest(SignedPluginCase):
                                 capture_output=True, text=True, env=self.env())
         if ok is not None:
             self.assertEqual(result.returncode, 0 if ok else 1, result.stdout + result.stderr)
+        if ok and args[:1] == ("new",) and result.returncode == 0:
+            # Mom writes the ticket's acceptance criteria before the route (module 16)
+            brief = self.root / ".family/tasks" / result.stdout.strip() / "brief.md"
+            brief.write_text(brief.read_text().replace("## Acceptance criteria\n", "## Acceptance criteria\n\n- AC1 "
+                                                       "A login button shows in the header\n", 1))
         return result.stdout
 
     def status(self, task):
@@ -456,7 +464,7 @@ class FamilyCliTest(SignedPluginCase):
 
     def test_a_plan_without_requirements_options_decision_or_steps_is_rejected(self):
         cases = {
-            "no requirement": PLAN.replace("- R1 A login button", "- A login button"),
+            "no requirement": PLAN.replace("- R1 (AC1) A login button", "- A login button"),
             "no option": PLAN.replace("### A. ", "A. ").replace("### B. ", "B. "),
             "no decision": re.sub(r"## Decision\n.*?\n\n", "## Decision\n\n", PLAN, flags=re.DOTALL),
             "no numbered step": PLAN.replace("1. Add the button", "- Add the button"),
@@ -712,6 +720,98 @@ class FamilyCliTest(SignedPluginCase):
     def test_the_go_after_the_plan_names_the_reuse_rows(self):
         self.assertIn("every Reuse row that creates, extends or deletes", self.step(self.task("planner", "coder"), "planner"))
 
+    # module 16: the ticket's acceptance criteria and the family's Quality
+    def add_criterion(self, task, line="- AC2 The button opens the login page"):
+        brief = self.root / ".family/tasks" / task / "brief.md"
+        brief.write_text(brief.read_text().replace("## Acceptance criteria\n", f"## Acceptance criteria\n\n{line}\n", 1))
+
+    def test_the_route_needs_acceptance_criteria(self):
+        task = self.family("new", "Add a login button", ok=None).strip()
+        brief = self.root / ".family/tasks" / task / "brief.md"
+        brief.write_text(re.sub(r"- AC1 .*\n", "", brief.read_text()))
+        for route in (("planner",), ("coder",), ("tester",), ("fix",)):
+            with self.subTest(route=route):
+                self.assertIn("lists no acceptance criteria", self.family("route", task, *route, ok=False))
+        self.assertIn("route: reviewer", self.family("route", task, "reviewer"), "a review alone needs no criteria")
+        self.add_criterion(task, "- AC1 The header has a login button (from the human)")
+        self.assertIn("route: coder", self.family("route", task, "coder"))
+
+    def test_an_older_brief_with_a_definition_of_done_still_counts(self):
+        task = self.family("new", "Add a login button").strip()
+        brief = self.root / ".family/tasks" / task / "brief.md"
+        brief.write_text(brief.read_text().replace("## Acceptance criteria", "## Definition of done"))
+        self.assertIn("route: coder", self.family("route", task, "coder"))
+
+    def test_every_requirement_cites_a_criterion_and_every_criterion_is_covered(self):
+        cases = {
+            "R1 cites no acceptance criterion": PLAN.replace("- R1 (AC1)", "- R1"),
+            "R1 cites AC7, which brief.md's Acceptance criteria does not list": PLAN.replace("- R1 (AC1)", "- R1 (AC1, AC7)"),
+            "covers no requirement for AC1": PLAN.replace("- R1 (AC1)", "- R1 (implied)"),
+        }
+        for words, plan in cases.items():
+            with self.subTest(case=words):
+                task, out = self.plan_report(plan, decision=False)
+                self.assertIn(words, out)
+                self.assertNotIn("accepted", self.family("report", task, "planner", self.token, "--waive", ok=None))
+                self.reset_project()
+        implied = PLAN.replace("- R1 (AC1) A login button shows in the header",
+                               "- R1 (AC1) A login button shows in the header\n- R2 (implied) It has an accessible name")
+        implied = implied.replace(" — covers R1", " — covers R1, R2")
+        _, out = self.plan_report(implied, decision=False)
+        self.assertIn("accepted: planner done", out)
+        self.assertIn("every (implied) requirement and the Quality list", out)
+
+    def test_a_second_criterion_needs_its_own_requirement(self):
+        task = self.task()
+        self.add_criterion(task)
+        self.family("route", task, "planner")
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        self.assertIn("covers no requirement for AC2", self.family("report", task, "planner", self.token, ok=False))
+
+    def test_a_plan_needs_quality_criteria(self):
+        for words, plan in {"no Quality criterion": PLAN.replace("- Q1 the button is the header's own Button, nothing hard-coded",
+                                                                 "- Q1 <e.g. the colour comes from a design token>"),
+                            "no Quality criterion (- Q1": PLAN.replace("## Quality", "## Notes")}.items():
+            with self.subTest(case=words):
+                _, out = self.plan_report(plan, decision=False)
+                self.assertIn(words, out)
+                self.reset_project()
+
+    def reviewed(self, quality, verdict="approve", status="done", findings="- none"):
+        task = self.task("planner", "reviewer")
+        self.step(task, "planner")
+        self.family("resume", task)
+        self.family("brief", task, "reviewer", self.token)
+        self.child(task, "reviewer", status=status)
+        (self.root / ".family/tasks" / task / "review.md").write_text(review(verdict, findings, quality))
+        return self.family("report", task, "reviewer", self.token, ok=None)
+
+    def test_the_reviewer_judges_every_quality_criterion(self):
+        self.assertIn("Quality gives no result (pass or fail) for Q1", self.reviewed("- none"))
+        self.assertIn("approved, but Q1 failed", self.reviewed("- Q1 — fail — a hex colour in Header.tsx"))
+        finding = "1. `src/Header.tsx:3` — rule — a hard-coded colour breaks S-CSS-01 — read it — use the token"
+        self.assertIn("accepted: reviewer changes",
+                      self.reviewed("- Q1 — fail — a hex colour", "changes", "changes", finding))
+        self.assertIn("accepted: reviewer done", self.reviewed("- Q1 — pass — the header's Button"))
+
+    def test_a_review_without_a_plan_needs_no_quality(self):
+        task = self.task("reviewer")
+        self.family("brief", task, "reviewer", self.token)
+        self.child(task, "reviewer")
+        (self.root / ".family/tasks" / task / "review.md").write_text(review(quality="- none"))
+        self.assertIn("accepted: reviewer done", self.family("report", task, "reviewer", self.token))
+
+    def test_the_tester_is_never_asked_about_quality(self):
+        task = self.task("planner", "coder", "tester")
+        self.step(task, "planner")
+        self.family("resume", task)
+        self.step(task, "coder")
+        self.family("brief", task, "tester", self.token)
+        self.child(task, "tester")
+        (self.root / ".family/tasks" / task / "test-report.md").write_text(test_report(requirements="- R1 — pass — seen"))
+        self.assertIn("accepted: tester done", self.family("report", task, "tester", self.token))
+
     def test_the_designer_and_the_coder_get_the_maps_they_need(self):
         self.write_maps()
         designer = self.family("brief", self.task("designer"), "designer", self.token).split("## Write")[0]
@@ -944,13 +1044,16 @@ class FamilyCliTest(SignedPluginCase):
                     test_report(verdict, requirements="- **R1** — **pass** — seen in the header"))
                 self.assertIn("accepted: tester done", self.family("report", task, "tester", self.token))
 
-    def test_without_a_plan_requirements_are_not_matched(self):
+    def test_without_a_plan_the_tester_proves_each_acceptance_criterion(self):
         task = self.task("coder", "tester")
         self.step(task, "coder")
         self.commit()  # the human commits the coder's change, so the next task starts on a clean tree
         self.family("brief", task, "tester", self.token)
         self.child(task, "tester")
-        (self.root / ".family/tasks" / task / "test-report.md").write_text(test_report(requirements="- the brief's done: pass"))
+        report = self.root / ".family/tasks" / task / "test-report.md"
+        report.write_text(test_report(requirements="- the brief's done: pass"))
+        self.assertIn("gives no result (pass, fail or not checked) for AC1", self.family("report", task, "tester", self.token, ok=False))
+        report.write_text(test_report(requirements="- AC1 — pass — the header shows it"))
         self.assertIn("accepted: tester done", self.family("report", task, "tester", self.token))
 
     def test_fail_needs_a_failure_for_the_coder(self):
