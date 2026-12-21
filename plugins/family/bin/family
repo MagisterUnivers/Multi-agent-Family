@@ -44,6 +44,7 @@ import sys
 
 sys.dont_write_bytecode = True  # never leave caches inside the signed plugin
 
+import collections  # noqa: E402
 import datetime  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
@@ -1405,8 +1406,10 @@ def cmd_report(args) -> int:
         trace.add(root(), "waiver", task=task, role=role, reason=report["waived"][:300])
         entry["waived"] = report["waived"]
     trace.add(root(), "report", task=task, role=role, result=verdict, round=status.get("round", 0))
-    entry.update(status=verdict, files=report["files"])
+    entry.update(status=verdict, files=report["files"], summary=" ".join(str(report.get("summary") or "").split())[:300])
     status["history"].append(entry)
+    if role == "coder" and verdict == "done":
+        deliver(status)
     route = status["route"]
     if verdict == "needs-human" and role == "planner":
         wait_for_human(status, f"The planner has questions before it plans: {folder / 'planner' / 'questions.md'}. Ask "
@@ -1438,6 +1441,7 @@ def cmd_report(args) -> int:
             status["state"] = "finished"
             if not is_improvement(status):
                 count_finished(task)
+            audit(folder, status, task)
         elif role == "planner" and not status.get("auto"):
             wait_for_human(status, f"The plan is ready in {folder / 'plan.md'}. Show the human its Decision and "
                                    f"Out of scope in a few lines, every Reuse row that creates, extends or deletes "
@@ -1627,11 +1631,13 @@ def merge_parts(folder: Path, status: dict, task: str) -> None:
     info["merged"] = True
     status["history"].append({"role": "coder", "round": 0, "at": now(), "status": "done", "files": files,
                               "parts": len(done)})
+    deliver(status)
     trace.add(top, "merge", task=task, role="coder", parts=len(done), files=len(files))
     status["step"] += 1
     if status["step"] >= len(status["route"]):
         status["state"] = "finished"
         count_finished(task)
+        audit(folder, status, task)
     save(folder, status)
     print(f"merged: {len(done)} parts, {len(files)} file(s) in the main copy; changes.md joins their records")
     print(next_action(task, status))
@@ -1858,8 +1864,8 @@ def new_role_or_skill(paths) -> list:
     return found
 
 
-NOTE_WEIGHTS = {"fix-loop-limit": 3, "human": 3, "rejected-report": 2, "blocked": 2, "stopped": 2,
-                "needs-human": 1, "guard-denial": 1, "review": 1}
+NOTE_WEIGHTS = {"fix-loop-limit": 3, "human": 3, "rejected-report": 2, "blocked": 2, "stopped": 2, "human-fix": 2,
+                "needs-human": 1, "guard-denial": 1, "review": 1, "audit": 1}
 DUE_SCORE, DUE_TASKS, DUE_HOURS, ROLE_RUNS = 6, 2, 24, 5
 FAMILY_FAILURES = ("rejected", "blocked", "needs-human")  # a tester's fail or a reviewer's changes is the code's, not the family's
 
@@ -1890,6 +1896,137 @@ def count_finished(task: str) -> None:
 def note_signature(note: dict) -> str:
     detail = re.sub(r"[^\s`'\"]*/[^\s`'\"]*", "<path>", str(note.get("detail") or "").lower())
     return f"{note.get('kind')}|{note.get('role')}|{re.sub(r'[0-9]+', '#', detail)[:60]}"
+
+
+# --- Flow audit (module 17): what the children said against what the trace shows they did ---------------------
+
+AUDIT_REREADS, AUDIT_OUTLIER, AUDIT_RUNS = 4, 3, 20
+LOOK_TOOLS = ("Read", "Grep", "Glob")
+
+
+def child_runs(events: list) -> list:
+    """(role, child event, its tool calls) for every child run of a task: a child's calls are traced from its
+    transcript right before its 'child' record."""
+    runs, calls = [], {}
+    for e in events:
+        role = e.get("role") or "mom"
+        if e.get("kind") == "tool" and e.get("source") == "transcript":
+            calls.setdefault(role, []).append(e)
+        elif e.get("kind") == "child":
+            runs.append((role, e, calls.pop(role, [])))
+    return runs
+
+
+def looked_at(path: str, calls: list) -> bool:
+    """A Read of the file, or a Grep or Glob over it or a folder above it (the whole project does not count)."""
+    path = norm(path).rstrip("/")
+    for c in calls:
+        target = norm(str(c.get("target") or "")).rstrip("/")
+        if c.get("tool") == "Read" and target == path:
+            return True
+        if c.get("tool") in ("Grep", "Glob") and target not in ("", ".") and (path == target or path.startswith(target + "/")):
+            return True
+    return False
+
+
+def file_hash(path: Path):
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def deliver(status: dict) -> None:
+    """What the coder delivered (the project files it changed, by content): family done compares it with what the
+    human kept. Outside git there is nothing to compare."""
+    top = root()
+    changed = changed_files(top)
+    if changed is not None:
+        changed -= set(status.get("baseline") or [])
+        status["delivered"] = {f: file_hash(top / f) for f in sorted(changed)}
+
+
+def role_medians(task: str) -> dict:
+    """The median tokens of each role's last runs in other tasks, for roles with enough of them."""
+    seen = {}
+    for _, other, events in trace.all_traces():
+        if other == task:
+            continue
+        for role, child, _ in child_runs(events):
+            seen.setdefault(role, []).append(trace.tokens(child))
+    medians = {}
+    for role, counts in seen.items():
+        counts = sorted(counts[-AUDIT_RUNS:])
+        if len(counts) >= ROLE_RUNS:
+            medians[role] = counts[len(counts) // 2]
+    return medians
+
+
+def audit_findings(folder: Path, status: dict, task: str) -> list:
+    """(role, finding) for everything the trace contradicts or flags in a finished task."""
+    events = trace.read(trace.trace_file(root().name, task))
+    runs = child_runs(events)
+    did = {}
+    for role, _, calls in runs:
+        did.setdefault(role, []).extend(calls)
+    found = []
+    plan = folder / "plan.md"
+    if "planner" in did and plan.is_file():
+        context = dict(sections(plan.read_text())).get("Context", "")
+        for path in dict.fromkeys(map_paths(context)):
+            if not looked_at(path, did["planner"]):
+                found.append(("planner", f"plan.md's Context names a file the planner never read: {path}"))
+    if "coder" in did and plan.is_file() and not status.get("parts"):
+        if not any(c.get("tool") == "Read" and str(c.get("target") or "").endswith("plan.md") for c in did["coder"]):
+            found.append(("coder", "the coder never read plan.md"))
+    report = folder / "test-report.md"
+    stack = root() / roles.FAMILY / "stack.md"
+    if "tester" in did and report.is_file() and stack.is_file():
+        known = {" ".join(c.split()) for c in roles.stack_commands(stack.read_text())}
+        ran = {" ".join(str(c.get("target") or "").split()) for c in did["tester"] if c.get("tool") == "Bash"}
+        rows = table_rows(dict(sections(report.read_text())).get("Commands", ""))
+        for cmd in dict.fromkeys(" ".join(r[0].strip("` ").split()) for r in rows if r):
+            if cmd in known and cmd not in ran:
+                found.append(("tester", f"test-report.md lists a command the tester never ran: {cmd}"))
+    reviewed = [h for h in status.get("history", []) if h.get("role") == "reviewer" and h.get("status") == "done"]
+    if "reviewer" in did and reviewed:
+        changed = {norm(f) for h in status.get("history", []) if h.get("role") == "coder" for f in h.get("files") or []}
+        looked = any(c.get("tool") in LOOK_TOOLS and norm(str(c.get("target") or "")) in changed for c in did["reviewer"])
+        git = any(c.get("tool") == "Bash" and str(c.get("target") or "").startswith("git") for c in did["reviewer"])
+        if not looked and not git:
+            found.append(("reviewer", "the reviewer approved without reading a changed file or running git"))
+    for h in status.get("history", []):
+        if h.get("status") in roles.VERDICTS.get(h.get("role"), ()):
+            found.append(("coder", f"fix round after the {h['role']}: {h.get('summary') or h['status']}"))
+    medians = role_medians(task)
+    for role, child, calls in runs:
+        reads = collections.Counter(str(c.get("target") or "") for c in calls if c.get("tool") == "Read")
+        for path, times in reads.items():
+            if times >= AUDIT_REREADS:
+                found.append((role, f"read the same file {times} times in one run: {path}"))
+        used, usual = trace.tokens(child), medians.get(role)
+        if usual and used > AUDIT_OUTLIER * usual:
+            found.append((role, f"used {trace.k(used)} tokens, over {AUDIT_OUTLIER} times its usual {trace.k(usual)}"))
+    return found
+
+
+def audit(folder: Path, status: dict, task: str) -> None:
+    """Runs once, when a task finishes; each finding becomes an inbox note. Never breaks a run."""
+    if status.get("audit") is not None or is_improvement(status):
+        return
+    try:
+        found = audit_findings(folder, status, task)
+    except Exception:  # noqa: BLE001 - the audit is evidence, not a gate
+        found = []
+    for role, finding in found:
+        inbox.add("audit", finding, project=root().name, task=task, role=role)
+    status["audit"] = [f"{role}: {finding}" for role, finding in found]
+
+
+def human_fixes(status: dict) -> list:
+    """The files the coder delivered that changed since: the human corrected them."""
+    top = root()
+    return [f for f, digest in (status.get("delivered") or {}).items() if file_hash(top / f) != digest]
 
 
 def improve_score(since: str) -> tuple:
@@ -2054,9 +2191,15 @@ def cmd_done(args) -> int:
     if not args or args[1:] not in ([], ["--yes"]):
         raise Fail("Usage: family done <task> --yes")
     require_gate()
-    folder, _ = load(args[0])
+    folder, status = load(args[0])
     if args[1:] != ["--yes"]:
         raise Fail(f"Not deleted: ask the human first, then run family done {args[0]} --yes.")
+    fixed = human_fixes(status)
+    for f in fixed:
+        inbox.add("human-fix", f"the human changed a file after the coder delivered it: {f}",
+                  project=root().name, task=args[0], role="coder")
+    for line in (status.get("audit") or []) + [f"human: changed {f} after the coder delivered it" for f in fixed]:
+        print(f"audit: {line}")
     shutil.rmtree(folder)
     print(f"family: deleted {folder}; role memory stays in {family_dir() / 'roles'}")
     return 0
