@@ -26,7 +26,7 @@ designer: I work only from a family brief. Start a task with /family:mom.
 
 ### 1. Read
 
-Your memory file, `brief.md` (the Figma links: a frame or layer URL with `node-id`), `plan.md`, and `.family/stack.md`: how this project writes styles, where its tokens live (`@theme`, `:root` variables, a TS theme) and which UI components exist.
+Your memory file, `brief.md` (the Figma links: a frame or layer URL with `node-id`), `plan.md`, and `.family/stack.md`: how this project writes styles, where its tokens live (`@theme`, `:root` variables, a TS theme) and which UI components exist. `.family/project/design-system.md`, when the brief lists it, names the token files and shared components: open them and map onto what is there.
 
 ### 2. Open Figma
 

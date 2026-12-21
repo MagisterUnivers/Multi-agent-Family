@@ -17,7 +17,8 @@ from testkit import SignedPluginCase
 ROLES = ("planner", "designer", "coder", "tester", "reviewer", "improver")
 TASK = ".family/tasks/2026-12-11-login"
 OWN = {
-    "planner": [f"{TASK}/plan.md", ".family/stack.md"],
+    "planner": [f"{TASK}/plan.md", ".family/stack.md", ".family/project/rules.md", ".family/project/design-system.md",
+                ".family/project/content.md"],
     "designer": [f"{TASK}/design/design.md", f"{TASK}/design/tokens.json"],
     "coder": [f"{TASK}/changes.md", "src/app.ts", "README.md"],
     "tester": [f"{TASK}/test-report.md"],
@@ -128,6 +129,12 @@ class WriteGuardTest(SignedPluginCase):
             with self.subTest(command=command):
                 self.assertIn("git is read-only", self.run_cmd("family:reviewer", command))
         self.assertIn("none yet", self.run_cmd("family:tester", "pnpm test"))
+
+    def test_the_planner_writes_only_the_three_project_maps(self):
+        for path in (".family/project/notes.md", ".family/project/rules.md/x", ".family/project/sub/rules.md"):
+            with self.subTest(path=path):
+                self.assertDenied("family:planner", self.root / path)
+        self.assertDenied("family:coder", self.root / ".family/project/design-system.md")
 
     def test_planner_and_designer_run_nothing(self):
         self.stack(("lint", "`pnpm lint`"))

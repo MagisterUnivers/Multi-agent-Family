@@ -85,7 +85,7 @@ def root() -> Path:
     return roles.project_root(Path.cwd())
 
 
-STYLE_ROLES = ("coder", "tester", "reviewer")  # the children that write or check code by the styleguide
+STYLE_ROLES = ("planner", "coder", "tester", "reviewer")  # the children that plan, write or check code by the styleguide
 RULE_ID = re.compile(r"\bS-[A-Z]+-\d+\b")
 RULE_FILE = re.compile(r"(?i)(CLAUDE\.md|AGENTS\.md|CONTRIBUTING\.md|\.cursor/rules|\.editorconfig|eslint|prettier|"
                        r"stylelint|biome|tsconfig|ruff|pyproject\.toml|rubocop|golangci|\.family/stack\.md|stack\.md)")
@@ -337,6 +337,7 @@ def check_sections(name: str, text: str, required: tuple) -> dict:
 
 
 def check_plan(folder: Path) -> None:
+    """The plan's shape; the checks a waiver may skip. Module 15's own checks run first (check_plan_scope)."""
     plan = check_sections("plan.md", (folder / "plan.md").read_text(), roles.PLAN_SECTIONS)
     if not re.search(r"^\s*-\s*R\d+\b", plan["Requirements"], re.MULTILINE):
         raise Fail("plan.md lists no requirement (- R1 …)")
@@ -349,6 +350,193 @@ def check_plan(folder: Path) -> None:
     check_parts(folder)
 
 
+# ---------- the planner's scope (module 15): never waived
+
+REUSE_ACTIONS = ("reuse", "extend", "create", "delete")
+PATH_EXT = re.compile(r"\.(md|mdc|css|scss|sass|less|pcss|ts|tsx|js|jsx|mjs|cjs|mts|cts|json|jsonc|graphql|gql|ya?ml|"
+                      r"toml|html|svg|vue|svelte|astro|lock|lockb)$", re.IGNORECASE)
+
+
+def uncommented(text: str) -> str:
+    return re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+
+
+def norm(path: str) -> str:
+    """A path as plans and maps are compared: without './' and a leading '/'."""
+    path = path.strip()
+    while path.startswith("./"):
+        path = path[2:]
+    return path.lstrip("/")
+
+
+def touches(a: str, b: str) -> bool:
+    """Whether two project paths are the same file, or one is a folder ('…/') that holds the other."""
+    a, b = norm(a), norm(b)
+    return a == b or (b.endswith("/") and a.startswith(b)) or (a.endswith("/") and b.startswith(a))
+
+
+def backticked(text: str) -> list:
+    return re.findall(r"`([^`\s]+)`", uncommented(text))
+
+
+def table_rows(body: str) -> list:
+    """The cells of a markdown table's rows, without its header and separator."""
+    rows = [[c.strip() for c in line.strip().strip("|").split("|")]
+            for line in uncommented(body).splitlines() if line.strip().startswith("|")]
+    return [r for r in rows[1:] if not all(set(c) <= set("-: ") for c in r)]
+
+
+def cell(text: str) -> str:
+    return text.strip("`* ").lower()
+
+
+def brief_decisions(folder: Path) -> set:
+    """The human's decisions in brief.md: D1, D2, …"""
+    brief = folder / "brief.md"
+    body = dict(sections(brief.read_text())).get("Decisions", "") if brief.is_file() else ""
+    return set(re.findall(r"^\s*-\s*(D\d+)\b", uncommented(body), re.MULTILINE))
+
+
+def is_dependency_file(path: str) -> bool:
+    return PurePosixPath(norm(path)).name in roles.DEPENDENCY_MANIFESTS
+
+
+def guarded_files(paths, status: dict) -> list:
+    """The paths that change design tokens (by the design map, now or when the task's planner was briefed) or
+    dependencies: changing one is the human's decision (module 15, D8)."""
+    tokens = design_token_files() | set(status.get("token_files") or [])
+    return sorted(p for p in paths if is_dependency_file(p) or any(touches(p, t) for t in tokens))
+
+
+def check_plan_scope(folder: Path, status: dict) -> None:
+    """Module 15's checks of a plan. All Strict and run before any check a waiver may skip, so a waiver of another
+    check never lets a plan past them: what was read, a requirement for every step, the human's shared decisions."""
+    plan = dict(sections((folder / "plan.md").read_text()))
+    for title in ("Context", "Requirements", "Reuse", "Steps", "Files"):
+        if title not in plan:
+            raise Strict(f"plan.md has no section {title}")
+    template = dict(sections((TEMPLATES / "plan.md").read_text()))
+    placeholders = {line.strip() for line in uncommented(template["Context"]).splitlines() if line.strip()}
+    context = [line.strip() for line in uncommented(plan["Context"]).splitlines() if line.strip()]
+    if not context or any(line in placeholders for line in context):
+        raise Strict("plan.md's Context does not say what was read before planning (repository, rules, design "
+                     "system, content)")
+    listed = set(re.findall(r"^\s*-\s*(R\d+)\b", plan["Requirements"], re.MULTILINE))
+    if not listed:
+        raise Strict("plan.md lists no requirement (- R1 …)")
+    for number, step in re.findall(r"^(\d+)\.(.*?)(?=^\d+\.|\Z)", plan["Steps"], re.MULTILINE | re.DOTALL):
+        cited = set(re.findall(r"\bR\d+\b", step))
+        if not cited:
+            raise Strict(f"plan.md step {number} covers no requirement: every step serves one (covers R1), "
+                         f"or it is outside the task")
+        if cited - listed:
+            raise Strict(f"plan.md step {number} covers {', '.join(sorted(cited - listed))}, which Requirements "
+                         f"does not list")
+    for row in table_rows(plan["Files"]):
+        if not backticked(row[0]):
+            raise Strict(f"plan.md's Files row '{row[0]}' names no file in backticks")
+    planned = {norm(p) for p in plan_files(folder)} | {norm(p) for p in backticked(plan["Steps"])}
+    check_reuse(folder, plan["Reuse"], template["Reuse"], guarded_files(planned, status))
+
+
+def check_reuse(folder: Path, body: str, template: str, guarded: list) -> None:
+    """What the task reuses, extends, creates or deletes; a shared change, and every token or dependency file the
+    plan changes, only with the human's decision."""
+    rows = [r for r in table_rows(body) if r not in table_rows(template)]
+    if not rows:
+        raise Strict("plan.md's Reuse table has no row: name what the task needs and what already exists")
+    decisions = brief_decisions(folder)
+    decided = []  # the rows the human decided, as text: Need and Found
+    for row in rows:
+        if len(row) < 5:
+            raise Strict(f"plan.md's Reuse row '{row[0]}' needs five cells: Need | Found | Action | Shared | Decided")
+        need, action, shared = row[0], cell(row[2]), cell(row[3])
+        if action not in REUSE_ACTIONS:
+            raise Strict(f"plan.md's Reuse row '{need}': the action is one of {', '.join(REUSE_ACTIONS)}, not '{row[2]}'")
+        if shared not in ("yes", "no"):
+            raise Strict(f"plan.md's Reuse row '{need}': Shared is yes or no, not '{row[3]}'")
+        if shared == "no" or action == "reuse":
+            continue
+        cited = re.findall(r"\bD\d+\b", row[4])
+        if not cited:
+            raise Strict(f"plan.md would {action} '{need}', which is shared, without the human's decision. Ask "
+                         f"first: report needs-human with the question and its options in planner/questions.md")
+        unknown = [d for d in cited if d not in decisions]
+        if unknown:
+            raise Strict(f"plan.md's Reuse row '{need}' cites {', '.join(unknown)}, which brief.md's Decisions "
+                         f"does not have: only the human's answers are decisions")
+        decided.append(" ".join(row[:2]))
+
+    def covered(path):
+        for text in decided:
+            named = backticked(text)
+            if any(touches(path, n) for n in named) or (is_dependency_file(path) and any(map(is_dependency_file, named))):
+                return True
+        return False
+    loose = [p for p in guarded if not covered(p)]
+    if loose:
+        raise Strict(f"plan.md changes {', '.join(loose)} (design tokens or dependencies) without a shared Reuse row "
+                     f"that names it and cites the human's decision. Ask first: report needs-human with "
+                     f"planner/questions.md")
+
+
+# ---------- project maps (module 15)
+
+def map_file(name: str) -> Path:
+    return family_dir() / roles.PROJECT / name
+
+
+def looks_like_path(text: str) -> bool:
+    """A project path, not a token name (`color.brand.500`), an import alias (`@/ui`), a URL or a placeholder."""
+    if text.lower() == "none" or set(text) & set("*?{}<>$") or text.startswith(("@", "~")) or "://" in text:
+        return False
+    return "/" in text or bool(PATH_EXT.search(text))
+
+
+def map_paths(text: str) -> list:
+    """The project paths a map names in backticks, outside its comments."""
+    return [p for p in backticked(text) if looks_like_path(p)]
+
+
+def map_state(name: str):
+    """('current' | 'missing' | 'stale', the paths it names that do not exist)."""
+    path = map_file(name)
+    if not path.is_file():
+        return "missing", []
+    gone = [p for p in map_paths(path.read_text()) if not (root() / norm(p)).exists()]
+    return ("stale" if gone else "current"), gone
+
+
+def design_token_files() -> set:
+    path = map_file("design-system.md")
+    if not path.is_file():
+        return set()
+    return {norm(p) for p in map_paths(dict(sections(path.read_text())).get("Tokens", ""))}
+
+
+def check_maps() -> None:
+    for name, required in roles.MAPS.items():
+        state, gone = map_state(name)
+        if state == "missing":
+            raise Fail(f"the planner wrote no .family/{roles.PROJECT}/{name}")
+        found = check_sections(name, map_file(name).read_text(), required)
+        for title in required:
+            body = uncommented(found[title]).strip()
+            if not body:
+                raise Fail(f".family/{roles.PROJECT}/{name}'s {title} is empty: say where it lives, or none")
+            if "`<" in body or body.startswith("<"):
+                raise Fail(f".family/{roles.PROJECT}/{name}'s {title} still has the template's placeholder")
+        if gone:
+            raise Fail(f".family/{roles.PROJECT}/{name} names paths that do not exist: {', '.join(gone[:5])}")
+
+
+def check_questions(folder: Path) -> None:
+    questions = folder / "planner" / "questions.md"
+    if not questions.is_file() or not re.search(r"^\s*1\.\s*[^<\s]", uncommented(questions.read_text()), re.MULTILINE):
+        raise Strict("the planner reported needs-human without its questions: write them, numbered, with their "
+                     "options, to planner/questions.md")
+
+
 def check_stack(top: Path) -> None:
     stack = family_dir() / "stack.md"
     if not stack.is_file():
@@ -359,12 +547,17 @@ def check_stack(top: Path) -> None:
     check_sections("stack.md", stack.read_text(), roles.STACK_SECTIONS)
 
 
+# The project maps each child reads (module 15, D11).
+MAP_INPUTS = {"planner": tuple(roles.MAPS), "designer": ("design-system.md",), "coder": ("design-system.md", "content.md")}
+
+
 def role_notes(role: str, status: dict) -> str:
     """The part of a child's brief that only its role needs."""
     notes = role_notes_of(role, status)
     guide = styleguide()
     if role in STYLE_ROLES and guide:
-        use = {"coder": "write by it; a rule you break on purpose is a deviation in changes.md, with its ID",
+        use = {"planner": "plan by it; name the rules that shape the plan in its Context",
+               "coder": "write by it; a rule you break on purpose is a deviation in changes.md, with its ID",
                "tester": "run its Check lines that are a stack.md command or read-only git (`git grep` too); "
                          "a broken rule goes under Failures with its ID",
                "reviewer": "a `rule` finding names its rule: the styleguide ID (`S-TS-01`) or the project's rule file"}[role]
@@ -391,7 +584,8 @@ def role_notes_of(role: str, status: dict) -> str:
     if role == "designer":
         return (f"\n## For the designer\n\n"
                 f"- Write `design/design.md` from `{TEMPLATES / 'design.md'}` and `design/tokens.json` from `{TEMPLATES / 'tokens.json'}` (W3C DTCG).\n"
-                f"- Map every token to the project's own tokens in `{family_dir() / 'stack.md'}`.\n"
+                f"- Map every token to the project's own tokens: `{map_file('design-system.md')}` names where they live, "
+                f"`{family_dir() / 'stack.md'}` how the project styles.\n"
                 f"- Read Figma only: never edit, comment, sign in or download without the human.\n")
     if role == "improver":
         owner = status.get("improve", {}).get("owner")
@@ -434,9 +628,23 @@ def role_notes_of(role: str, status: dict) -> str:
     else:
         stack_line = (f"- Stack: `{stack}` is missing or stale. Detect the stack from the project's files and write it "
                       f"from the template `{TEMPLATES / 'stack.md'}`, with the line `fingerprint: {current}`.")
+    maps = []
+    for name in roles.MAPS:
+        state, gone = map_state(name)
+        template = TEMPLATES / f"project-{name}"
+        maps.append(f"  - `{map_file(name)}`: " + {
+            "current": "current. Read it, then open the files it names that the task touches.",
+            "missing": f"missing. Write it from `{template}`.",
+            "stale": f"stale: {', '.join(f'`{p}`' for p in gone[:5])} no longer exist. Correct it from `{template}`.",
+        }[state])
     return (f"\n## For the planner\n\n"
             f"- Plan: write it from the template `{TEMPLATES / 'plan.md'}`. Keep every section, in that order.\n"
-            f"{stack_line}\n")
+            f"{stack_line}\n"
+            f"- Project maps: where the rules, the design system and the content layer live, never their values. "
+            f"Correct any map you find incomplete.\n" + "\n".join(maps) + "\n"
+            f"- A shared change that is not reuse needs the human's decision in brief.md's Decisions. Without it, write "
+            f"every question to `{tasks_dir() / status.get('task', '<task>') / 'planner' / 'questions.md'}` from "
+            f"`{TEMPLATES / 'questions.md'}` and report `needs-human`. Ask as many as the task needs.\n")
 
 
 def git_exclude_file(top: Path):
@@ -603,11 +811,14 @@ def cmd_brief(args) -> int:
                        f"or to allow starting on top of them: family brief {task} coder <token> --dirty-ok")
         status["baseline"] = sorted(dirty or [])
     status["state"] = "running"
+    if role == "planner":  # the token files as the human last saw them: a planner's map edit cannot drop one
+        status["token_files"] = sorted(design_token_files() | set(status.get("token_files") or []))
     save(folder, status)
     memory = family_dir() / "roles" / role / "MEMORY.md"
     inputs = [folder / name for name in roles.INPUTS[role] if (folder / name.rstrip("/")).exists()]
     if (role in ("planner", "designer") or role in roles.SHELL_ROLES) and (family_dir() / "stack.md").exists():
         inputs.append(family_dir() / "stack.md")
+    inputs += [map_file(name) for name in MAP_INPUTS.get(role, ()) if map_file(name).is_file()]
     if role in STYLE_ROLES and styleguide():
         inputs.append(styleguide())
     last = next((h for h in reversed(status.get("history") or []) if h.get("status") != "rejected"), {})
@@ -617,6 +828,7 @@ def cmd_brief(args) -> int:
     trace.set_current(root(), task, role)
     if role == "planner":
         outputs.append(f"`{family_dir() / 'stack.md'}` (the project's stack, shared by every task)")
+        outputs.append(f"the project maps in `{family_dir() / roles.PROJECT}/` ({', '.join(roles.MAPS)})")
     if role == "coder":
         outputs.append("the project files the plan names")
     brief = fill(
@@ -668,6 +880,7 @@ def brief_part(folder: Path, status: dict, task: str, token: str, part: str, dir
     inputs = [folder / name for name in roles.INPUTS["coder"] if (folder / name.rstrip("/")).exists()]
     if (family_dir() / "stack.md").exists():
         inputs.append(family_dir() / "stack.md")
+    inputs += [map_file(name) for name in MAP_INPUTS["coder"] if map_file(name).is_file()]
     if styleguide():
         inputs.append(styleguide())
     where = ("You work in your own copy of the project: a git worktree, your working folder. Write project files "
@@ -749,6 +962,23 @@ def check_changes(folder: Path, top: Path, baseline) -> None:
         off_plan = sorted(f for f in changed if not in_plan(f) and not mentions(parts["Deviations"], f))
         if off_plan:
             raise Fail(f"{', '.join(off_plan)} changed outside the plan's Files without a word in Deviations")
+    check_guarded_changes(folder, changed, planned)
+
+
+def check_guarded_changes(folder: Path, changed: set, planned: set) -> None:
+    """Module 15: a token or dependency file changes only as the plan (decided by the human) says, or, with no plan,
+    with a decision in brief.md. A deviation does not cover it."""
+    guarded = guarded_files(changed, json.loads((folder / "status.json").read_text()))
+    if not guarded:
+        return
+    if (folder / "plan.md").is_file():
+        unplanned = [f for f in guarded if not any(touches(f, p) for p in planned)]
+        if unplanned:
+            raise Strict(f"the coder changed {', '.join(unplanned)} (design tokens or dependencies), which the plan's "
+                         f"Files do not name: that is the human's decision. Revert it, or report blocked and say why")
+    elif not brief_decisions(folder):
+        raise Strict(f"the coder changed {', '.join(guarded)} (design tokens or dependencies) with no plan and no "
+                     f"decision in brief.md: that is the human's decision. Revert it, or report blocked and say why")
 
 
 def plain(body: str) -> str:
@@ -1039,8 +1269,12 @@ def rejection_check(role: str, err) -> str:
 def check_content(folder: Path, role: str, status: str, top: Path, baseline) -> None:
     """The role's own checks of what it wrote: the ones a waiver may skip, except their Hard parts."""
     if role == "planner" and status == "done":
+        check_plan_scope(folder, json.loads((folder / "status.json").read_text()))
         check_plan(folder)
         check_stack(top)
+        check_maps()
+    if role == "planner" and status == "needs-human":
+        check_questions(folder)
     if role == "coder" and status == "done":
         check_changes(folder, top, baseline)
     if role == "tester" and status in ("done", "fail"):
@@ -1097,7 +1331,12 @@ def cmd_report(args) -> int:
     entry.update(status=verdict, files=report["files"])
     status["history"].append(entry)
     route = status["route"]
-    if verdict in ("blocked", "needs-human"):
+    if verdict == "needs-human" and role == "planner":
+        wait_for_human(status, f"The planner has questions before it plans: {folder / 'planner' / 'questions.md'}. Ask "
+                               f"the human every one, with its options. Write the answers into {folder / 'brief.md'} "
+                               f"under ## Decisions (- D1 (Q1): <the answer>), then family resume {task}: the planner "
+                               f"runs again.")
+    elif verdict in ("blocked", "needs-human"):
         inbox.add(verdict, report["summary"], project=root().name, task=task, role=role)
         wait_for_human(status, f"The {role} reported {verdict}: {report['summary'][:300]}")
     elif verdict in roles.VERDICTS.get(role, ()) and "coder" in route:
@@ -1124,7 +1363,8 @@ def cmd_report(args) -> int:
                 count_finished(task)
         elif role == "planner" and not status.get("auto"):
             wait_for_human(status, f"The plan is ready in {folder / 'plan.md'}. Show the human its Decision and "
-                                   f"Out of scope in a few lines and wait for a go before the {next_role(status)}.")
+                                   f"Out of scope in a few lines, and every Reuse row that creates, extends or deletes "
+                                   f"something, and wait for a go before the {next_role(status)}.")
     save(folder, status)
     print(f"accepted: {role} {verdict}" + (f" (waived: {report['waived']})" if report.get("waived") else ""))
     if trace.enabled(root()):
@@ -1592,7 +1832,8 @@ def improve_score(since: str) -> tuple:
             if e.get("kind") == "report" and str(e.get("at", "")) > since and e.get("role"):
                 results.setdefault(e["role"], []).append((e.get("at"), e.get("result")))
     for role, seen in sorted(results.items()):
-        last = [r for _, r in sorted(seen)[-ROLE_RUNS:]]
+        # module 15: a planner's questions are how it should work, not a failure
+        last = [r for _, r in sorted(seen) if not (role == "planner" and r == "needs-human")][-ROLE_RUNS:]
         failed = sum(1 for r in last if r in FAMILY_FAILURES)
         if len(last) >= ROLE_RUNS and failed * 3 > len(last):
             score += 3

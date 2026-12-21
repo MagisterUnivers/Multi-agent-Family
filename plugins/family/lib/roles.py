@@ -46,9 +46,20 @@ STATUSES = ("done", "blocked", "needs-human")
 # Verdicts that send a task back to the coder.
 VERDICTS = {"tester": ("fail",), "reviewer": ("changes",)}
 # Sections a planner's plan.md must have, in this order, and those of stack.md.
-PLAN_SECTIONS = ("Requirements", "Out of scope", "Options", "Decision", "Steps", "Files", "Risks", "Checks")
+PLAN_SECTIONS = ("Context", "Requirements", "Out of scope", "Reuse", "Options", "Decision", "Steps", "Files", "Risks",
+                 "Checks")
 STACK_SECTIONS = ("Runtime and package manager", "Framework", "Language", "Styling", "UI building blocks",
                   "Commands", "Conventions", "Style policy")
+# The planner's project maps in .family/project/ (module 15): where the rules, the design system and the
+# content layer live, never their values. Each map and the sections it must have.
+PROJECT = "project"
+MAPS = {
+    "rules.md": ("Rule files",),
+    "design-system.md": ("Tokens", "Theme and global styles", "Shared components", "Icons and fonts"),
+    "content.md": ("Source", "Schema", "Queries and fragments", "Composition"),
+}
+# Files that change the project's dependencies: a plan or a coder changes one only with the human's decision.
+DEPENDENCY_MANIFESTS = ("package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb")
 # Files at the project root whose change makes stack.md stale.
 STACK_MANIFESTS = ("package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb",
                    "pnpm-workspace.yaml", "tsconfig.json")
@@ -164,7 +175,7 @@ def may_write(role: str, rel: PurePosixPath) -> bool:
     if first != FAMILY:
         return role == "coder"
     rest = parts[1:]
-    if role == "planner" and rest == ("stack.md",):
+    if role == "planner" and (rest == ("stack.md",) or (len(rest) == 2 and rest[0] == PROJECT and rest[1] in MAPS)):
         return True
     if len(rest) >= 3 and rest[0] == "roles":
         return rest[1] == role
@@ -179,6 +190,7 @@ def where(role: str) -> str:
     places += [f"{FAMILY}/tasks/<task>/{out}" for out in OUTPUTS[role]]
     if role == "planner":
         places.append(f"{FAMILY}/stack.md")
+        places += [f"{FAMILY}/{PROJECT}/{name}" for name in MAPS]
     if role == "coder":
         places.append("project files outside .family/, .git/ and .claude/")
     return ", ".join(places)
