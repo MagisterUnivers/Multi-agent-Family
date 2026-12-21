@@ -1194,6 +1194,110 @@ class FamilyCliTest(SignedPluginCase):
         path = self.perm_dir / "inbox" / "notes.jsonl"
         return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
 
+    # flow audit (module 17)
+    def traced(self, role, calls):
+        """The tracer's record of a child's run: its transcript with these (tool, input) calls, then SubagentStop."""
+        lines, n = [{"type": "user", "timestamp": "2026-12-21T10:00:00Z", "message": {"content": "the brief"}}], 0
+        for tool, tool_input in calls:
+            n += 1
+            lines.append({"type": "assistant", "timestamp": f"2026-12-21T10:00:{n:02d}Z", "message": {
+                "id": f"m{n}", "model": "claude-x", "usage": {"output_tokens": 10},
+                "content": [{"type": "tool_use", "id": f"t{n}", "name": tool, "input": tool_input}]}})
+            lines.append({"type": "user", "timestamp": f"2026-12-21T10:00:{n:02d}Z", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": f"t{n}", "content": "ok"}]}})
+        path = self.tmp / f"{role}-{len(calls)}.jsonl"
+        path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+        event = {"hook_event_name": "SubagentStop", "agent_type": f"family:{role}", "agent_id": role,
+                 "agent_transcript_path": str(path), "cwd": str(self.root), "session_id": "s1"}
+        subprocess.run(["python3", str(self.plugin / "hooks" / "trace_hook.py")], input=json.dumps(event),
+                       capture_output=True, text=True, env=self.env(), check=True)
+
+    def read(self, path):
+        return ("Read", {"file_path": str(self.root / path)})
+
+    def audit_notes(self):
+        return [(n["kind"], n["role"], n["detail"]) for n in self.inbox() if n["kind"] in ("audit", "human-fix")]
+
+    def test_the_audit_notes_what_the_children_claimed_but_never_did(self):
+        task = self.task("planner", "coder", "tester", "reviewer")
+        folder = self.root / ".family/tasks" / task
+        self.family("brief", task, "planner", self.token)
+        self.traced("planner", [self.read("src/Header.tsx")])  # before child(): its fingerprint probe is a task too
+        self.child(task, "planner")
+        (folder / "plan.md").write_text(PLAN.replace("- Design system: the header's Button",
+                                                     "- Design system: the header's Button, tokens in `src/tokens.css`"))
+        stack = self.root / ".family/stack.md"
+        stack.write_text(stack.read_text().replace("## Commands\nnone", "## Commands\n| What | Command |\n|---|---|\n"
+                                                                          "| test | `pnpm test` |"))
+        self.assertIn("accepted: planner done", self.family("report", task, "planner", self.token))
+        self.family("resume", task)
+        self.family("brief", task, "coder", self.token)
+        self.child(task, "coder")
+        self.traced("coder", [self.read("src/Header.tsx")] * 4)
+        self.family("report", task, "coder", self.token)
+        self.family("brief", task, "tester", self.token)
+        self.child(task, "tester")
+        self.traced("tester", [self.read("src/Header.tsx")])
+        self.family("report", task, "tester", self.token)
+        self.family("brief", task, "reviewer", self.token)
+        self.child(task, "reviewer")
+        self.traced("reviewer", [self.read("README.md")])
+        self.assertIn("finished", self.family("report", task, "reviewer", self.token))
+        found = self.audit_notes()
+        for role, words in (("planner", "never read: src/tokens.css"), ("coder", "the coder never read plan.md"),
+                            ("coder", "read the same file 4 times in one run: src/Header.tsx"),
+                            ("tester", "lists a command the tester never ran: pnpm test"),
+                            ("reviewer", "approved without reading a changed file or running git")):
+            with self.subTest(role=role, words=words):
+                self.assertTrue(any(r == role and words in d for _, r, d in found), found)
+        self.assertFalse(any("src/Header.tsx" in d and r == "planner" for _, r, d in found), found)
+        self.assertEqual(len(self.status(task)["audit"]), len(found))
+        (self.root / "src/Header.tsx").write_text("// the human's fix\n")
+        out = self.family("done", task, "--yes")
+        self.assertIn("audit: planner: plan.md's Context names a file the planner never read: src/tokens.css", out)
+        self.assertIn("audit: human: changed src/Header.tsx after the coder delivered it", out)
+        self.assertIn(("human-fix", "coder", "the human changed a file after the coder delivered it: src/Header.tsx"),
+                      self.audit_notes())
+
+    def test_a_clean_run_leaves_no_audit_note_and_runs_once(self):
+        task = self.task("coder", "tester")
+        self.family("brief", task, "coder", self.token)
+        self.child(task, "coder")
+        self.family("report", task, "coder", self.token)
+        self.family("brief", task, "tester", self.token)
+        self.child(task, "tester")
+        self.family("report", task, "tester", self.token)
+        self.assertEqual(self.status(task)["audit"], [])
+        self.assertEqual(self.audit_notes(), [])
+        self.assertNotIn("audit:", self.family("done", task, "--yes"))
+
+    def test_a_child_far_over_its_roles_usual_tokens_is_noted(self):
+        for n in range(5):  # five earlier coder runs of 1 token each
+            past = self.perm_dir / "traces" / "project" / f"2026-12-0{n + 1}-past"
+            past.mkdir(parents=True)
+            (past / "trace.jsonl").write_text(json.dumps({"kind": "child", "role": "coder", "output_tokens": 1}) + "\n")
+        task = self.task("coder", "tester")
+        self.family("brief", task, "coder", self.token)
+        self.traced("coder", [self.read("plan.md")])  # one message of 10 output tokens
+        self.child(task, "coder")
+        self.family("report", task, "coder", self.token)
+        self.step(task, "tester")
+        self.assertIn(("audit", "coder", "used 10 tokens, over 3 times its usual 1"), self.audit_notes())
+
+    def test_a_fix_round_is_noted_against_the_coder_with_the_checkers_reason(self):
+        task = self.task("coder", "tester")
+        self.step(task, "coder")
+        self.family("brief", task, "tester", self.token)
+        self.child(task, "tester", status="fail")
+        folder = self.root / ".family/tasks" / task
+        report = folder / "tester" / "report.md"
+        report.write_text(report.read_text().replace("summary", "the button is missing from the header"))
+        self.family("report", task, "tester", self.token)
+        self.step(task, "coder")
+        self.assertIn("finished", self.step(task, "tester"))
+        self.assertIn(("audit", "coder", "fix round after the tester: the button is missing from the header"),
+                      self.audit_notes())
+
     def test_a_rejected_report_lands_in_the_inbox(self):
         self.rejected(self.task("coder"), "coder", "session token", token="f" * 32)
         note = self.inbox()[-1]

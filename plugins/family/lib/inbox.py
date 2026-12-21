@@ -18,7 +18,8 @@ from pathlib import Path
 
 import gate
 
-KINDS = ("rejected-report", "fix-loop-limit", "blocked", "needs-human", "stopped", "guard-denial", "human", "review", "waiver")
+KINDS = ("rejected-report", "fix-loop-limit", "blocked", "needs-human", "stopped", "guard-denial", "human", "review", "waiver",
+         "audit", "human-fix")
 
 
 def notes_file() -> Path:

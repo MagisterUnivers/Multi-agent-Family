@@ -97,7 +97,7 @@ Run `family resume [<task-id>]`: it prints the task id and the next step. If the
 
 ## `done <task-id>`
 
-Ask the human to confirm that the task folder will be deleted (role memory stays). Only after a clear yes, run `family done <task-id> --yes`.
+Ask the human to confirm that the task folder will be deleted (role memory stays). Only after a clear yes, run `family done <task-id> --yes`. It prints an `audit:` line for each thing the flow audit found in the run and for each file the human changed after the coder delivered it; show them in a few words: they went to the inbox for the improver.
 
 ## `selftest`
 
