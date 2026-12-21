@@ -71,18 +71,74 @@ def read() -> list:
     return notes
 
 
-def close(ids) -> list:
-    """Marks notes as done; returns the ids it found."""
-    wanted, found = set(ids), []
+def _now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _rewrite(change, keep=lambda note: True) -> list:
+    """Under the lock: change(note) -> bool for every note, then drops the notes keep() refuses.
+    Returns the ids changed or dropped; the file is rewritten only when there are some."""
     with locked() as path:
-        notes = read()
+        notes, touched = read(), []
         for note in notes:
-            if note.get("id") in wanted and note.get("state") == "open":
-                note["state"] = "done"
-                found.append(note["id"])
-        if not found:
-            return found
-        tmp = path.with_suffix(f".{os.getpid()}.tmp")
-        tmp.write_text("".join(json.dumps(n, ensure_ascii=False) + "\n" for n in notes), encoding="utf-8")
-        os.replace(tmp, path)
-    return found
+            if change(note):
+                touched.append(note.get("id"))
+        kept = [n for n in notes if keep(n)]
+        touched += [n.get("id") for n in notes if not keep(n)]
+        if touched:
+            tmp = path.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_text("".join(json.dumps(n, ensure_ascii=False) + "\n" for n in kept), encoding="utf-8")
+            os.replace(tmp, path)
+    return touched
+
+
+def close(ids) -> list:
+    """Marks open notes as done; returns the ids it found."""
+    wanted = set(ids)
+
+    def change(note):
+        if note.get("id") in wanted and note.get("state") == "open":
+            note.update(state="done", done_at=_now())
+            return True
+        return False
+    return _rewrite(change)
+
+
+def propose(ids, task: str) -> list:
+    """The open notes a proposal cites become proposed (module 22): no later improvement sees them again."""
+    wanted = set(ids)
+
+    def change(note):
+        if note.get("id") in wanted and note.get("state") == "open":
+            note.update(state="proposed", proposal=task)
+            return True
+        return False
+    return _rewrite(change)
+
+
+def reopen(task: str) -> list:
+    """A dropped proposal gives its notes back to the inbox."""
+    def change(note):
+        if note.get("state") == "proposed" and note.get("proposal") == task:
+            note["state"] = "open"
+            note.pop("proposal", None)
+            return True
+        return False
+    return _rewrite(change)
+
+
+def finish(task: str) -> list:
+    """A built proposal's notes are done."""
+    def change(note):
+        if note.get("state") == "proposed" and note.get("proposal") == task:
+            note.update(state="done", done_at=_now())
+            return True
+        return False
+    return _rewrite(change)
+
+
+def prune(days: int = 30) -> list:
+    """Drops the notes done more than `days` ago from the file."""
+    cutoff = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return _rewrite(lambda note: False,
+                    keep=lambda note: note.get("state") != "done" or str(note.get("done_at") or note.get("at", "")) > cutoff)
