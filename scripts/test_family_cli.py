@@ -1743,6 +1743,7 @@ class FamilyCliTest(SignedPluginCase):
         self.assertIn("It serves R1", brief)
         wt = self.worktree(task, 1)
         self.assertIn(f"Your copy of the project is `{wt}`", brief)
+        self.assertIn("you need no git there", brief)
         self.assertIn(f"`{wt / 'src/types.ts'}`", brief)
         self.assertTrue((wt / "src/types.ts").is_file(), "the contracts are in the part's worktree")
         self.assertIn("Do not run the project's commands", brief)

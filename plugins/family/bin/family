@@ -1864,7 +1864,8 @@ def brief_part(folder: Path, status: dict, task: str, token: str, part: str) -> 
                    f"per file; the senior adds them when it joins the parts. ")
     where = (f"Your copy of the project is `{copy}`, a git worktree cut for this part from the task's state: the "
              f"contracts are in it. Read and write project files only there, by absolute path (`{copy}/<path>`), never "
-             f"in the main copy at `{root()}`. Your changes file and memory stay at the absolute paths above. A file of "
+             f"in the main copy at `{root()}`. Read them with Read, Glob and Grep at those absolute paths; you need no git there "
+             f"(the command guard refuses `cd` and `git -C`). Your changes file and memory stay at the absolute paths above. A file of "
              f"your part the plan removes: write `- delete: `<path>`` in your changes file; the family deletes it when "
              f"you report. Do not run the project's commands: this copy has no installed dependencies, and the tester "
              f"runs them on the merged result.")
