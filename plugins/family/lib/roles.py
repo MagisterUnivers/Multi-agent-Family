@@ -21,7 +21,8 @@ OUTPUTS = {
     "designer": ("design/",),
     "coder": ("changes.md", "split.md", "integration.md"),  # the senior coder's split and integration (module 18)
     "tester": ("test-report.md",),
-    "reviewer": ("review.md", "plan-review.md", "arbitration.md"),  # also the plan's critic and arbiter (module 19)
+    # also the plan's critic and arbiter (module 19), and the decider of the planner's questions (module 20)
+    "reviewer": ("review.md", "plan-review.md", "arbitration.md", "decisions.md"),
     "improver": ("proposal.md",),
 }
 # The file that must exist when a role reports its work as finished.
@@ -76,6 +77,10 @@ INTEGRATION_SECTIONS = ("Seams checked", "Fixed", "Left for the tester")
 PLAN_REVIEW_SECTIONS = ("Comments",)
 ANSWER_SECTIONS = ("Answers", "Upheld")
 ARBITRATION_SECTIONS = ("Rulings",)
+# The planner's questions have a kind; in auto mode a decider answers all but the critical ones (module 20).
+QUESTION_KINDS = ("token", "component", "content", "dependency", "delete", "value", "scope", "other")
+CRITICAL_KINDS = ("content", "dependency", "delete")
+DECISION_SECTIONS = ("Decisions",)
 TEST_PART_SECTIONS = ("Requirements", "Failures", "Verdict")
 # Sections of the reviewer's review.md, and the severities of a finding (only nits allow an approve).
 REVIEW_SECTIONS = ("Findings", "Quality", "Checked and clean", "Verdict")
