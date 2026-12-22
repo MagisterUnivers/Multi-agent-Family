@@ -20,3 +20,15 @@
 3. **Writable paths for parts in worktrees.** Either let the part write `changes-<n>.md` inside its worktree and have the CLI collect it, or have the write guard allow the task folder of the main copy. The brief should not name a path the part cannot reach.
 4. **Append-only shared files.** The split format needs a kind for a file several parts append to (a stylesheet, a barrel): each part writes its own block into a part-named file the CLI concatenates at merge, or the senior writes those rules in its join step by design. Today the briefs both forbid it and the split asks for it.
 5. **Deletions.** A plan step that deletes a file needs a way to do it: a `Deleted:` line in `changes.md` that the CLI applies with `git rm` at merge, since children have no delete tool and the guard refuses `rm`.
+
+## 2026-12-22 — family resume after the fix-round limit replays the senior's join and every junior tester of a split plan
+
+- **Status:** resolved
+- **Opened:** 2026-12-22 14:19 · **Resolved:** 2026-12-22 14:28
+- **Branch:** `fix/first-run-bugs`
+- **Symptom:** After the human resumes a task stopped at the fix-round limit, next: names the senior coder (integrate) instead of a plain coder fix round; then the junior testers and the senior tester run again. There is also no way to accept the remaining failures and go on to the reviewer.
+- **Context:** Seen in the first real full-route run on 2026-12-21 (two inbox notes, 20:13). cmd_resume sets round to 0; coder_phase and tester_phase read round 0 plus parts.merged as the first build.
+- **Cause:** cmd_resume set round to 0 after the limit. Round 0 is also how coder_phase and tester_phase recognise the first build of a split plan, so a resumed task was taken for one whose merged parts still had to be joined and tested. parts.integrated was written and never read.
+- **Fix:** The round count goes on after a resume and round_limit grants two more rounds, so round 0 only ever means the first build. New: family resume <task> --accept "<the human's words>" records the failures left as a decision, keeps a copy of the checker's report and goes on to the next child.
+- **Files:** `plugins/family/bin/family`, `plugins/family/skills/mom/SKILL.md`, `scripts/test_family_cli.py`
+- **Session:** c7150ea1-a59f-402f-bc29-bd3229db4e78

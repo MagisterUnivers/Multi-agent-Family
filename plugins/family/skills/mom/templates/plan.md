@@ -53,7 +53,7 @@
 ## Files
 | File | Change | Step |
 |---|---|---|
-| `<path>` | <new, edit, delete: what> | 1 |
+| `<path>` | <new, edit, delete: what; a token stylesheet edited in class rules only: edit, no token change: what> | 1 |
 
 ## Risks
 - <risk> → <how the plan limits it>

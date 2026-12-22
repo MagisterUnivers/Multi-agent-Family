@@ -65,6 +65,8 @@ The plugin is installed on the dev machine from this folder (local-path marketpl
 
 For a one-off run without the installed copy: `claude --plugin-dir plugins/family`.
 
+A manual trial in a throwaway project writes to the owner's inbox and traces, and the improver then learns from it. Give trials a permission folder of their own: copy `permission.txt` and `permission.txt.sig` from `~/.claude/family/` to a folder outside every repo, and start `claude` with `FAMILY_PERMISSION_DIR=<that folder>`.
+
 ## GitHub
 
 The repo belongs to the personal account `MagisterUnivers`; the machine's active `gh` account may be a different one.

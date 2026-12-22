@@ -120,7 +120,8 @@ How it decides:
 | `family brief <task> <role> <token>` | prints the child brief for the next step, filled from `templates/child-brief.md` |
 | `family report <task> <role> <token>` | reads the report the child wrote to `<task>/<role>/report.md`; checks the header, the token, that every file it names exists and is the role's to write, and that the role's main output exists; records the step, advances `step`/`round`; prints the next action |
 | `family status [<task>]` | open tasks with state, step, round, next role |
-| `family resume [<task>]` | after the human answered: `waiting-human` → `running` (the latest open task by default); prints the next action |
+| `family resume [<task>]` | after the human answered: `waiting-human` → `running` (the latest open task by default); prints the next action. At the fix-round limit: one fix round and two more after it |
+| `family resume [<task>] --accept "<why>"` | only at the fix-round limit: what the checker still fails becomes a decision `D<n>` in brief.md, its report is kept as `accepted-d<n>.md`, and the run goes on to the next child |
 | `family done <task> --yes` | deletes the task folder (refuses without `--yes`; role memory stays) |
 | `family selftest-check` | after the selftest: which allowed writes landed and which forbidden ones did not; removes them |
 

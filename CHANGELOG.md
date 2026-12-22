@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- **Fixes from the first real full-route run** (F1–F3 of `docs/improvement-plan.md`):
+  - **At the fix-round limit the run goes on where it stopped.** `family resume` no longer replays the senior's join and the junior testers of a split plan; it gives one plain fix round and two more after it. New: `family resume <task> --accept "<why>"` takes what the checker still fails as a decision and goes on to the next child.
+  - **One rejection lists every fault.** A plan, a split, a critic's comments, a test report or a review with five faults comes back once with all five, not five times. The same check on other files now counts as the same check, so a waiver is offered.
+  - **A waiver skips only its own check.** The coder's boundaries and the human's decision on tokens and dependencies are now checked whatever is waived.
+  - **Fewer false alarms.** The flow audit ignores routes, branches, packages and bare names in a plan's Context. A plan may edit a token stylesheet with `no token change` in its Files row and needs no decision; the coder's report is rejected if a token then changed. The tester runs every Check line in the first round and does not blame a task for code it only moves.
 - **Learn mode** (module 23): `/family:mom learn <task>` (`family route … --learn`) is for a human who is learning.
   - The planner asks about every choice the code depends on; every option says Why, Benefit and Cost. Mom asks three to five at a time.
   - The coder, tester and reviewer explain their own choices in `## Decisions I made`.

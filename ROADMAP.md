@@ -74,6 +74,8 @@ Mom creates these files in the target project from the templates in `plugins/fam
 
 **v0 (2026-12-14):** every module is built and unit-tested; the live checks run on real tasks ([the list](docs/modules/08-release.md#live-checks-on-real-data)).
 
+**What is next:** [the improvement plan](docs/improvement-plan.md).
+
 This order gives a working Mom → Planner → Coder loop soonest. The Improver comes right after the Reviewer: it needs a coder, a tester and a reviewer that really work, and the inbox has been collecting since module 3.
 
 ## Improver in detail (module 5b)
