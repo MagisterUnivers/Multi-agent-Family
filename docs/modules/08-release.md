@@ -17,7 +17,7 @@ Status: **built; the tag and the branch protection are the owner's** · Branch: 
 | D3 | **In CI an unsigned plugin fails** (`FAMILY_REQUIRE_SIGNED=1`, or a run whose base is `main`), not only on `main`; `check.sh` verifies the signature with `ssh-keygen -Y verify` against `allowed_signers`, so a fresh manifest with a copied or forged `.sig` fails too | a pull request into `main` is about to become what grantees install |
 | D4 | CI gets `contents: read` only and no secrets | it checks; it never signs, publishes or comments |
 | D5 | **The Bash hole** of the roadmap's module 8 was closed in module 3 (the command guard) | the owner's choice to close it as soon as a child had a shell |
-| D6 | **No `version` in `plugin.json` yet**: v0 is a git tag (`v0.1.0`) on `main`; grantees keep installing from `main` and update on every signed merge | the repo rule: no version until the family is stable; the tag marks the release without freezing updates |
+| D6 | **No `version` in `plugin.json` yet**: v0 is a git tag (`v0.1.0`) on `main`; grantees keep installing from `main` and every signed merge is a new version for them (auto-update is off by default: module 28) | the repo rule: no version until the family is stable; the tag marks the release without freezing updates |
 
 ## Release steps (the owner)
 

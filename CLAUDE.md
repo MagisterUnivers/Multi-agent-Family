@@ -53,7 +53,7 @@ docs/modules/NN-name.md             module specs
 - Never put `hooks`, `mcpServers` or `permissionMode` in an agent file: Claude Code ignores them for plugin agents. Hooks go to `plugins/family/hooks/hooks.json`, MCP servers to `plugins/family/.mcp.json`.
 - `tools:` is the permission boundary. Give each role only what it needs; do not rely on the prompt to keep a role read-only.
 - Refer to plugin files with `${CLAUDE_SKILL_DIR}` or `${CLAUDE_PLUGIN_ROOT}`, never with absolute paths. State that must survive updates goes to `${CLAUDE_PLUGIN_DATA}`.
-- No `version` in `plugin.json` until the family is stable: a git-sourced install then updates on every commit.
+- No `version` in `plugin.json` until the family is stable: for a git-sourced install every commit is then a new version. It arrives by itself only when the user turned auto-update on; otherwise Mom's version check says so (module 28).
 
 ## Testing changes
 

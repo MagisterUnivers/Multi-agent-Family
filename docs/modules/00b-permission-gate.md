@@ -19,7 +19,7 @@ The plugin is plain text that runs on someone else's machine. A determined perso
 - It stops the family from running for anyone without a valid permission, and on any installed copy whose files were changed.
 - It names exactly which files changed, and ties every task the family runs to a permission ID.
 - It cannot see prompts copied out of the plugin into someone's own `~/.claude`; the hooks travel with the plugin, not with copied text. The ownership marker in every prompt (D8) is what makes such a copy recognisable.
-- No telemetry: nothing is sent anywhere. Checks are local and work offline.
+- No telemetry: nothing about the human, the machine or the project is sent anywhere. Checks are local and work offline, with one disclosed exception: at the start of a run the gate downloads the released manifest and revocation list from this public repository ([module 28](28-version-check.md)).
 
 ## Hardening: what we do now and later
 
@@ -42,7 +42,7 @@ Decided in review: the repo stays **public** while the family is being built and
 | D1 | Requests by **email** (primary) and the **issue form** (additional); the form auto-assigns `MagisterUnivers` | assignment sends the owner a GitHub email even without watching settings |
 | D2 | A **permission ID** is a small text file signed with the owner's SSH key (`ssh-keygen -Y sign`) | signatures cannot be forged without the owner's private key; `ssh-keygen` ships with macOS and Linux, no dependencies |
 | D3 | A **dedicated signing key** for the family, not the owner's everyday SSH key | it can be rotated or revoked without touching GitHub or server access |
-| D4 | The plugin ships the owner's **public** key (`security/allowed_signers`) and a **revocation list** (`security/revoked.txt`, IDs only) | anyone can verify, only the owner can sign; revoking reaches every grantee with the next update |
+| D4 | The plugin ships the owner's **public** key (`security/allowed_signers`) and a **revocation list** (`security/revoked.txt`, IDs only) | anyone can verify, only the owner can sign; revoking reaches a grantee at the next start of Mom that can reach GitHub (module 28), otherwise with the next update |
 | D5 | An **integrity manifest**: SHA-256 of every plugin file, signed by the owner (`security/INTEGRITY` + `.sig`) | any change to any file of an installed copy is detected and listed |
 | D6 | Two enforcement points: Mom's **preflight** and a **PreToolUse hook on `Agent`** for `family:*` children | calling a child directly, without Mom, is blocked too |
 | D7 | Permission scopes: `use`, `team` and `owner`; `owner` skips the integrity check | the owner develops from a working copy whose files change all the time |
@@ -74,6 +74,7 @@ Runs in this order and stops at the first failure, with a message that says what
 2. The signature is the owner's (`ssh-keygen -Y verify`, namespace `family-permission`).
 3. Not expired, not in `revoked.txt`, and this machine's ID is in `machines=`.
 4. Unless the scope is `owner`: `INTEGRITY.sig` is the owner's (namespace `family-integrity`) and every plugin file matches its hash. A mismatch lists the changed, added and missing files.
+5. Only at the start of a run: the permission is not in the revocation list on `main` (module 28).
 
 Output on success is one line: `family: licensed to <grantee> (<id>, <scope>)`, which Mom writes into the task.
 
@@ -87,10 +88,10 @@ Output on success is one line: `family: licensed to <grantee> (<id>, <scope>)`, 
 |---|---|
 | once | create the family signing key; its public key goes into `security/allowed_signers`; issue himself an `owner` permission |
 | someone asks | read the request (email or issue), run `scripts/issue-permission.sh`, send the two files |
-| revoke | add the ID to `security/revoked.txt`, merge |
+| revoke | add the ID to `security/revoked.txt`, sign, merge |
 | before each merge to `main` | `scripts/sign-release.sh`: rebuild `INTEGRITY` and sign it |
 
-The last row matters: grantees install from GitHub, and the plugin updates on every commit to `main`. A merge without a fresh signature would stop the family for every grantee. `check.sh` warns while `INTEGRITY` is stale on a branch, and fails on `main`.
+The last row matters: grantees install from GitHub, and every commit to `main` is a new version for them: Claude Code installs it by itself only when they turned auto-update on, otherwise Mom tells them at her next start (module 28). A merge without a fresh signature would stop the family for every grantee. `check.sh` warns while `INTEGRITY` is stale on a branch, and fails on `main`.
 
 ## Files
 
