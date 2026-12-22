@@ -2560,6 +2560,31 @@ class FamilyCliTest(SignedPluginCase):
             self.step(task, role, status=status)
         self.assertEqual(len([d for _, _, d in self.audit_notes() if "fix round after" in d]), 1)
 
+    def test_a_final_answer_with_a_secret_is_refused_and_cleaned(self):
+        secret = "q7Zp" + "4Lm9Xw2Rt6Vb8Nc3"  # made up
+        (self.root / ".env").write_text(f"STRIPE_KEY={secret}\n")
+        task = self.task("fix")
+        self.family("brief", task, "coder", self.token, "--dirty-ok")
+        self.child(task, "coder")
+        report = self.root / ".family/tasks" / task / "coder/report.md"
+        report.write_text(report.read_text() + f"the key is {secret}\n")
+        out = self.family("report", task, "coder", self.token, ok=False)
+        self.assertIn("the final answer holds the value of STRIPE_KEY (.env)", out)
+        self.assertIn("next: coder", out)
+        self.assertIn("the key is [secret]", report.read_text())
+        for path in (p for top in (self.root / ".family", self.perm_dir) for p in top.rglob("*") if p.is_file()):
+            self.assertNotIn(secret, path.read_text(errors="replace"), str(path))
+
+    def test_no_report_deletes_an_env_file(self):
+        (self.root / ".env").write_text("A=1\n")
+        task = self.task("fix")
+        self.family("brief", task, "coder", self.token, "--dirty-ok")
+        self.child(task, "coder")
+        changes = self.root / ".family/tasks" / task / "changes.md"
+        changes.write_text(changes.read_text() + "\n- delete: `.env`\n")
+        self.assertIn("an .env file is the human's", self.family("report", task, "coder", self.token, ok=False))
+        self.assertTrue((self.root / ".env").exists())
+
     def test_an_approve_before_the_fix_finishes_the_task(self):
         for mode, first in (("review-fix", "reviewer"), ("check-fix", "tester")):
             with self.subTest(mode=mode):
