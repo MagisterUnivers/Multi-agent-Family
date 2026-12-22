@@ -8,6 +8,7 @@ throwaway key, so the owner's real key is never needed or touched.
 Run: python3 scripts/test_gate.py
 """
 import json
+import shutil
 import unittest
 
 from testkit import SignedPluginCase, keygen, sign
@@ -128,6 +129,98 @@ class GateTest(SignedPluginCase):
         stored = [p.name for p in (self.perm_dir / "sessions").iterdir()]
         self.assertEqual(len(stored), 1)
         self.assertNotIn(token, stored[0])  # only a hash is kept
+
+    # version (module 28)
+    def publish(self, released, revoked="", key=None):
+        """What main on GitHub serves: the plugin with one more line in Mom's skill, signed at `released`."""
+        mine, served = self.plugin, self.tmp / "released"
+        other = self.tmp / "main"
+        shutil.copytree(mine, other)
+        with open(other / "skills/mom/SKILL.md", "a") as skill:
+            skill.write("a newer line\n")
+        (other / "security/revoked.txt").write_text("# revoked\n" + revoked)
+        self.plugin = other
+        self.sign_release(released)
+        if key:
+            sign(key, "family-integrity", other / "security/INTEGRITY")
+        self.plugin = mine
+        served.mkdir()
+        for name in ("INTEGRITY", "INTEGRITY.sig", "revoked.txt"):
+            shutil.copy(other / "security" / name, served)
+        return served
+
+    def version(self):
+        result = self.gate("session")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout.splitlines()[3]
+
+    def test_an_old_copy_is_told_with_both_dates_and_the_commands(self):
+        self.permit()
+        self.publish("2027-01-05T09:00:00Z")
+        line = self.version()
+        self.assertTrue(line.startswith("version: old (yours 2026-12-01, released 2027-01-05)"), line)
+        self.assertIn("claude plugin marketplace update multi-agent-family && "
+                      "claude plugin update family@multi-agent-family", line)
+
+    def test_a_clone_is_updated_with_git(self):
+        self.permit(scope="owner")
+        self.publish("2027-01-05T09:00:00Z")
+        (self.tmp / ".claude-plugin").mkdir()
+        (self.tmp / ".git").mkdir()
+        self.plugin = self.plugin.rename(self.tmp / "moved")
+        (self.tmp / "plugins").mkdir()
+        self.plugin = self.plugin.rename(self.tmp / "plugins/family")
+        self.assertIn(f'git -C "{self.tmp}" pull --ff-only', self.version())
+
+    def test_the_same_files_and_a_copy_newer_than_main_are_current(self):
+        self.permit()
+        served = self.publish("2026-11-01T09:00:00Z")
+        self.assertEqual(self.version(), "version: current (2026-12-01)")
+        for name in ("INTEGRITY", "INTEGRITY.sig", "revoked.txt"):
+            shutil.copy(self.plugin / "security" / name, served)
+        self.assertEqual(self.version(), "version: current (2026-12-01)")
+
+    def test_signing_the_same_files_again_is_no_new_version(self):
+        self.permit()
+        served = self.publish("2026-11-01T09:00:00Z")
+        manifest = (self.plugin / "security/INTEGRITY").read_text().replace("2026-12-01", "2027-02-01")
+        (served / "INTEGRITY").write_text(manifest)
+        sign(self.key, "family-integrity", served / "INTEGRITY")
+        shutil.copy(self.plugin / "security/revoked.txt", served)
+        self.assertEqual(self.version(), "version: current (2026-12-01)")
+
+    def test_a_permission_revoked_on_main_stops_an_old_copy(self):
+        self.permit()
+        self.publish("2027-01-05T09:00:00Z", revoked="FAM-2026-0001  # left the team\n")
+        self.assertEqual(self.gate("check").returncode, 0)  # the copy itself does not know yet
+        self.assertBlocked(self.gate("session"), "FAM-2026-0001 was revoked")
+        self.assertFalse(list((self.perm_dir / "sessions").glob("*")) if (self.perm_dir / "sessions").exists() else [])
+
+    def test_what_the_owner_did_not_sign_is_ignored(self):
+        self.permit()
+        other = self.tmp / "other_key"
+        keygen(other)
+        served = self.publish("2027-01-05T09:00:00Z", revoked="FAM-2026-0001\n", key=other)
+        self.assertIn("version: not checked", self.version())
+        shutil.rmtree(served), shutil.rmtree(self.tmp / "main")
+        served = self.publish("2027-01-05T09:00:00Z")
+        (served / "revoked.txt").write_text("FAM-2026-0001\n")
+        self.assertIn("version: not checked", self.version())
+
+    def test_without_an_answer_the_session_starts(self):
+        self.permit()
+        self.assertIn("version: not checked", self.version())
+        served = self.publish("2027-01-05T09:00:00Z")
+        (served / "INTEGRITY").write_bytes(b"\xff\xfe not a manifest")
+        sign(self.key, "family-integrity", served / "INTEGRITY")
+        self.assertIn("version: not checked", self.version())
+
+    def test_only_the_session_asks_github(self):
+        self.permit()
+        self.publish("2027-01-05T09:00:00Z", revoked="FAM-2026-0001\n")
+        self.assertEqual(self.gate("check").returncode, 0)
+        event = json.dumps({"tool_input": {"subagent_type": "family:coder"}})
+        self.assertEqual(self.gate("hook", stdin=event).stdout, "")
 
     def test_each_session_gets_a_new_token(self):
         self.permit()

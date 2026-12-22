@@ -51,15 +51,16 @@ class SignedPluginCase(unittest.TestCase):
     def env(self):
         # offline: the pricing page is a local file that tests write when they need one
         return dict(os.environ, FAMILY_PERMISSION_DIR=str(self.perm_dir), FAMILY_MACHINE_ID="test-machine-a",
-                    FAMILY_PRICES_URL=(self.tmp / "pricing.md").as_uri())
+                    FAMILY_PRICES_URL=(self.tmp / "pricing.md").as_uri(),
+                    FAMILY_RELEASE_URL=(self.tmp / "released").as_uri())
 
     def gate(self, *args, stdin=None):
         return subprocess.run(["python3", str(self.plugin / "security" / "gate.py"), *args],
                               input=stdin, capture_output=True, text=True, env=self.env())
 
-    def sign_release(self):
+    def sign_release(self, released="2026-12-01T10:00:00Z"):
         integrity = self.plugin / "security" / "INTEGRITY"
-        integrity.write_text(self.gate("manifest").stdout)
+        integrity.write_text(f"# released {released}\n" + self.gate("manifest").stdout)
         sign(self.key, "family-integrity", integrity)
 
     def permit(self, key=None, **fields):

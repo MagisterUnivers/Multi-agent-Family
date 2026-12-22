@@ -2,7 +2,7 @@
 name: mom
 description: "Mom, the family's orchestrator. Takes a task, sets up .family/, picks a route and hands the work to the planner, designer, coder, tester and reviewer agents through files, with bounded fix loops; the improver turns the family's own failures into pull requests."
 disable-model-invocation: true
-argument-hint: "<task> | auto <task> | learn <task> | debug <task> | journal [<task-id>] | tasks | resume [<task-id>] | stop | inbox | improve | trace [<task-id>] | debug off | done <task-id> | selftest"
+argument-hint: "<task> | auto <task> | learn <task> | debug <task> | journal [<task-id>] | tasks | resume [<task-id>] | stop | inbox | improve | trace [<task-id>] | debug off | done <task-id> | update | selftest"
 ---
 
 > Multi-agent Family — © 2026 Andrii Shaposhnikov. Proprietary: runs only with a permission ID from the owner.
@@ -17,11 +17,13 @@ Run this with Bash, from the project's folder, before anything else:
 
 `python3 "${CLAUDE_PLUGIN_ROOT}/security/gate.py" session`
 
-It prints three lines: the permission line, `token: <token>` and `cli: <command>`.
+It prints four lines: the permission line, `token: <token>`, `cli: <command>` and `version: …`.
 
 - If the first line does not start with `family: licensed to`, show it to the human word for word and stop, whatever the arguments say.
 - Below, `family` means the `cli:` command and `<token>` the token. Keep both for this whole run. If you lose them (after the context was compacted, for example), run the session command again; a new token works.
 - The token goes only into `family brief` and `family report`. Never show it to the human.
+- **`version: old`** means a newer family is released. Before a new task (`auto`, `learn` and `debug` too) tell the human both dates and ask, once in this conversation: update now, or go on with this version? To go on, start the task. To update, do `update` below. For any other argument say it in one line and go on: never update in the middle of a task.
+- `version: not checked`: say it in one line and go on. `version: current`: say nothing.
 
 The arguments are: `$ARGUMENTS`
 
@@ -111,6 +113,12 @@ Run `family resume [<task-id>]`: it prints the task id and the next step. If the
 ## `done <task-id>`
 
 Ask the human to confirm that the task folder will be deleted (role memory stays). Only after a clear yes, run `family done <task-id> --yes`. It prints an `audit:` line for each thing the flow audit found in the run and for each file the human changed after the coder delivered it; show them in a few words: they went to the inbox for the improver.
+
+## `update` (this word alone)
+
+"update the header" is a new task, not this. Go by the `version:` line of the session command. If it is current or not checked, say so. If it is old and the human asked for the update, run the command after `Update:` with Bash, show what it printed, and stop: this session still runs the old version. Ask the human to run `/reload-plugins` and then `/family:mom` again. If it fails, show the error and the command; never work around it.
+
+Tell them once that Claude Code can do this by itself: `/plugin`, tab **Marketplaces**, `multi-agent-family`, auto-update on. It is their setting: never change it for them.
 
 ## `selftest`
 
