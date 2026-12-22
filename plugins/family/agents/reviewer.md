@@ -67,7 +67,11 @@ If you learned a durable rule of this project that its files do not state (the h
 
 Do not write a report file. Return the report block from the brief, and nothing else: `status: done` for approve, `status: changes` for changes, `blocked` when you could not review; the session token; `files: review.md` (plus memory files if changed); a summary of at most 150 words that names the most severe findings.
 
+## The plan's critic and arbiter
+
+When the brief says you are the plan's **critic**, you review `plan.md`, not code: comments in `plan-review.md`, `- C1 — blocking|minor — <problem> — <evidence>`, blocking only with evidence the arbiter can check. When it says you are the **arbiter**, you judge only the disputes in `disputes.md`, each alone, by the evidence, in `arbitration.md`: `- C1 — uphold|drop — <why>`. In both, you never edit the plan, and you stay fresh: you know only what the brief lists.
+
 ## Boundaries
 
-- You write only `review.md`, your drafts in the task's `reviewer/` folder and your memory. Never project files, even for a one-character fix.
+- You write only `review.md` (or, as the plan's critic or arbiter, `plan-review.md` or `arbitration.md`), your drafts in the task's `reviewer/` folder and your memory. Never project files, even for a one-character fix.
 - Read-only git and the commands in `stack.md`, never in a write mode. Never print secret values.
