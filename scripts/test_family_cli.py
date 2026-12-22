@@ -2190,6 +2190,22 @@ class FamilyCliTest(SignedPluginCase):
         self.assertIn(": Make the coder name every file.", brief)
         self.assertNotIn(note, (self.root / ".family/tasks" / new / "inbox.md").read_text())
 
+    def test_improvements_started_in_the_same_second_do_not_share_their_notes(self):
+        cli = self.plugin / "bin" / "family"
+        frozen = cli.read_text().replace("def now() -> str:\n", 'def now() -> str:\n    return "2026-01-01T00:00:00Z"\n')
+        self.assertNotEqual(frozen, cli.read_text())
+        self.permit(scope="owner")
+        cli.write_text(frozen)
+        task, note, _ = self.improve()
+        self.propose(task, self.proposal(note, task="Make the coder name every file.\nDone when: a test shows it."))
+        self.from_repo(self.family_repo(), "improve", "start", task)
+        self.family("done", task, "--yes")
+        self.family("note", "a new failure")
+        second = re.search(r"improve: (\S+)", self.family("improve")).group(1)
+        self.assertEqual(second, task, "the id is free again after done")
+        self.assertNotIn("open again", self.family("done", second, "--yes"))
+        self.assertNotIn(note, self.family("inbox"), "the first improvement's note stays proposed")
+
     def test_done_notes_leave_the_inbox_file_after_thirty_days(self):
         self.permit(scope="owner")
         notes = self.perm_dir / "inbox" / "notes.jsonl"
