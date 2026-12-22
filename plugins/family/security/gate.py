@@ -11,7 +11,8 @@ Usage:
   gate.py check       verify the permission and the plugin's integrity; prints one line
   gate.py hook        PreToolUse hook: reads the hook input on stdin, denies family:* spawns
   gate.py session     check, then start a run: prints the permission line, a session
-                      token and the family CLI command; Mom passes the token to every child
+                      token, the family CLI command and whether this copy is the released
+                      version; Mom passes the token to every child
   gate.py manifest    print the integrity manifest of the plugin (used by sign-release.sh)
   gate.py machine-id  print this machine's ID, to send with a permission request
 
@@ -19,6 +20,10 @@ The permission lives in $FAMILY_PERMISSION_DIR (default ~/.claude/family/):
 permission.txt and permission.txt.sig, signed by the owner's family key.
 A permission works only on the machines listed in it (machines=<id>,<id>).
 Session tokens are kept as hashes in <permission dir>/sessions/ for 24 hours.
+
+One network call, in `session` only: it downloads the signed manifest and the revocation
+list from the family's public repository ($FAMILY_RELEASE_URL overrides the address, for
+tests). The request carries nothing about the user, the machine or the project.
 """
 import datetime
 import hashlib
@@ -29,7 +34,10 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
@@ -45,6 +53,10 @@ SCOPES = {"use", "team", "owner"}
 SKIP_NAMES = {".DS_Store", "__pycache__"}
 MACHINE_SALT = "multi-agent-family:"
 SESSION_TTL = 24 * 3600
+RELEASE_URL = "https://raw.githubusercontent.com/MagisterUnivers/Multi-agent-Family/main/plugins/family/security"
+RELEASE_WAIT = 5  # seconds
+UPDATE = ("claude plugin marketplace update multi-agent-family && "
+          "claude plugin update family@multi-agent-family")
 
 HOW_TO_ASK = (
     "Multi-agent Family is proprietary (© 2026 Andrii Shaposhnikov) and runs only with a permission ID. "
@@ -115,10 +127,12 @@ def parse_permission(text: str) -> dict:
     return fields
 
 
+def listed_ids(text: str) -> set:
+    return {line.split("#", 1)[0].strip() for line in text.splitlines()} - {""}
+
+
 def revoked_ids() -> set:
-    if not REVOKED.exists():
-        return set()
-    return {line.split("#", 1)[0].strip() for line in REVOKED.read_text().splitlines()} - {""}
+    return listed_ids(REVOKED.read_text()) if REVOKED.exists() else set()
 
 
 def plugin_files():
@@ -135,14 +149,20 @@ def manifest() -> str:
     return "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {rel}\n" for rel, p in plugin_files())
 
 
+def parse_manifest(text: str) -> tuple:
+    """(when it was signed, {file: hash}); the first line is `# released <UTC time>`."""
+    released = re.match(r"# released (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)$", text.split("\n", 1)[0])
+    files = dict(reversed(line.split("  ", 1)) for line in text.splitlines() if line and not line.startswith("#"))
+    return released.group(1) if released else "", files
+
+
 def check_integrity() -> None:
     if not INTEGRITY.exists() or not INTEGRITY_SIG.exists():
         raise GateError("This copy of the plugin has no signed integrity manifest.")
     recorded = INTEGRITY.read_bytes()
     if not verify_signature(recorded, INTEGRITY_SIG, NS_INTEGRITY):
         raise GateError("The plugin's integrity manifest is not signed by the owner.")
-    expected = dict(reversed(line.split("  ", 1)) for line in recorded.decode().splitlines() if line)
-    actual = dict(reversed(line.split("  ", 1)) for line in manifest().splitlines() if line)
+    expected, actual = parse_manifest(recorded.decode())[1], parse_manifest(manifest())[1]
     changed = sorted(f for f in expected if f in actual and actual[f] != expected[f])
     added = sorted(set(actual) - set(expected))
     missing = sorted(set(expected) - set(actual))
@@ -176,6 +196,57 @@ def check() -> dict:
     if fields["scope"] != "owner":
         check_integrity()
     return fields
+
+
+def download(name: str) -> bytes:
+    url = f"{os.environ.get('FAMILY_RELEASE_URL', RELEASE_URL)}/{name}"
+    curl = shutil.which("curl")
+    if curl:  # a hard time limit and the system's certificates, which python.org's Python on macOS lacks
+        return subprocess.run([curl, "-q", "-fsSL", "--max-time", str(RELEASE_WAIT), url],
+                              capture_output=True, check=True, timeout=RELEASE_WAIT + 1).stdout
+    with urllib.request.urlopen(url, timeout=RELEASE_WAIT) as answer:
+        return answer.read()
+
+
+def released_version():
+    """(when, {file: hash}, revoked IDs) of the plugin on main, or None when GitHub does not answer or the answer is
+    not the owner's: its signature must hold, and the revocation list must be the one that manifest names."""
+    try:
+        with ThreadPoolExecutor(3) as pool:
+            data, signature, revoked = pool.map(download, ("INTEGRITY", "INTEGRITY.sig", "revoked.txt"))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "INTEGRITY.sig"
+            path.write_bytes(signature)
+            if not verify_signature(data, path, NS_INTEGRITY):
+                return None
+        when, files = parse_manifest(data.decode())
+        if hashlib.sha256(revoked).hexdigest() != files.get("security/revoked.txt"):
+            return None
+        return when, files, listed_ids(revoked.decode())
+    except Exception:  # whatever went wrong with the network or the answer never stops a run
+        return None
+
+
+def update_command() -> str:
+    """A clone installed as a folder is updated with git, an installed copy with Claude Code."""
+    repo = PLUGIN_ROOT.parents[1]
+    if (repo / ".git").exists() and (repo / ".claude-plugin").is_dir() and repo.parent.name != "marketplaces":
+        return f'git -C "{repo}" pull --ff-only'
+    return UPDATE
+
+
+def version_line(fields: dict) -> str:
+    """Whether this copy is the released one. A permission revoked on main stops here, however old the copy is."""
+    released = released_version()
+    if not released:
+        return "version: not checked (GitHub did not answer, or not with the owner's signature)"
+    when, files, revoked = released
+    if fields["id"] in revoked:
+        raise GateError(f"Permission {fields['id']} was revoked.")
+    mine, my_files = parse_manifest(INTEGRITY.read_text() if INTEGRITY.exists() else "")
+    if files != my_files and when > mine:
+        return f"version: old (yours {mine[:10] or 'unknown'}, released {when[:10]}). Update: {update_command()}"
+    return f"version: current ({mine[:10] or 'unknown'})"
 
 
 def sessions_dir() -> Path:
@@ -243,6 +314,7 @@ def run_check() -> int:
 def run_session() -> int:
     try:
         fields = check()
+        version = version_line(fields)
         token = new_session(fields)
     except GateError as err:
         print(f"family: blocked. {err} {HOW_TO_ASK}{this_machine()}")
@@ -250,6 +322,7 @@ def run_session() -> int:
     print(licensed_line(fields))
     print(f"token: {token}")
     print(f'cli: python3 "{PLUGIN_ROOT / "bin" / "family"}"')
+    print(version)
     return 0
 
 

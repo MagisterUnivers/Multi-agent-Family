@@ -24,7 +24,9 @@ sign_file() { # namespace file
   fi
 }
 
-python3 "$SECURITY/gate.py" manifest > "$SECURITY/INTEGRITY"
+# The first line orders the versions: a copy is old when the manifest on main was signed later than its own.
+manifest="$(python3 "$SECURITY/gate.py" manifest)"
+printf '# released %s\n%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$manifest" > "$SECURITY/INTEGRITY"
 rm -f "$SECURITY/INTEGRITY.sig"
 sign_file family-integrity "$SECURITY/INTEGRITY"
-echo "Signed $(wc -l < "$SECURITY/INTEGRITY" | tr -d ' ') plugin files into plugins/family/security/INTEGRITY."
+echo "Signed $(grep -vc '^#' "$SECURITY/INTEGRITY") plugin files into plugins/family/security/INTEGRITY."

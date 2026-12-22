@@ -98,7 +98,8 @@ if git -C "$ROOT" grep -qE 'BEGIN OPENSSH PRIVATE[ ]KEY' -- . 2>/dev/null; then 
 branch="${GITHUB_BASE_REF:-${GITHUB_REF_NAME:-$(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)}}"
 current_manifest="$(python3 "$PLUGIN/security/gate.py" manifest)"
 integrity_signed() {
-  [ -f "$PLUGIN/security/INTEGRITY.sig" ] && [ "$current_manifest" = "$(cat "$PLUGIN/security/INTEGRITY" 2>/dev/null)" ] &&
+  [ -f "$PLUGIN/security/INTEGRITY.sig" ] && [ "# released" = "$(head -c 10 "$PLUGIN/security/INTEGRITY" 2>/dev/null)" ] &&
+    [ "$current_manifest" = "$(tail -n +2 "$PLUGIN/security/INTEGRITY")" ] &&
     ssh-keygen -q -Y verify -f "$PLUGIN/security/allowed_signers" -I owner@multi-agent-family -n family-integrity \
       -s "$PLUGIN/security/INTEGRITY.sig" < "$PLUGIN/security/INTEGRITY" >/dev/null 2>&1
 }

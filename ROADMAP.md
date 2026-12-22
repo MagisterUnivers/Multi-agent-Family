@@ -71,6 +71,7 @@ Mom creates these files in the target project from the templates in `plugins/fam
 | 21 ✓ | **Part worktrees** | the CLI cuts each part's worktree from the task's state; shared files go through the senior; planned deletions | [21-part-worktrees](docs/modules/21-part-worktrees.md) |
 | 22 ✓ | **The improver forgets what is done** | proposed notes leave the inbox, merged improvements close them and leave the improver's memory, old done notes are pruned | [22-improver-forgets](docs/modules/22-improver-forgets.md) |
 | 23 ✓ | **Learn mode** | the human decides every open choice (Why, Benefit, Cost), the roles explain theirs, a 14-day journal walks a bug back to its answer | [23-learn-mode](docs/modules/23-learn-mode.md) |
+| 28 ✓ | **Version check** | at each start Mom compares her copy with the signed manifest on `main`, offers the update, and stops a permission revoked there | [28-version-check](docs/modules/28-version-check.md) |
 
 **v0 (2026-12-14):** every module is built and unit-tested; the live checks run on real tasks ([the list](docs/modules/08-release.md#live-checks-on-real-data)).
 

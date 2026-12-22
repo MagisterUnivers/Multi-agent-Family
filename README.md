@@ -26,6 +26,7 @@ It is one Claude Code plugin, built only on what Claude Code already has: subage
 - [The tracer and self-improvement](#the-tracer-and-self-improvement)
 - [Use](#use)
 - [Install](#install)
+- [Stay up to date](#stay-up-to-date)
 - [Project layout](#project-layout)
 - [Documentation](#documentation)
 - [Develop](#develop)
@@ -161,6 +162,7 @@ A rejected report does not stop the task. The child runs again, one model up, wi
 /family:mom improve              the Improver proposes one fix from them and the traces: the owner's family builds it as a PR
                                  on a yes; anyone else gets an issue draft to send to the owner
 /family:mom done <task-id>       delete a finished task's folder (role memory and traces stay)
+/family:mom update               is a newer family released? installs it on your yes
 /family:mom selftest             every child can write its own files and nothing else
 ```
 
@@ -176,6 +178,24 @@ claude plugin install family@multi-agent-family --scope user
 ```
 
 Put the two files of your permission ID (`permission.txt`, `permission.txt.sig`) into `~/.claude/family/`. A permission works only on the machines it was issued for: when you ask, send your machine ID. `/family:mom` prints it in its "blocked" message. Then run `/reload-plugins` in an open session, or start a new one. Without a valid permission ID, or on a modified copy, the family refuses to start.
+
+## Stay up to date
+
+Each time you start Mom she compares your copy with the released one. When yours is old she says so and asks: update now, or go on. She never updates by herself or in the middle of a task.
+
+Claude Code can also update the plugin on its own. For a marketplace like this one that is **off by default**, so turn it on once: run `/plugin`, open the **Marketplaces** tab, choose `multi-agent-family` and turn auto-update on.
+
+| To | Run |
+|---|---|
+| check for a new version, and install it on your yes | `/family:mom update` |
+| update by hand, in a terminal: first the marketplace | `claude plugin marketplace update multi-agent-family` |
+| then the plugin | `claude plugin update family@multi-agent-family` |
+| load the new version into an open session | `/reload-plugins` |
+| see what changed | [CHANGELOG.md](CHANGELOG.md) |
+
+If you installed from a clone, update it with `git pull` in the clone's folder, then `/reload-plugins`.
+
+**What is sent.** To compare, the permission gate downloads three public files of this repository from GitHub: the signed list of file hashes, its signature and the list of revoked permissions. The request says nothing about you, your machine or your project. Without a network Mom says the version was not checked and works as usual.
 
 ## Project layout
 
@@ -202,7 +222,7 @@ docs/modules/                       one spec per module
 | [docs/modules/](docs/modules/) | one spec per module: goal, decisions with their reasons, files, done-when, out of scope |
 | [Permission gate](docs/modules/00b-permission-gate.md) | how permission IDs, machine binding and the integrity manifest work |
 | [Mom](docs/modules/01-mom.md) · [Planner](docs/modules/02-planner.md) · [Coder](docs/modules/03-coder.md) · [Tester](docs/modules/04-tester.md) · [Reviewer](docs/modules/05-reviewer.md) · [Improver](docs/modules/05b-improver.md) · [Designer](docs/modules/06-designer.md) | the roles |
-| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) · [Models](docs/modules/13-models.md) · [Recovery](docs/modules/14-recovery.md) · [Planner context](docs/modules/15-planner-context.md) · [Acceptance](docs/modules/16-acceptance.md) · [Flow audit](docs/modules/17-flow-audit.md) · [Seniors](docs/modules/18-seniors.md) · [Critics](docs/modules/19-critics.md) · [Auto planner](docs/modules/20-auto-planner.md) · [Part worktrees](docs/modules/21-part-worktrees.md) · [Improver forgets](docs/modules/22-improver-forgets.md) · [Learn mode](docs/modules/23-learn-mode.md) | the features around them |
+| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) · [Models](docs/modules/13-models.md) · [Recovery](docs/modules/14-recovery.md) · [Planner context](docs/modules/15-planner-context.md) · [Acceptance](docs/modules/16-acceptance.md) · [Flow audit](docs/modules/17-flow-audit.md) · [Seniors](docs/modules/18-seniors.md) · [Critics](docs/modules/19-critics.md) · [Auto planner](docs/modules/20-auto-planner.md) · [Part worktrees](docs/modules/21-part-worktrees.md) · [Improver forgets](docs/modules/22-improver-forgets.md) · [Learn mode](docs/modules/23-learn-mode.md) · [Version check](docs/modules/28-version-check.md) | the features around them |
 | [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | how to propose a change, how to report a vulnerability |
 
 ## Develop
