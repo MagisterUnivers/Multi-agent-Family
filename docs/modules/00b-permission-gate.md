@@ -44,7 +44,7 @@ Decided in review: the repo stays **public** while the family is being built and
 | D3 | A **dedicated signing key** for the family, not the owner's everyday SSH key | it can be rotated or revoked without touching GitHub or server access |
 | D4 | The plugin ships the owner's **public** key (`security/allowed_signers`) and a **revocation list** (`security/revoked.txt`, IDs only) | anyone can verify, only the owner can sign; revoking reaches a grantee at the next start of Mom that can reach GitHub (module 28), otherwise with the next update |
 | D5 | An **integrity manifest**: SHA-256 of every plugin file, signed by the owner (`security/INTEGRITY` + `.sig`) | any change to any file of an installed copy is detected and listed |
-| D6 | Two enforcement points: Mom's **preflight** and a **PreToolUse hook on `Agent`** for `family:*` children | calling a child directly, without Mom, is blocked too |
+| D6 | Two enforcement points: Mom's **preflight** and a **PreToolUse hook on `Agent`** for `family:*` children | calling a child directly, without Mom, is blocked too. [Module 29](29-accountability.md) adds two checks that do not use this gate |
 | D7 | Permission scopes: `use`, `team` and `owner`; `owner` skips the integrity check | the owner develops from a working copy whose files change all the time |
 | D8 | A one-line **ownership marker** in every agent and skill body (not in templates) | a copied prompt keeps saying whose it is and that it needs a permission ID; costs ~20 tokens per call |
 | D10 | A permission works only on the **machines listed in it**: `machines=` holds salted hashes of hardware IDs (macOS `IOPlatformUUID`, Linux `/etc/machine-id`) | a shared permission file is useless on another machine, with no server; the raw hardware ID never leaves the machine |
@@ -88,7 +88,7 @@ Output on success is one line: `family: licensed to <grantee> (<id>, <scope>)`, 
 |---|---|
 | once | create the family signing key; its public key goes into `security/allowed_signers`; issue himself an `owner` permission |
 | someone asks | read the request (email or issue), run `scripts/issue-permission.sh`, send the two files |
-| revoke | add the ID to `security/revoked.txt`, sign, merge |
+| revoke | add the ID to `security/revoked.txt`, sign, merge; after a leak: [the runbook](../runbooks/leak-response.md) |
 | before each merge to `main` | `scripts/sign-release.sh`: rebuild `INTEGRITY` and sign it |
 
 The last row matters: grantees install from GitHub, and every commit to `main` is a new version for them: Claude Code installs it by itself only when they turned auto-update on, otherwise Mom tells them at her next start (module 28). A merge without a fresh signature would stop the family for every grantee. `check.sh` warns while `INTEGRITY` is stale on a branch, and fails on `main`.

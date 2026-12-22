@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **Accountability** (module 29).
+  - The write guard and the `family` CLI each check the license again with their own code, and compare each other's files with the signed manifest. Changing `gate.check()` no longer switches all three off. Both also pin the owner's key.
+  - `scripts/issue-permission.sh` takes `--email` and `--notes` for the owner's private registry. A [runbook](docs/runbooks/leak-response.md) says what to do when a permission or a copy leaks.
 - **README: every command in one section.** Mom's commands, what to ask her in words, install and update, and the scripts for working on the family.
 - **Version check** (module 28). Claude Code does not update third-party plugins by itself unless the user turns that on, so an old copy never knew it was old.
   - At each start Mom compares her copy with the signed manifest on `main`. On an old copy she shows a ready message (both dates, the commands, how to turn auto-update on) and asks: update now or go on. `/family:mom update` does it on request.
