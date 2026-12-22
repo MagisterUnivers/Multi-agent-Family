@@ -296,7 +296,14 @@ def check_session(token: str) -> dict:
     return fields
 
 
+def fingerprint(fields: dict) -> str:
+    """A short, stable handle of a permission for the owner's local logs. Not a secret: IDs are few and guessable,
+    so anyone can hash them all and find the one behind it."""
+    return hashlib.sha256(fields["id"].encode()).hexdigest()[:8]
+
+
 def licensed_line(fields: dict) -> str:
+    """Names the grantee on every start and in every brief: a leaked run shows whose permission it used."""
     return f"family: licensed to {fields['grantee']} ({fields['id']}, {fields['scope']})"
 
 
