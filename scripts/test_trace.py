@@ -246,6 +246,31 @@ class TraceTest(SignedPluginCase):
                      "**Read**", "the file body", "second turn"):
             self.assertIn(text, full)
 
+    def test_a_secret_a_child_read_stays_out_of_every_trace(self):
+        secret = "q7Zp" + "4Lm9Xw2Rt6Vb8Nc3"  # made up
+        (self.root / ".env").write_text(f"STRIPE_KEY={secret}\n")
+        task = self.started(debug=True)
+        self.child_run(calls=[("Read", {"file_path": str(self.root / ".env")}, f"1\tSTRIPE_KEY={secret}", False),
+                              ("Bash", {"command": "npm test"}, f"bad key {secret}", True)])
+        (self.root / ".family/tasks" / task / "coder").mkdir(exist_ok=True)
+        (self.root / ".family/tasks" / task / "coder/report.md").write_text(f"token: {self.token}\nsummary: {secret}\n")
+        self.family("report", task, "coder", self.token, ok=None)
+        text = self.all_text()
+        self.assertIn("STRIPE_KEY=[secret]", text)
+        self.assertIn("bad key [secret]", text)
+        self.assertNotIn(secret, text)
+
+    def test_a_half_written_line_waits_for_the_next_copy(self):
+        task = self.started(debug=True)
+        main, line = self.tmp / "main.jsonl", json.dumps({"type": "user", "message": {"content": "whole"}}) + "\n"
+        main.write_text(line + line[:20])
+        self.hook({"hook_event_name": "Stop", "transcript_path": str(main)})
+        copy = self.traces() / task / "transcripts" / "mom-s1.jsonl"
+        self.assertEqual(copy.read_text(), line)
+        main.write_text(line + line)
+        self.hook({"hook_event_name": "Stop", "transcript_path": str(main)})
+        self.assertEqual(copy.read_text(), line + line)
+
     def copy_two(self, task):
         for agent in ("old", "new"):
             big = self.transcript(f"{agent}.jsonl", [{"type": "user", "message": {"content": "x" * 700_000}}])
