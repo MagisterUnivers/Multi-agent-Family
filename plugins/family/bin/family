@@ -2861,7 +2861,7 @@ def cmd_improve(args) -> int:
                                           "costs and where runs fail.\n\n" + trace.all_summary(traces, owner))
     # key: task ids repeat (one improvement a day has one title), so the notes remember this run's own key
     status.update(route=["improver"], step=0, round=0, state="briefed", waiting=None, rounds_used_up=False,
-                  improve={"owner": owner, "notes": [n["id"] for n in notes], "key": f"{task}@{now()}"})
+                  improve={"owner": owner, "notes": [n["id"] for n in notes], "key": f"{task}@{os.urandom(8).hex()}"})
     (folder / "improver").mkdir(exist_ok=True)
     save(folder, status)
     print(f"improve: {task} with {len(notes)} open note(s) and {len(traces)} trace(s); " + ("owner: an accepted proposal is built in the family repo."
