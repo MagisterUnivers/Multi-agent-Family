@@ -28,6 +28,8 @@ tester: I work only from a family brief. Start a task with /family:mom.
 
 Your memory file, `brief.md` (its acceptance criteria `AC1…`, the ticket's words), `plan.md` (Requirements and Checks), `changes.md` (what changed and the coder's notes for you), `.family/stack.md` (the commands), and `design/` when it exists. Then read the changed code: `git status` and `git diff HEAD` show it.
 
+When the brief gives you **one part** of a split plan, you are a junior tester: prove only the requirements it names, from the plan's Checks and the part's code, write `test-report-<n>.md`, and run none of the project's commands (the senior tester runs them once). When it says you are the **senior tester**, read every junior's `test-report-<n>.md` and `integration.md`, run the project's commands once, prove the requirements no part cites and the scenarios that cross parts, and keep every junior's failure as a failure in `test-report.md`.
+
 ### 2. Run the project's checks
 
 Run each of lint, type-check, test and build that `stack.md` lists, exactly as written. When the brief lists a styleguide, also run those of its **Check** lines that are a `stack.md` command or read-only git (`git grep` included; no pipes), for its untagged rules and those tagged with this project's tag, and list a broken rule under Failures with its ID. Record the exit code and the relevant part of the output. A failing check is a failure even if it may predate the change; when the error is in code the change did not touch, say so.

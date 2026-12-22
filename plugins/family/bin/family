@@ -163,66 +163,360 @@ def plan_steps(folder: Path) -> int:
 
 
 def model_for(role: str, status: dict, folder: Path) -> str:
-    """The cheapest model for this child's step: the base table, haiku for the coder of a small or a
-    split plan, one step up the ladder per fix round of the coder and per rejected report of the role."""
+    """The cheapest model for this child's step: the base table, haiku for the coder of a small plan and for
+    the junior coders and testers of a split one, sonnet for the seniors (module 18), one step up the ladder per
+    fix round of the coder and per rejected report of the role."""
     base = BASE_MODEL.get(role, "sonnet")
     planned = plan_files(folder)
     small = bool(planned) and len(planned) <= SMALL_PLAN_FILES and plan_steps(folder) <= SMALL_PLAN_STEPS
-    if role == "coder" and (small or plan_parts(folder)):
+    phase = coder_phase(status, folder) if role == "coder" else ""
+    if role == "coder" and (phase == "build" or (small and not phase)):
         base = "haiku"
+    if role == "tester" and tester_phase(status, folder) == "senior":
+        base = "sonnet"
     bumps = sum(1 for h in status.get("history") or [] if h.get("role") == role and h.get("status") == "rejected")
     if role == "coder":
         bumps += status.get("round", 0)
     return MODEL_LADDER[min(MODEL_LADDER.index(base) + bumps, len(MODEL_LADDER) - 1)]
 
 
-# ---------- parts (module 13)
+# ---------- seniors and parts (modules 13 and 18)
 
-PART_LINE = re.compile(r"^\s*-\s*Part\s+(\d+)\s*:(.*)$", re.MULTILINE | re.IGNORECASE)
+SENIOR_FILES = 6
+CODER_OUTPUT = {"split": "split.md", "integrate": "integration.md", "build": "changes.md", "": "changes.md"}
+PART_LINE = re.compile(r"^\s*-\s*Part\s+(\d+)\s*(?:\(([^)]*)\))?\s*:(.*)$", re.MULTILINE | re.IGNORECASE)
 
 
-def plan_parts(folder: Path) -> list:
-    """[(n, text, files)] of the plan's Parts section; [] when the plan is not split."""
-    plan = folder / "plan.md"
-    if not plan.is_file():
+def split_parts(folder: Path) -> list:
+    """[(n, text, files, requirements)] of split.md's Parts; [] when the senior has not cut the plan."""
+    split = folder / "split.md"
+    if not split.is_file():
         return []
-    body = dict(sections(plan.read_text())).get("Parts", "")
-    return [(int(m.group(1)), m.group(2).strip(), set(re.findall(r"`([^`\s]+)`", m.group(2))))
-            for m in PART_LINE.finditer(body)]
+    body = dict(sections(split.read_text())).get("Parts", "")
+    return [(int(m.group(1)), m.group(3).strip(), set(re.findall(r"`([^`\s]+)`", m.group(3))),
+             re.findall(r"\bR\d+\b", m.group(2) or "")) for m in PART_LINE.finditer(plain(body))]
 
 
-def check_parts(folder: Path) -> None:
-    parts = plan_parts(folder)
-    if not parts:
-        return
-    numbers = [n for n, _, _ in parts]
-    if len(parts) < 2 or sorted(numbers) != list(range(1, len(parts) + 1)):
-        raise Fail("plan.md Parts must number two or more parts 1, 2, …, or be left out")
-    planned = plan_files(folder)
-    seen = {}
-    for n, _, files in parts:
-        if not files:
-            raise Fail(f"plan.md Part {n} names no file in backticks")
-        for f in sorted(files):
-            if f in seen:
-                raise Fail(f"plan.md Parts overlap: {f} is in Part {seen[f]} and Part {n}")
-            if not (f in planned or any(p.endswith("/") and f.startswith(p) for p in planned)):
-                raise Fail(f"plan.md Part {n} names {f}, which is not in the plan's Files")
-            seen[f] = n
+def big_plan(folder: Path) -> bool:
+    return len(plan_files(folder)) >= SENIOR_FILES
+
+
+def coder_phase(status: dict, folder: Path) -> str:
+    """'split', 'build' or 'integrate' while the senior coder's first round of a big plan runs; '' otherwise."""
+    if next_role(status) != "coder" or status.get("round", 0) != 0:
+        return ""
+    info = status.get("parts") or {}
+    if info.get("solo") or not (info or big_plan(folder)):
+        return ""
+    if not info.get("split"):
+        return "split"
+    return "integrate" if info.get("merged") else "build"
+
+
+def tester_phase(status: dict, folder: Path) -> str:
+    """'parts' while the junior testers of a split plan run, 'senior' after them; '' otherwise."""
+    if next_role(status) != "tester" or status.get("round", 0) != 0 or not (status.get("parts") or {}).get("merged"):
+        return ""
+    owned = [n for n, _, _, reqs in split_parts(folder) if reqs]
+    if not owned:
+        return ""
+    done = (status.get("tests") or {}).get("done", {})
+    return "senior" if all(str(n) in done for n in owned) else "parts"
 
 
 def parts_pending(status: dict, folder: Path) -> bool:
-    """The coder's first round of a split plan, before its parts are merged."""
-    return (next_role(status) == "coder" and status.get("round", 0) == 0 and bool(plan_parts(folder))
-            and not (status.get("parts") or {}).get("merged"))
+    """The junior coders' turn: the senior has cut the plan, the parts are not merged yet."""
+    return coder_phase(status, folder) == "build"
+
+
+def in_plan(path: str, planned: set) -> bool:
+    return path in planned or any(p.endswith("/") and path.startswith(p) for p in planned)
+
+
+def check_split(folder: Path, status: dict) -> tuple:
+    """The senior coder's cut: (contracts, the files it changed, whether one coder builds the plan instead).
+    Strict: nothing is built twice or left out, before any junior runs."""
+    path = folder / "split.md"
+    if not path.is_file():
+        raise Strict("the senior reported done but split.md does not exist")
+    text = path.read_text()
+    try:
+        found = check_sections("split.md", text, roles.SPLIT_SECTIONS)
+    except Fail as err:
+        raise Strict(str(err)) from err
+    changed = changed_files(root())
+    if changed is None:
+        raise Strict("the project is not a git working copy: parts need git")
+    changed -= set(status.get("baseline") or [])
+    planned = plan_files(folder)
+    contracts = [norm(p) for p in map_paths(found["Contracts"])]
+    parts = split_parts(folder)
+    if not parts:
+        if not re.match(r"[-*\s]*none\b", plain(found["Parts"]).strip(), re.IGNORECASE):
+            raise Strict("split.md Parts lists no part (- Part 1 (R1): <what> — files: `a`, `b`) and does not say "
+                         "none — <why>")
+        if changed or contracts:
+            raise Strict(f"split.md cuts no part, so there is no contract to write; one coder builds the plan. "
+                         f"Undo {', '.join(sorted(changed) or contracts)}")
+        return [], set(), True
+    unnamed = sorted(changed - set(contracts))
+    if unnamed:
+        raise Strict(f"the senior changed {', '.join(unnamed)}, which split.md's Contracts does not name: before the "
+                     f"parts, it writes contracts only")
+    for c in contracts:
+        if not in_plan(c, planned):
+            raise Strict(f"contract {c} is not in the plan's Files")
+    if len(parts) < 2 or sorted(n for n, _, _, _ in parts) != list(range(1, len(parts) + 1)):
+        raise Strict("split.md Parts must number two or more parts 1, 2, …, or say none — <why>")
+    known, seen = set(plan_requirements(folder)), {}
+    for n, _, files, reqs in parts:
+        if not files:
+            raise Strict(f"split.md Part {n} names no file in backticks")
+        unknown = [r for r in reqs if r not in known]
+        if unknown:
+            raise Strict(f"split.md Part {n} cites {', '.join(unknown)}, which plan.md's Requirements do not have")
+        for f in sorted(files):
+            if f in seen:
+                raise Strict(f"split.md Parts overlap: {f} is in Part {seen[f]} and Part {n}")
+            if f in contracts:
+                raise Strict(f"split.md Part {n} names {f}, which is a contract: the parts use contracts, never change them")
+            if not in_plan(f, planned):
+                raise Strict(f"split.md Part {n} names {f}, which is not in the plan's Files")
+            seen[f] = n
+    missing = sorted(f for f in planned if not f.endswith("/") and f not in seen and f not in contracts)
+    if missing:
+        raise Strict(f"no part builds {', '.join(missing)} and it is no contract: every file of the plan's Files is "
+                     f"in one part or the contracts")
+    return contracts, changed, False
+
+
+def check_integration(folder: Path, status: dict) -> list:
+    """The files the senior changed since the merge: all in the plan's Files, each named under Fixed."""
+    path = folder / "integration.md"
+    if not path.is_file():
+        raise Strict("the senior reported done but integration.md does not exist")
+    try:
+        found = check_sections("integration.md", path.read_text(), roles.INTEGRATION_SECTIONS)
+    except Fail as err:
+        raise Strict(str(err)) from err
+    delivered = status.get("delivered") or {}
+    changed = (changed_files(root()) or set()) - set(status.get("baseline") or [])
+    fixed = sorted(f for f in changed | set(delivered) if file_hash(root() / f) != delivered.get(f))
+    planned, contracts = plan_files(folder), set((status.get("parts") or {}).get("contracts") or [])
+    outside = [f for f in fixed if not in_plan(f, planned) and f not in contracts]
+    if outside:
+        raise Strict(f"the senior changed {', '.join(outside)}, outside the plan's Files: it fixes seams only")
+    unnamed = [f for f in fixed if not mentions(found["Fixed"], f)]
+    if unnamed:
+        raise Strict(f"integration.md's Fixed does not name {', '.join(unnamed)}")
+    return fixed
+
+
+def report_senior(folder: Path, status: dict, task: str, token: str, phase: str) -> int:
+    """The senior coder's split or integration: checked, then the juniors' build or the tester."""
+    entry = {"role": "coder", "round": 0, "at": now(), "phase": phase}
+    saved = folder / "coder" / "report.md"
+    if saved.is_file():
+        trace.save_text(root(), task, "reports", f"coder-{phase}", saved.read_text(errors="replace"), token)
+    try:
+        if not saved.is_file():
+            raise Strict(f"no report at {saved}: save the child's final answer there first")
+        fields = parse_report(saved.read_text())
+        if fields["token"] != token:
+            raise Hard("the report does not carry this run's session token")
+        if fields["status"] not in roles.STATUSES:
+            raise Strict(f"'{fields['status']}' is not a status the senior coder can report ({' | '.join(roles.STATUSES)})")
+        if fields["status"] == "done" and phase == "split":
+            contracts, changed, solo = check_split(folder, status)
+        elif fields["status"] == "done":
+            changed = check_integration(folder, status)
+    except Fail as err:
+        inbox.add("rejected-report", f"senior {phase}: {err}", project=root().name, task=task, role="coder")
+        trace.add(root(), "report", task=task, role="coder", phase=phase, result="rejected", reason=str(err)[:300])
+        entry.update(status="rejected", reason=str(err), check=rejection_check("coder", err))
+        status["history"].append(entry)
+        after_rejection(status, task, "coder", err)
+        save(folder, status)
+        print(f"rejected: {err}")
+        print(next_action(task, status))
+        return 1
+    verdict = fields["status"]
+    trace.add(root(), "report", task=task, role="coder", phase=phase, result=verdict)
+    entry.update(status=verdict, summary=" ".join(fields["summary"].split())[:300])
+    if verdict != "done":
+        status["history"].append(entry)
+        inbox.add(verdict, fields["summary"], project=root().name, task=task, role="coder")
+        wait_for_human(status, f"The senior coder reported {verdict}: {fields['summary'][:300]}")
+        save(folder, status)
+        print(f"accepted: coder {verdict}")
+        print(next_action(task, status))
+        return 0
+    entry["files"] = sorted(changed)
+    status["history"].append(entry)
+    info = status.setdefault("parts", {"done": {}})
+    if phase == "split" and solo:
+        info["solo"] = True
+        said = "the plan does not cut: one coder builds it"
+    elif phase == "split":
+        info.update(split=True, contracts=sorted(contracts),
+                    contract_hashes={c: file_hash(root() / c) for c in sorted(contracts)})
+        said = f"{len(split_parts(folder))} parts, {len(contracts)} contract(s)"
+    else:
+        info["integrated"] = True
+        deliver(status)
+        status["step"] += 1
+        if status["step"] >= len(status["route"]):
+            status["state"] = "finished"
+            count_finished(task)
+            audit(folder, status, task)
+        said = f"integrated, {len(changed)} seam fix(es)"
+    save(folder, status)
+    print(f"accepted: coder {phase} done ({said})")
+    if trace.enabled(root()):
+        print(trace.step_line(root().name, task, "coder"))
+    print(next_action(task, status))
+    return 0
+
+
+def senior_label(status: dict, folder: Path) -> str:
+    if tester_phase(status, folder) == "senior":
+        return " (the senior tester: the project's commands once, the requirements no part cites, the seams)"
+    return {"split": " (the senior coder: it writes the contracts and cuts the plan into parts)",
+            "integrate": " (the senior coder: it joins the merged parts)"}.get(coder_phase(status, folder), "")
+
+
+def tests_action(task: str, status: dict, folder: Path) -> str:
+    done = (status.get("tests") or {}).get("done", {})
+    left = [n for n, _, _, reqs in split_parts(folder) if reqs and str(n) not in done]
+    model = model_for("tester", status, folder)
+    progress = f" Parts in: {', '.join(sorted(done, key=int))}." if done else ""
+    return (f"next: junior testers on {model}, one per part, at the same time in this copy (no worktree: they only "
+            f"read).{progress} For each part n of {', '.join(map(str, left))}: family brief {task} tester <token> "
+            f"--part n. Then spawn every one of them in ONE message: family:tester with model {model}, the part's brief "
+            f"as the prompt. Save each answer to {folder / 'tester'}/report-<n>.md and run family report {task} tester "
+            f"<token> --part n. After the last part, the senior tester runs.")
+
+
+def brief_test_part(folder: Path, status: dict, task: str, token: str, part: str) -> int:
+    if status.get("state") not in ("briefed", "running") or tester_phase(status, folder) != "parts":
+        raise Fail(f"{task} has no junior tester to brief now. {next_action(task, status)}")
+    parts = {n: (text, files, reqs) for n, text, files, reqs in split_parts(folder) if reqs}
+    if not part.isdigit() or int(part) not in parts or part in (status.get("tests") or {}).get("done", {}):
+        raise Fail(f"Part {part} of {task} is not a part waiting for its junior tester "
+                   f"(parts with requirements: {', '.join(map(str, sorted(parts)))}).")
+    n = int(part)
+    text, files, reqs = parts[n]
+    status["state"] = "running"
+    save(folder, status)
+    inputs = [folder / name for name in ("brief.md", "plan.md", "split.md", f"changes-{n}.md", "design/")
+              if (folder / name.rstrip("/")).exists()]
+    notes = (f"\n## Your part\n\nYou test **Part {n}** of the split: {text}\n"
+             f"Prove these requirements of the plan, and nothing else: {', '.join(reqs)}. Use their rows in the plan's "
+             f"Checks, read the part's files ({', '.join(f'`{f}`' for f in sorted(files))}) and the contracts that "
+             f"split.md names, and judge each requirement in the sense of the ticket's acceptance criteria in brief.md. "
+             f"Do not run the project's commands: the senior tester runs them once for every part; you read the code. "
+             f"Write `test-report-{n}.md` from the template `{TEMPLATES / 'test-report-part.md'}`. Report `status: done` "
+             f"when its Verdict is `pass`, `status: fail` with the failures when anything fails.\n")
+    trace.set_current(root(), task, "tester")
+    brief = fill(
+        "child-brief.md", role="tester", task=task, round=0, token=token, folder=folder,
+        memory=family_dir() / "roles" / "tester" / "MEMORY.md", inputs="\n".join(f"- `{p}`" for p in inputs),
+        outputs=f"`{folder / f'test-report-{n}.md'}`", drafts=folder / "tester",
+        statuses=" | ".join(roles.statuses("tester")), role_notes=notes,
+    )
+    trace.add(root(), "brief", task=task, role="tester", part=n, chars=len(brief), inputs=[p.name for p in inputs])
+    trace.save_text(root(), task, "briefs", f"tester-part{n}", brief, token)
+    print(brief, end="")
+    return 0
+
+
+def report_test_part(folder: Path, status: dict, task: str, token: str, part: str) -> int:
+    if status.get("state") != "running" or tester_phase(status, folder) != "parts":
+        raise Fail(f"No junior tester's report is expected for {task} now. {next_action(task, status)}")
+    parts = {n: reqs for n, _, _, reqs in split_parts(folder) if reqs}
+    tests = status.setdefault("tests", {"done": {}})
+    if not part.isdigit() or int(part) not in parts or part in tests["done"]:
+        raise Fail(f"Part {part} of {task} is not a part waiting for its junior tester's report.")
+    n = int(part)
+    report = folder / "tester" / f"report-{n}.md"
+    if report.is_file():
+        trace.save_text(root(), task, "reports", f"tester-part{n}", report.read_text(errors="replace"), token)
+    try:
+        if not report.is_file():
+            raise Fail(f"no report at {report}: save the junior's final answer there first")
+        fields = parse_report(report.read_text())
+        if fields["token"] != token:
+            raise Fail("the report does not carry this run's session token")
+        if fields["status"] not in roles.statuses("tester"):
+            raise Fail(f"'{fields['status']}' is not a status the tester can report")
+        failed = []
+        if fields["status"] in ("done", "fail"):
+            failed = check_test_part(folder, n, parts[n], fields["status"])
+    except Fail as err:
+        inbox.add("rejected-report", f"tester part {n}: {err}", project=root().name, task=task, role="tester")
+        trace.add(root(), "report", task=task, role="tester", part=n, result="rejected", reason=str(err)[:300])
+        status["history"].append({"role": "tester", "round": 0, "at": now(), "part": n, "status": "rejected",
+                                  "reason": str(err)})
+        wait_for_human(status, f"Part {n} of the junior testers' reports was rejected: {err}.")
+        save(folder, status)
+        print(f"rejected: tester part {n}: {err}")
+        print(next_action(task, status))
+        return 1
+    trace.add(root(), "report", task=task, role="tester", part=n, result=fields["status"])
+    if fields["status"] not in ("done", "fail"):
+        inbox.add(fields["status"], f"tester part {n}: {fields['summary']}", project=root().name, task=task, role="tester")
+        wait_for_human(status, f"The junior tester of part {n} reported {fields['status']}: {fields['summary'][:300]}")
+        save(folder, status)
+        print(f"accepted: tester part {n} {fields['status']}")
+        print(next_action(task, status))
+        return 0
+    tests["done"][str(n)] = {"verdict": "fail" if failed else "pass", "failed": failed}
+    save(folder, status)
+    print(f"accepted: tester part {n} {'fail (' + ', '.join(failed) + ')' if failed else 'pass'}")
+    print(next_action(task, status))
+    return 0
+
+
+def check_test_part(folder: Path, n: int, reqs: list, status: str) -> list:
+    """A junior tester's test-report-<n>.md: a result for each requirement of its part. Returns the failed ones."""
+    path = folder / f"test-report-{n}.md"
+    if not path.is_file():
+        raise Fail(f"the junior tester reported {status} but test-report-{n}.md does not exist")
+    found = check_sections(f"test-report-{n}.md", path.read_text(), roles.TEST_PART_SECTIONS)
+    expected = "fail" if status == "fail" else "pass"
+    if verdict_word(found["Verdict"]) != expected:
+        raise Fail(f"the junior tester reported '{status}' but test-report-{n}.md's Verdict is not '{expected}'")
+    results = requirement_results(found["Requirements"])
+    missing = [r for r in reqs if r not in results]
+    if missing:
+        raise Fail(f"test-report-{n}.md gives no result for {', '.join(missing)}")
+    failed = [r for r in reqs if results[r] == "fail"]
+    if status == "fail" and not (failed and lists_a_failure(found["Failures"])):
+        raise Fail(f"the junior tester reported fail but test-report-{n}.md fails no requirement or lists no failure")
+    if status == "done" and failed:
+        raise Fail(f"the junior tester reported pass but {', '.join(failed)} failed")
+    return failed
+
+
+def check_juniors_stand(folder: Path, status: dict) -> None:
+    """A requirement a junior tester failed is never a pass in the senior tester's report."""
+    done = (status.get("tests") or {}).get("done", {})
+    failed = sorted({r for part in done.values() for r in part.get("failed") or []}, key=lambda r: int(r[1:]))
+    if not failed:
+        return
+    results = requirement_results(dict(sections((folder / "test-report.md").read_text())).get("Requirements", ""))
+    passed = [r for r in failed if results.get(r) != "fail"]
+    if passed:
+        raise Strict(f"test-report.md does not fail {', '.join(passed)}, which a junior tester failed: the senior "
+                     f"reports a junior's failure as failed")
 
 
 def parts_action(task: str, status: dict, folder: Path) -> str:
-    parts = plan_parts(folder)
+    parts = split_parts(folder)
     info = status.get("parts") or {}
     done = sorted(int(k) for k in info.get("done", {}))
-    left = [n for n, _, _ in parts if n not in done]
-    mode = info.get("mode") or ("parallel" if not changed_files(root()) else "sequential")
+    left = [n for n, _, _, _ in parts if n not in done]
+    mode = info.get("mode") or ("sequential" if status.get("baseline") else "parallel")
     model = model_for("coder", status, folder)
     progress = f" Parts in: {', '.join(map(str, done))}." if done else ""
     if mode == "parallel":
@@ -232,7 +526,7 @@ def parts_action(task: str, status: dict, folder: Path) -> str:
                 f"Save each answer to {folder / 'coder'}/report-<n>.md and run family report {task} coder <token> "
                 f"--part n --worktree <the worktree path the Agent tool returned>. The last part's report merges them.")
     return (f"next: coder part {left[0]} on {model}, one part after another (the working copy has uncommitted "
-            f"changes, so the parts share it).{progress} family brief {task} coder <token> --part {left[0]}, spawn "
+            f"changes from before the senior, so the parts share it).{progress} family brief {task} coder <token> --part {left[0]}, spawn "
             f"family:coder with model {model} (no worktree), save its answer to {folder / 'coder'}/report-{left[0]}.md, "
             f"family report {task} coder <token> --part {left[0]}.")
 
@@ -273,10 +567,12 @@ def next_action(task: str, status: dict) -> str:
     model = model_for(role, status, folder)
     if state == "briefed":
         then = (parts_action(task, status, folder).removeprefix("next: ") if parts_pending(status, folder)
-                else f"family brief {task} {role} <token> ({role} on {model}).")
+                else f"family brief {task} {role} <token> ({role} on {model}{senior_label(status, folder)}).")
         return f"next: show the human the route ({' -> '.join(status['route'])}) and wait for a go; then {then}"
     if parts_pending(status, folder):
         return parts_action(task, status, folder)
+    if tester_phase(status, folder) == "parts":
+        return tests_action(task, status, folder)
     waivable = status.get("waivable") or {}
     if waivable.get("role") == role:
         return (f"next: the same check rejected the {role}'s report twice ({waivable.get('reason')}); the rule likely "
@@ -287,7 +583,7 @@ def next_action(task: str, status: dict) -> str:
         return (f"next: {role} again on {model}: its report was rejected and its new brief says what to fix "
                 f"(family brief {task} {role} <token>, spawn family:{role} with model {model}, save its answer, "
                 f"family report {task} {role} <token>).")
-    return (f"next: {role} on {model} (family brief {task} {role} <token>, spawn family:{role} with model {model}, "
+    return (f"next: {role} on {model}{senior_label(status, folder)} (family brief {task} {role} <token>, spawn family:{role} with model {model}, "
             f"family report {task} {role} <token>).")
 
 
@@ -348,7 +644,6 @@ def check_plan(folder: Path) -> None:
         raise Fail("plan.md has no decision")
     if not re.search(r"^\s*1\.", plan["Steps"], re.MULTILINE):
         raise Fail("plan.md has no numbered step")
-    check_parts(folder)
 
 
 # ---------- the planner's scope (module 15): never waived
@@ -677,6 +972,45 @@ def role_notes_of(role: str, status: dict) -> str:
                 f"Findings are numbered: `1. path/file.ts:12 — severity — problem — evidence — fix`, severity one of {', '.join(roles.SEVERITIES)}.\n"
                 f"- `status: done` means the Verdict is `approve` (nits only); any finding above nit means `status: changes`.\n"
                 f"- Run only the commands in `{family_dir() / 'stack.md'}` and read-only git, never in a write mode.\n")
+    phase = coder_phase(status, tasks_dir() / status["task"]) if role == "coder" and status.get("task") else ""
+    if phase == "split":
+        return (f"\n## You are the senior coder: cut the plan\n\n"
+                f"- This plan is big. Do not build it alone: cheap coders will build its parts at the same time, each "
+                f"seeing only its own part. You decide how to cut it and where the seams are.\n"
+                f"- First write the **contracts** yourself, in the plan's own files: the shared code that more than one "
+                f"part needs (types, interfaces, token names, hook and component signatures, shared helpers). "
+                f"Declarations and the smallest shared code only, no part's logic. Change no other file.\n"
+                f"- Then write `split.md` from the template `{TEMPLATES / 'split.md'}`: each contract and what it "
+                f"declares; one line per part, `- Part 1 (R1, R3): <what> — files: `a`, `b``, with the plan's "
+                f"requirements it serves. Every file of the plan's Files goes into exactly one part or the contracts; "
+                f"a part may need the contracts, never another part's code.\n"
+                f"- When the plan does not cut (its pieces wait for each other), write `none — <why>` under Parts and "
+                f"no contract: one coder then builds the plan.\n"
+                f"- Do not write changes.md. Run only the commands in `{family_dir() / 'stack.md'}` and read-only git; "
+                f"never commit, stash or switch branches.\n")
+    if phase == "integrate":
+        return (f"\n## You are the senior coder: join the parts\n\n"
+                f"- The parts you cut are built and merged into this copy; `changes.md` joins their records.\n"
+                f"- Check the seams: a declaration made twice, a name that differs between parts, an import between "
+                f"parts or of a contract, a contract used differently than it declares. Run the commands in "
+                f"`{family_dir() / 'stack.md'}` (lint, type-check) to find them.\n"
+                f"- Fix only seams, in the plan's files; change no part's logic. Write `integration.md` from the "
+                f"template `{TEMPLATES / 'integration.md'}`: what you checked, every file you changed with why under "
+                f"Fixed, and the scenarios that cross parts for the tester.\n"
+                f"- Never commit, stash or switch branches.\n")
+    if role == "tester" and status.get("task") and tester_phase(status, tasks_dir() / status["task"]) == "senior":
+        folder = tasks_dir() / status["task"]
+        juniors = sorted(folder.glob("test-report-*.md"))
+        return (f"\n## You are the senior tester\n\n"
+                f"- Junior testers proved each part's requirements: {', '.join(f'`{p}`' for p in juniors)}. Read them.\n"
+                f"- Run the project's commands from `{family_dir() / 'stack.md'}` once, for every part (read-only git "
+                f"too, never in a write mode). Prove the requirements no part cites and the scenarios that cross parts "
+                f"(integration.md's Left for the tester).\n"
+                f"- Write `test-report.md` from the template `{TEMPLATES / 'test-report.md'}`: every requirement of the "
+                f"plan gets a result. Take each junior's result with its proof; a requirement a junior failed stays "
+                f"`fail`.\n"
+                f"- `status: done` means the Verdict is `pass`; report `status: fail` with the failures when anything "
+                f"fails.\n")
     if role == "coder":
         no_plan = bool(status.get("task")) and not (tasks_dir() / status["task"] / "plan.md").is_file()
         return (f"\n## For the coder\n\n"
@@ -873,9 +1207,13 @@ def cmd_brief(args) -> int:
     require_gate(token)
     folder, status = load(task)
     if part is not None:
-        return brief_part(folder, status, task, token, part, dirty_ok)
+        if role == "tester":
+            return brief_test_part(folder, status, task, token, part)
+        return brief_part(folder, status, task, token, part)
     if role == "coder" and parts_pending(status, folder) and status.get("state") in ("briefed", "running"):
         raise Fail(f"The plan of {task} is split into parts. {parts_action(task, status, folder)}")
+    if role == "tester" and tester_phase(status, folder) == "parts" and status.get("state") in ("briefed", "running"):
+        raise Fail(f"The parts of {task} are tested by junior testers first. {tests_action(task, status, folder)}")
     if status.get("state") not in ("briefed", "running"):
         raise Fail(f"Task {task} is {status.get('state')}. {next_action(task, status)}")
     if role != next_role(status):
@@ -902,12 +1240,15 @@ def cmd_brief(args) -> int:
     if role == "coder" and last.get("status") in roles.VERDICTS.get(last.get("role"), ()):
         inputs.append(folder / roles.MAIN_OUTPUT[last["role"]])
     outputs = [f"`{folder / out}`" for out in roles.OUTPUTS[role]]
+    if role == "coder":
+        outputs = [f"`{folder / CODER_OUTPUT[coder_phase(status, folder)]}`"]
     trace.set_current(root(), task, role)
     if role == "planner":
         outputs.append(f"`{family_dir() / 'stack.md'}` (the project's stack, shared by every task)")
         outputs.append(f"the project maps in `{family_dir() / roles.PROJECT}/` ({', '.join(roles.MAPS)})")
     if role == "coder":
-        outputs.append("the project files the plan names")
+        outputs.append({"split": "the contract files", "integrate": "the seam fixes, in the plan's files"}.get(
+            coder_phase(status, folder), "the project files the plan names"))
     brief = fill(
         "child-brief.md", role=role, task=task, round=status.get("round", 0), token=token,
         folder=folder, memory=memory, inputs="\n".join(f"- `{p}`" for p in inputs),
@@ -929,37 +1270,36 @@ def retry_note(status: dict, role: str) -> str:
             f"in place. Fix what the rejection names, change nothing else, and return the report block again.\n")
 
 
-def brief_part(folder: Path, status: dict, task: str, token: str, part: str, dirty_ok: bool) -> int:
+def brief_part(folder: Path, status: dict, task: str, token: str, part: str) -> int:
     if status.get("state") not in ("briefed", "running") or not parts_pending(status, folder):
         raise Fail(f"{task} has no part of the coder to brief now. {next_action(task, status)}")
-    parts = {n: (text, files) for n, text, files in plan_parts(folder)}
+    parts = {n: (text, files, reqs) for n, text, files, reqs in split_parts(folder)}
     if not part.isdigit() or int(part) not in parts:
         raise Fail(f"{task} has parts {', '.join(map(str, sorted(parts)))}, not {part}")
     n = int(part)
     info = status.setdefault("parts", {"done": {}})
     if str(n) in info.get("done", {}):
         raise Fail(f"Part {n} of {task} is already in.")
-    if "mode" not in info:
-        dirty = changed_files(root()) or set()
-        if dirty and not dirty_ok:
-            raise Fail(f"The project has uncommitted changes ({', '.join(sorted(dirty)[:5])}). Parts in parallel need "
-                       f"a clean working copy: ask the human to commit or stash them, or to run the parts one after "
-                       f"another on top of them: family brief {task} coder <token> --part {n} --dirty-ok")
-        info["mode"] = "sequential" if dirty else "parallel"
-        status["baseline"] = sorted(dirty)
+    if "mode" not in info:  # a worktree starts from the last commit: changes from before the senior would be missing
+        info["mode"] = "sequential" if status.get("baseline") else "parallel"
     if info["mode"] == "sequential":
         first = min(k for k in parts if str(k) not in info.get("done", {}))
         if n != first:
             raise Fail(f"The parts of {task} run one after another: Part {first} comes first.")
     status["state"] = "running"
     save(folder, status)
-    text, files = parts[n]
+    text, files, reqs = parts[n]
     inputs = [folder / name for name in roles.INPUTS["coder"] if (folder / name.rstrip("/")).exists()]
     if (family_dir() / "stack.md").exists():
         inputs.append(family_dir() / "stack.md")
     inputs += [map_file(name) for name in MAP_INPUTS["coder"] if map_file(name).is_file()]
     if styleguide():
         inputs.append(styleguide())
+    contracts = info.get("contracts") or []
+    shared = (f"The senior coder wrote the shared code every part builds on, the contracts: "
+              f"{', '.join(f'`{root() / c}`' for c in contracts)}. Read them, use them as they declare, and never change "
+              f"them" + ("; they are not in your worktree: read them at these paths in the main copy and import them by "
+                         "their project path. " if info["mode"] == "parallel" else ". ")) if contracts else ""
     where = ("You work in your own copy of the project: a git worktree, your working folder. Write project files "
              "by their path relative to it, never into another copy; your changes file and memory stay at the "
              "absolute paths above. Do not run the project's commands: this copy has no installed dependencies, "
@@ -967,9 +1307,10 @@ def brief_part(folder: Path, status: dict, task: str, token: str, part: str, dir
              if info["mode"] == "parallel" else
              "The other parts run before or after you in this same working copy: never touch their files.")
     notes = role_notes("coder", status) + (
-        f"\n## Your part\n\nYou build **Part {n}** of the plan's {len(parts)} parts, and nothing else: {text}\n"
+        f"\n## Your part\n\nYou build **Part {n}** of the {len(parts)} parts the senior coder cut (split.md), and "
+        f"nothing else: {text}\n" + (f"It serves {', '.join(reqs)} of the plan's Requirements. " if reqs else "") +
         f"Change only these files: {', '.join(f'`{f}`' for f in sorted(files))}. Follow the plan's Steps for them. "
-        f"Write `changes-{n}.md` instead of changes.md, with the template's sections. {where}\n")
+        f"{shared}Write `changes-{n}.md` instead of changes.md, with the template's sections. {where}\n")
     trace.set_current(root(), task, "coder")
     brief = fill(
         "child-brief.md", role="coder", task=task, round=0, token=token, folder=folder,
@@ -1376,9 +1717,20 @@ def cmd_report(args) -> int:
     require_gate(token)
     folder, status = load(task)
     if part is not None:
+        if role == "tester":
+            if worktree:
+                raise Fail("Junior testers run in this copy: report them without --worktree.")
+            return report_test_part(folder, status, task, token, part)
         return report_part(folder, status, task, token, part, worktree)
     if status.get("state") != "running" or role != next_role(status):
         raise Fail(f"No report from {role} is expected for {task} now. {next_action(task, status)}")
+    phase = coder_phase(status, folder) if role == "coder" else ""
+    if phase in ("split", "integrate") and status.get("state") == "running" and role == next_role(status):
+        if waive:
+            raise Fail("The senior coder's checks are never waived.")
+        return report_senior(folder, status, task, token, phase)
+    if role == "tester" and tester_phase(status, folder) == "parts" and status.get("state") == "running":
+        raise Fail(f"The junior testers report one part each. {tests_action(task, status, folder)}")
     waivable = status.get("waivable") or {}
     if waive and waivable.get("role") != role:
         raise Fail(f"No check of the {role} rejected it twice in a row: there is nothing to waive.")
@@ -1387,7 +1739,10 @@ def cmd_report(args) -> int:
     if saved.is_file():
         trace.save_text(root(), task, "reports", role, saved.read_text(errors="replace"), token)
     try:
+        senior_tester = role == "tester" and tester_phase(status, folder) == "senior"
         report = check_report(folder, role, token, status.get("baseline"), waivable.get("check", "") if waive else "")
+        if senior_tester:
+            check_juniors_stand(folder, status)
     except Fail as err:
         inbox.add("rejected-report", str(err), project=root().name, task=task, role=role)
         trace.add(root(), "report", task=task, role=role, result="rejected", reason=str(err)[:300])
@@ -1501,7 +1856,7 @@ def report_part(folder: Path, status: dict, task: str, token: str, part: str, wo
     info = status.get("parts") or {}
     if status.get("state") != "running" or not parts_pending(status, folder) or "mode" not in info:
         raise Fail(f"No part report is expected for {task} now. {next_action(task, status)}")
-    parts = {n: files for n, _, files in plan_parts(folder)}
+    parts = {n: files for n, _, files, _ in split_parts(folder)}
     if not part.isdigit() or int(part) not in parts or part in info.get("done", {}):
         raise Fail(f"Part {part} of {task} is not a part waiting for its report.")
     n, parallel = int(part), info["mode"] == "parallel"
@@ -1566,9 +1921,13 @@ def check_part(folder: Path, status: dict, n: int, parts: dict, top: Path) -> se
     if changed is None:
         raise Fail(f"{top} is not a git working copy")
     changed -= set(status.get("baseline") or [])
-    if top == root():  # parts one after another: the earlier parts' files are theirs
+    if top == root():  # parts one after another: the earlier parts' files are theirs, the contracts the senior's
         for info in (status.get("parts") or {}).get("done", {}).values():
             changed -= set(info.get("files") or [])
+        changed -= set((status.get("parts") or {}).get("contracts") or [])
+        for c, digest in ((status.get("parts") or {}).get("contract_hashes") or {}).items():
+            if file_hash(top / c) != digest:
+                raise Fail(f"part {n} changed the contract {c}: the parts use the contracts, never change them")
     hidden = sorted(f for f in changed if PurePosixPath(f).parts[0].casefold() in roles.NEVER)
     if hidden:
         raise Fail(f"files no family child may change were changed ({', '.join(hidden)})")
@@ -1631,13 +1990,8 @@ def merge_parts(folder: Path, status: dict, task: str) -> None:
     info["merged"] = True
     status["history"].append({"role": "coder", "round": 0, "at": now(), "status": "done", "files": files,
                               "parts": len(done)})
-    deliver(status)
+    deliver(status)  # the senior's integration is measured from here
     trace.add(top, "merge", task=task, role="coder", parts=len(done), files=len(files))
-    status["step"] += 1
-    if status["step"] >= len(status["route"]):
-        status["state"] = "finished"
-        count_finished(task)
-        audit(folder, status, task)
     save(folder, status)
     print(f"merged: {len(done)} parts, {len(files)} file(s) in the main copy; changes.md joins their records")
     print(next_action(task, status))
