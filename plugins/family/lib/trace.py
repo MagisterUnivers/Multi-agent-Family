@@ -23,6 +23,7 @@ import shutil
 from pathlib import Path
 
 import gate
+import leaks
 import roles
 
 DEBUG = "debug"            # the switch for the full trace, in .family/
@@ -30,7 +31,8 @@ CURRENT = "trace.json"     # the task and role of the last brief, in .family/
 NO_TASK = "-"
 DISK_FULL = float(os.environ.get("FAMILY_DISK_FULL", "0.80"))  # copies grow freely while the disk stays under this share used (tests set it)
 LIMIT_MB = 2048            # once it is fuller, the copies may use this much; past it new copies are skipped
-GUARD_DENIAL = ("family write guard", "family command guard", "family browser guard", "write guard failed")
+GUARD_DENIAL = ("family write guard", "family command guard", "family browser guard", "family secret guard",
+                "write guard failed")
 
 
 def traces_dir() -> Path:
@@ -98,7 +100,7 @@ def add(root: Path, kind: str, task: str = "", role: str = "", **fields) -> None
         here = current(root)
         event = {"at": stamp(), "kind": kind, "task": task or here.get("task") or NO_TASK,
                  "role": role or here.get("role") or ""}
-        event.update({k: v for k, v in fields.items() if v is not None})
+        event.update({k: leaks.clean(v, root) if isinstance(v, str) else v for k, v in fields.items() if v is not None})
         path = trace_file(root.name, event["task"])
         with locked():
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -343,7 +345,8 @@ def save_text(root: Path, task: str, kind: str, role: str, text: str, token: str
         with locked():
             folder.mkdir(mode=0o700, parents=True, exist_ok=True)
             n = len(list(folder.glob("*.md"))) + 1
-            (folder / f"{n:02d}-{safe(role)}.md").write_text(redact_token(text, token), encoding="utf-8")
+            (folder / f"{n:02d}-{safe(role)}.md").write_text(leaks.clean(redact_token(text, token), root),
+                                                              encoding="utf-8")
     except Exception:  # noqa: BLE001
         return
 
@@ -394,6 +397,16 @@ def no_room(extra: int) -> str:
             f"(family trace --limit <MB>). No copy is ever deleted.")
 
 
+def whole_lines(chunk: bytes) -> bytes:
+    """chunk up to its last whole line: a secret cut in two by the end of a copy would not be recognized."""
+    end = chunk.rfind(b"\n") + 1
+    try:
+        json.loads(chunk[end:])
+        return chunk
+    except ValueError:
+        return chunk[:end]
+
+
 def copy_transcript(root: Path, src: str, name: str, task: str = "") -> None:
     """Debug mode: appends what is new in a transcript to its copy in the task's trace, when there
     is room (no_room). The marker says where the last copy ended, so a skipped part is copied with
@@ -414,9 +427,10 @@ def copy_transcript(root: Path, src: str, name: str, task: str = "") -> None:
             if not why:
                 with open(src, "rb") as source:
                     source.seek(start)
-                    chunk = source.read()
+                    chunk = whole_lines(source.read())
+                text = leaks.clean(chunk.decode("utf-8", "surrogateescape"), root)
                 with open(dest, "ab") as out:
-                    out.write(chunk)
+                    out.write(text.encode("utf-8", "surrogateescape"))
                 marker.write_text(str(start + len(chunk)))
         if why:  # after the lock: add() takes it too
             add(root, "copy-skipped", task=task, name=safe(name), reason=why)
