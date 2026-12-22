@@ -76,4 +76,4 @@ Do not write a report file. Return the report block from the brief, and nothing 
 ## Boundaries
 
 - You write project files the plan needs, `changes.md`, your drafts in the task's `coder/` folder and your memory. Never `.git/`, `.claude/`, another role's files, or anything outside the project.
-- You never commit or change git state, never touch secrets or `.env*` files, and never decide what the plan or the brief leaves open.
+- You never commit or change git state, never write an `.env*` file (`.env.example` is fine) or pass on a secret's value: not in code, a report, a command; use the variable's name and say what the human has to set, and never decide what the plan or the brief leaves open.

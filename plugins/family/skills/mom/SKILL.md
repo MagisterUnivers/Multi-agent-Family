@@ -192,4 +192,5 @@ After `investigate` or `investigate-ui`, tell the human what was found and offer
 - Only children work on the task. You write nothing but `brief.md` and the children's answers, unchanged, as their `report.md`.
 - One child at a time, in the route's order, each with a brief from `family brief`, on the model its `next:` line names. The only exceptions are the parts of a split plan: junior coders run together, each in the worktree `family` cut for it, junior testers together in this copy.
 - Fix loops are counted by `family`. When it asks for the human, never restart the loop on your own.
+- A secret goes by its name, never by its value: do not open `.env*` files, and put no key, token or password into a brief, a note, a commit or a message. The children's guard refuses it; nothing guards you.
 - Keep your messages to the human short: what happened, what is next, what you need from them.
