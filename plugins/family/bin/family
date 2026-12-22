@@ -2678,6 +2678,8 @@ def cmd_report(args) -> int:
         pass  # the critic, then the arbiter of what the planner disputes (module 19)
     elif role == "planner" and verdict == "done":
         end_plan_step(folder, status, task)
+    elif verdict in roles.VERDICTS.get(role, ()) and status["step"] < (route.index("coder") if "coder" in route else 0):
+        status["step"] += 1  # a check before the coder (check-fix, review-fix): its first work, not a fix round yet
     elif verdict in roles.VERDICTS.get(role, ()) and "coder" in route:
         if status.get("round", 0) >= status.get("round_limit", MAX_ROUNDS):
             inbox.add("fix-loop-limit", f"{role} still reported '{verdict}' after {status['round']} fix rounds: "
@@ -3264,8 +3266,10 @@ def audit_findings(folder: Path, status: dict, task: str) -> list:
         git = any(c.get("tool") == "Bash" and str(c.get("target") or "").startswith("git") for c in did["reviewer"])
         if not looked and not git:
             found.append(("reviewer", "the reviewer approved without reading a changed file or running git"))
+    built = False  # a check before the coder's first work is no fix round
     for h in status.get("history", []):
-        if h.get("status") in roles.VERDICTS.get(h.get("role"), ()):
+        built = built or h.get("role") == "coder"
+        if built and h.get("status") in roles.VERDICTS.get(h.get("role"), ()):
             found.append(("coder", f"fix round after the {h['role']}: {h.get('summary') or h['status']}"))
     medians = role_medians(task)
     for role, child, calls in runs:
