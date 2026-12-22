@@ -41,7 +41,7 @@ The family copies that team inside Claude Code:
 - **One writes, a fresh one checks.** The reviewer does not know why the code was written. It reviews the change against the project's rules and the plan's scope, nothing else.
 - **Files, not chat.** Children never talk to each other. Each one reads its brief and the task folder and writes its own file: `plan.md`, `changes.md`, `test-report.md`, `review.md`. The next child starts from those files, not from a long conversation.
 - **The project decides.** The family reads the project's stack, commands and rules and works in them, not in the agent's taste.
-- **Bounded loops.** At most two rounds back to the coder, then Mom asks you.
+- **Bounded loops.** At most two rounds back to the coder, then Mom asks you: fix on, accept what is left, or stop.
 - **Fewer agents is better.** A multi-agent run costs many times the tokens of one chat. Mom runs only the children a task needs.
 - **It improves itself only through pull requests.** Failures and traces of real runs become proposals. A small one Mom approves, a big one you approve, and the change is always a PR the owner reviews, signs and merges.
 
@@ -133,7 +133,7 @@ Each child runs on the cheapest model that can do its step, and `family` names i
 
 ## Recovery
 
-A rejected report does not stop the task. The child runs again, one model up, with the rejection in its brief. When the same check rejects it twice, the rule probably misfires: on the owner's machine Mom skips that one check for this report and says so (elsewhere the human decides). The skipped check, the waiver, is noted for the improver and makes an improvement due right after the task, so the rule is fixed by a pull request you merge. The family never changes itself while a task runs. Its boundaries are never skipped: the session token, the paths each child may write, the protected files.
+A rejected report does not stop the task. The child runs again, one model up, with every fault found in its brief. When the same check rejects it twice, the rule probably misfires: on the owner's machine Mom skips that one check for this report and says so (elsewhere the human decides). The skipped check, the waiver, is noted for the improver and makes an improvement due right after the task, so the rule is fixed by a pull request you merge. The family never changes itself while a task runs. Its boundaries are never skipped: the session token, the paths each child may write, the protected files.
 
 ## The tracer and self-improvement
 

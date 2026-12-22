@@ -15,7 +15,7 @@ Every run is already traced (module 12): each brief and report, each child's too
 | # | Decision | Why |
 |---|---|---|
 | D1 | **An audit runs when a task finishes**, once, from the trace and the task's files, with no model: plain checks, no tokens | it costs nothing, so it can run on every task |
-| D2 | **Claimed but not done.** The audit notes: a path the plan's Context names that the planner never read (Read, Grep or Glob); a coder that never read `plan.md`; a command the test report lists that the tester never ran; a reviewer that approved without reading any changed file or running read-only git | a report is what a child says; the trace is what it did. A planner that "read the design system" without opening it is exactly the red-button case |
+| D2 | **Claimed but not done.** The audit notes: a file the plan's Context names that the planner never read (Read, Grep or Glob; a route, a branch, a package or a bare name is no file); a coder that never read `plan.md`; a command the test report lists that the tester never ran; a reviewer that approved without reading any changed file or running read-only git | a report is what a child says; the trace is what it did. A planner that "read the design system" without opening it is exactly the red-button case |
 | D3 | **Fix rounds are attributed.** A task that needed a fix round gets a note naming the checker (tester or reviewer) and its first failure or finding, against the coder | one fix round is normal; the same reason in two tasks is a gap the improver should close |
 | D4 | **The human's correction.** When the coder's report is accepted, the family keeps a hash of each file it changed. At `family done`, a file that changed since is noted: the human corrected what the family delivered. Kind `human-fix`, weight 2 | the most honest signal there is: if the human had to fix it, the flow was not right |
 | D5 | **Waste.** A child that read the same file four times or more, and a child whose tokens are over three times the median of its role's last 20 runs in other tasks (with at least five of them), get a note | where to look first to make runs cheaper |
@@ -32,7 +32,7 @@ Every run is already traced (module 12): each brief and report, each child's too
 
 ## Done when
 
-- [x] a planner whose Context names a file it never read gets an audit note
+- [x] a planner whose Context names a file it never read gets an audit note; a route, a branch or a package does not
 - [x] a coder that never read the plan, a tester that lists a command it never ran, a reviewer that approved without reading the change get one each
 - [x] a task with a fix round gets a note naming the checker and its first failure
 - [x] a file the human changed after the coder's accepted report gets a `human-fix` note at `family done`

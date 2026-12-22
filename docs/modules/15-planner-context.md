@@ -29,6 +29,7 @@ The owner's review of the first draft is in the "Why" column.
 | D9 | **No limit on questions.** The planner asks every question the task needs, in `planner/questions.md`, not three at most in its summary | the owner: a hard task may need many answers; asking is right |
 | D10 | **Every step serves a requirement.** Each numbered step names the requirements it covers (`covers R1`), only ones that Requirements lists; a step without one is outside the task and the plan is rejected. A planner's questions do not count as a failure in the improvement rule | the planner must not go beyond its task; asking is the expected path, not a failure |
 | D11 | Map inputs for the other children: the designer gets `design-system.md` (it maps Figma tokens onto the project's), the coder gets `design-system.md` and `content.md` | the coder should not come back with "I do not know this token": one map read is cheaper than a lost round |
+| D12 | **A token stylesheet edited without touching a token needs no decision.** The plan says `edit, no token change: <what>` in the file's Files row. `family` keeps a hash of every token the file declares (custom properties, Sass and Less variables, imports, each with its block and value) from before the first coder, and rejects the coder's or the senior's report, Strict, when it differs | the first real run asked the human about a stylesheet of one design that only gained class rules. The CLI checks the promise, so D7 keeps its force |
 
 ## Files this module adds or changes
 
@@ -47,6 +48,7 @@ The owner's review of the first draft is in the "Why" column.
 - [x] the planner may write the maps and nothing else in `.family/project/`
 - [x] a plan without Context or Reuse, a step without a requirement, or a shared change without the human's decision is rejected, and that rejection is never waived
 - [x] a plan that edits a token file or `package.json` needs a decided shared row that names it; a coder that changes one outside the plan is rejected
+- [x] a plan that edits a token stylesheet with `no token change` needs no decision, and a coder that then changes a token in it is rejected, also when the file had uncommitted changes
 - [x] a review and a dry run on an ER-like project (round 1): every bypass found (`./` paths, a file without backticks, a token file only in Steps, one decision for every file, a map edited by the planner, a waiver of another check, a coder Deviation) is closed and tested
 - [x] a planner's `needs-human` carries its questions in `planner/questions.md`; after the answers are in **Decisions**, `family resume` runs the planner again
 - [x] the designer and the coder get the maps they need
