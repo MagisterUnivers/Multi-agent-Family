@@ -2540,6 +2540,26 @@ class FamilyCliTest(SignedPluginCase):
         self.step(task, "coder")
         self.assertIn("next: finished", self.step(task, "reviewer"))
 
+    def test_a_check_before_the_coder_is_no_fix_round(self):
+        for mode, checker, bad in (("check-fix", "tester", "fail"), ("review-fix", "reviewer", "changes")):
+            with self.subTest(mode=mode):
+                self.commit()  # the other mode's changes
+                task = self.task(mode)
+                self.assertIn("next: coder on sonnet", self.step(task, checker, status=bad))
+                self.assertEqual(self.status(task)["round"], 0)
+                for fix_round in (1, 2):  # the first fix, then two rounds more, as in every other mode
+                    self.step(task, "coder")
+                    self.assertIn("next: coder on opus", self.step(task, checker, status=bad))
+                    self.assertEqual(self.status(task)["round"], fix_round)
+                self.step(task, "coder")
+                self.assertIn("after 2 fix rounds", self.step(task, checker, status=bad))
+
+    def test_the_audit_does_not_blame_the_coder_for_the_check_before_it(self):
+        task = self.task("check-fix")
+        for role, status in (("tester", "fail"), ("coder", "done"), ("tester", "fail"), ("coder", "done"), ("tester", "done")):
+            self.step(task, role, status=status)
+        self.assertEqual(len([d for _, _, d in self.audit_notes() if "fix round after" in d]), 1)
+
     def test_an_approve_before_the_fix_finishes_the_task(self):
         for mode, first in (("review-fix", "reviewer"), ("check-fix", "tester")):
             with self.subTest(mode=mode):

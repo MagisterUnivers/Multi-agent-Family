@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- **`check-fix` and `review-fix`: the check before the coder is no longer a fix round.** The first fix runs on Sonnet instead of Opus, two fix rounds follow it as in the other modes, and the flow audit no longer blames the coder for that first check.
 - **Accountability** (module 29).
   - The write guard and the `family` CLI each check the license again with their own code, and compare each other's files with the signed manifest. Changing `gate.check()` no longer switches all three off. Both also pin the owner's key.
   - `scripts/issue-permission.sh` takes `--email` and `--notes` for the owner's private registry. A [runbook](docs/runbooks/leak-response.md) says what to do when a permission or a copy leaks.
