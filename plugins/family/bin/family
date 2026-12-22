@@ -87,6 +87,7 @@ def root() -> Path:
 
 
 STYLE_ROLES = ("planner", "coder", "tester", "reviewer")  # the children that plan, write or check code by the styleguide
+SHELL_ROLES = ("coder", "tester", "reviewer")  # the children with Bash: their briefs say how the command guard works
 RULE_ID = re.compile(r"\bS-[A-Z]+-\d+\b")
 RULE_FILE = re.compile(r"(?i)(CLAUDE\.md|AGENTS\.md|CONTRIBUTING\.md|\.cursor/rules|\.editorconfig|eslint|prettier|"
                        r"stylelint|biome|tsconfig|ruff|pyproject\.toml|rubocop|golangci|\.family/stack\.md|stack\.md)")
@@ -428,7 +429,7 @@ def brief_test_part(folder: Path, status: dict, task: str, token: str, part: str
              f"split.md names, and judge each requirement in the sense of the ticket's acceptance criteria in brief.md. "
              f"Do not run the project's commands: the senior tester runs them once for every part; you read the code. "
              f"Write `test-report-{n}.md` from the template `{TEMPLATES / 'test-report-part.md'}`. Report `status: done` "
-             f"when its Verdict is `pass`, `status: fail` with the failures when anything fails.\n")
+             f"when its Verdict is `pass`, `status: fail` with the failures when anything fails.\n") + command_rules()
     trace.set_current(root(), task, "tester")
     brief = fill(
         "child-brief.md", role="tester", task=task, round=0, token=token, folder=folder,
@@ -984,7 +985,7 @@ def brief_judge(folder: Path, status: dict, task: str, token: str, role: str) ->
         "child-brief.md", role=role, task=task, round=status.get("round", 0), token=token, folder=folder,
         memory=family_dir() / "roles" / "reviewer" / "MEMORY.md", inputs="\n".join(f"- `{p}`" for p in inputs),
         outputs=f"`{folder / out}`", drafts=folder / "reviewer", statuses=" | ".join(roles.STATUSES),
-        role_notes=judge_notes(role, status) + retry_note(status, role),
+        role_notes=judge_notes(role, status) + command_rules() + retry_note(status, role),
     )
     trace.add(root(), "brief", task=task, role=role, chars=len(brief), inputs=[p.name for p in inputs])
     trace.save_text(root(), task, "briefs", role, brief, token)
@@ -1386,6 +1387,21 @@ def check_stack(top: Path) -> None:
 MAP_INPUTS = {"planner": tuple(roles.MAPS), "designer": ("design-system.md",), "coder": ("design-system.md", "content.md")}
 
 
+def command_rules() -> str:
+    """How the write guard's command check works, for every child with Bash, in every phase: what it refuses and
+    what to use instead. Its git verbs come from roles.GIT_READ, so the brief and the guard cannot disagree."""
+    return (f"\n## Commands\n\n"
+            f"- One plain command per call. No `cd` (you already run in the project), no `&&`, `;`, `|`, `>`, `2>&1`, "
+            f"`$(…)`, backticks or `echo $?`: the guard refuses the whole call. Read the exit status from the tool "
+            f"result.\n"
+            f"- Read files with Read, find them with Glob, search text with Grep; when Grep is missing, "
+            f"`git grep <pattern> -- <path>`. Never `cat`, `ls`, `find`, `grep` or `rm`: they are not in stack.md "
+            f"and the guard refuses them.\n"
+            f"- Git only as `git {'|'.join(roles.GIT_READ)}`: a file's change is `git diff -- <path>`, what a commit "
+            f"changed `git show <rev> -- <path>`.\n"
+            f"- A refused command is a boundary: take the allowed form once, never retry it in variants.\n")
+
+
 def role_notes(role: str, status: dict) -> str:
     """The part of a child's brief that only its role needs."""
     notes = role_notes_of(role, status)
@@ -1403,7 +1419,7 @@ def role_notes(role: str, status: dict) -> str:
                   + (f"- This project's styleguide tag is `{tag}`: apply the untagged rules and those tagged `[{tag}]`, "
                      f"skip rules tagged for another project.\n" if tag else
                      "- This project has no styleguide tag: apply the untagged rules only, skip every project-tagged one.\n"))
-    return notes
+    return notes + (command_rules() if role in SHELL_ROLES else "")
 
 
 def style_tag(guide: Path) -> str:

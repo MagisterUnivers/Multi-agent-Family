@@ -12,6 +12,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import unittest
 
 from testkit import SignedPluginCase
@@ -1809,6 +1810,55 @@ class FamilyCliTest(SignedPluginCase):
         out = self.family("report", task, "coder", self.token, "--part", "1", "--worktree", str(one))
         self.assertIn("accepted: coder part 1 blocked", out)
         self.assertEqual(self.status(task)["state"], "waiting-human")
+
+    # the command rules in every brief of a child with Bash (an improver proposal from a live run's guard denials)
+    def command_rules(self):
+        sys.path.insert(0, str(self.plugin / "lib"))
+        import roles
+        return ("## Commands\n\n- One plain command per call. No `cd`", "`git grep <pattern> -- <path>`",
+                f"- Git only as `git {'|'.join(roles.GIT_READ)}`")
+
+    def test_every_brief_of_a_bash_role_says_how_the_command_guard_works(self):
+        seen = {}
+        task = self.task("planner", "coder", "tester", "reviewer")
+        seen["planner"] = self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        self.family("report", task, "planner", self.token)
+        seen["critic"] = self.family("brief", task, "critic", self.token)
+        self.judge(task, "critic", "- none")
+        self.family("resume", task)
+        for role in ("coder", "tester", "reviewer"):
+            seen[role] = self.family("brief", task, role, self.token)
+            self.step(task, role)
+        seen["designer"] = self.family("brief", self.task("designer"), "designer", self.token)
+        improvement, _, _ = self.improve()
+        seen["improver"] = self.family("brief", improvement, "improver", self.token)
+        for role, brief in seen.items():
+            for words in self.command_rules():
+                with self.subTest(role=role, words=words[:20]):
+                    if role in ("planner", "designer", "improver"):
+                        self.assertNotIn(words, brief)
+                    else:
+                        self.assertIn(words, brief)
+
+    def test_the_seniors_parts_and_juniors_briefs_say_it_too(self):
+        task, folder = self.split_task()
+        briefs = {"senior split": self.family("brief", task, "coder", self.token)}
+        self.senior(task, folder)
+        briefs["part"] = self.family("brief", task, "coder", self.token, "--part", "1")
+        self.build_in_parallel(task, folder)
+        briefs["senior integrate"] = self.family("brief", task, "coder", self.token)
+        self.integrate(task, folder)
+        briefs["junior tester"] = self.family("brief", task, "tester", self.token, "--part", "1")
+        self.junior_test(folder, 1)
+        self.family("report", task, "tester", self.token, "--part", "1")
+        briefs["senior tester"] = self.family("brief", task, "tester", self.token)
+        self.assertIn("You are the senior tester", briefs["senior tester"])
+        for name, brief in briefs.items():
+            for words in self.command_rules():
+                with self.subTest(brief=name, words=words[:20]):
+                    self.assertIn(words, brief)
+            self.assertEqual(brief.count("## Commands\n"), 1, name)
 
     def junior_test(self, folder, n, verdict="pass", result="pass"):
         (folder / f"test-report-{n}.md").write_text(
