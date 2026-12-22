@@ -63,6 +63,7 @@ sys.path[:0] = [str(PLUGIN_ROOT / "security"), str(PLUGIN_ROOT / "lib")]
 
 import gate  # noqa: E402
 import inbox  # noqa: E402
+import leaks  # noqa: E402
 import roles  # noqa: E402
 import trace  # noqa: E402
 
@@ -424,7 +425,7 @@ def report_senior(folder: Path, status: dict, task: str, token: str, phase: str)
     try:
         if not saved.is_file():
             raise Strict(f"no report at {saved}: save the child's final answer there first")
-        fields = parse_report(saved.read_text())
+        fields = read_report(saved)
         if fields["token"] != token:
             raise Hard("the report does not carry this run's session token")
         if fields["status"] not in roles.STATUSES:
@@ -550,7 +551,7 @@ def report_test_part(folder: Path, status: dict, task: str, token: str, part: st
     try:
         if not report.is_file():
             raise Fail(f"no report at {report}: save the junior's final answer there first")
-        fields = parse_report(report.read_text())
+        fields = read_report(report)
         if fields["token"] != token:
             raise Fail("the report does not carry this run's session token")
         if fields["status"] not in roles.statuses("tester"):
@@ -678,6 +679,8 @@ def apply_deletions(changes: Path, top: Path, planned: set, own=None) -> None:
     if not changes.is_file():
         return
     for name in map(norm, DELETE_LINE.findall(changes.read_text())):
+        if roles.is_env_file(Path(name).name):
+            raise Strict(f"{changes.name} deletes {name}: an .env file is the human's")
         if not in_plan(name, planned):
             raise Strict(f"{changes.name} deletes {name}, which is not in the plan's Files")
         if own is not None and name not in own:
@@ -1159,7 +1162,7 @@ def report_judge(folder: Path, status: dict, task: str, token: str, role: str) -
     try:
         if not saved.is_file():
             raise Strict(f"no report at {saved}: save the child's final answer there first")
-        fields = parse_report(saved.read_text())
+        fields = read_report(saved)
         if fields["token"] != token:
             raise Hard("the report does not carry this run's session token")
         if fields["status"] not in roles.STATUSES:
@@ -2176,6 +2179,16 @@ def brief_part(folder: Path, status: dict, task: str, token: str, part: str) -> 
     return 0
 
 
+def read_report(path: Path) -> dict:
+    """The fields of a child's saved final answer; one with a secret in it is refused and cleaned on disk (module 30)."""
+    text = path.read_text()
+    names = leaks.found(text, root())
+    if names:
+        path.write_text(leaks.clean(text, root()))
+        raise Strict(f"the final answer holds {', '.join(names)}: name the variable, never its value")
+    return parse_report(text)
+
+
 def parse_report(text: str) -> dict:
     header, _, summary = text.partition("\n---")
     fields = {}
@@ -2535,7 +2548,7 @@ def check_report(folder: Path, role: str, token: str, baseline=None, waive: str 
     report = folder / role / "report.md"
     if not report.exists():
         raise Strict(f"no report at {report}: save the child's final answer there first")
-    fields = parse_report(report.read_text())
+    fields = read_report(report)
     if fields["token"] != token:
         raise Hard("the report does not carry this run's session token")
     if fields["status"] not in roles.statuses(role):
@@ -2768,7 +2781,7 @@ def report_part(folder: Path, status: dict, task: str, token: str, part: str) ->
     try:
         if not report.is_file():
             raise Fail(f"no report at {report}: save the part's final answer there first")
-        fields = parse_report(report.read_text())
+        fields = read_report(report)
         if fields["token"] != token:
             raise Fail("the report does not carry this run's session token")
         if fields["status"] not in roles.statuses("coder"):
