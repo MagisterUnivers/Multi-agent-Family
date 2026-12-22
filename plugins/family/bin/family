@@ -1511,7 +1511,9 @@ def role_notes_of(role: str, status: dict) -> str:
         owner = status.get("improve", {}).get("owner")
         return (f"\n## For the improver\n\n"
                 f"- The family's code, read-only: `{PLUGIN_ROOT}` (agents, skills/mom, bin/family, lib, templates).\n"
-                f"- Write `proposal.md` from the template `{TEMPLATES / 'proposal.md'}`. Cite the notes of `inbox.md` you act on.\n"
+                f"- Write `proposal.md` from the template `{TEMPLATES / 'proposal.md'}`. Cite the notes of `inbox.md` you act on: "
+                f"they leave the inbox with your proposal, and are open again only if it is dropped.\n"
+                + built_note() +
                 f"- Protected, never in a proposal: {', '.join(roles.PROTECTED)}. A cause there is an issue for the owner: say so and report `needs-human`.\n"
                 + ("- The owner builds accepted proposals: the task for the family is what a planner will plan in the family repo.\n" if owner else
                    "- This is not the owner's machine: the proposal is an **issue draft** for the family's owner. Describe the family's "
@@ -2133,6 +2135,19 @@ def family_repo():
     return Path(top) if top and roles.is_family_repo(Path(top)) else None
 
 
+def improve_key(status: dict, task: str) -> str:
+    return (status.get("improve") or {}).get("key") or task
+
+
+NOTE_ID = re.compile(r"N-\d{8}-\d{6}-[0-9a-f]{4}")
+
+
+def cited_notes(folder: Path) -> list:
+    """The inbox notes a proposal cites under Notes."""
+    notes = dict(sections((folder / "proposal.md").read_text())).get("Notes", "") if (folder / "proposal.md").is_file() else ""
+    return sorted(set(NOTE_ID.findall(notes)))
+
+
 def check_proposal(folder: Path, status_owner: bool) -> None:
     parts = check_sections("proposal.md", (folder / "proposal.md").read_text(), roles.PROPOSAL_SECTIONS)
     known = set(re.findall(r"N-\d{8}-\d{6}-[0-9a-f]{4}", (folder / "inbox.md").read_text()))
@@ -2369,6 +2384,7 @@ def cmd_report(args) -> int:
             review_to_inbox(folder, status, task)
         if role == "improver" and verdict == "done":
             status.setdefault("improve", {})["needs_human"] = size_improvement(folder)
+            status["improve"]["proposed"] = inbox.propose(cited_notes(folder), improve_key(status, task))  # module 22
         if status["step"] >= len(route):
             status["state"] = "finished"
             if not is_improvement(status):
@@ -2672,6 +2688,7 @@ def cmd_improve(args) -> int:
         return improve_check()
     if args == ["due"]:
         require_gate()
+        reconcile_built()
         due, reasons, missing = improve_due()
         print(("due: " + "; ".join(reasons)) if due else ("not due: " + "; ".join(missing)
               + (f". So far: {'; '.join(reasons)}" if reasons else "")))
@@ -2682,21 +2699,24 @@ def cmd_improve(args) -> int:
     running = [t for t, st in open_tasks() if is_improvement(st) and not st.get("improve_started")]
     if running:
         raise Fail(f"An improvement is already open ({running[0]}): one at a time. /family:mom resume {running[0]} or done.")
+    for entry in reconcile_built():
+        print(f"family: built and merged: {entry.get('title')} ({len(entry.get('notes') or [])} note(s) done)")
     notes = [n for n in inbox.read() if n.get("state") == "open"]
     traces = trace.all_traces()
     if not notes and not any(trace.is_failure(e) for _, _, events in traces for e in events):
         print("family: the inbox is empty and no trace shows a failure; nothing to improve.")
         return 0
     task = create_task("Improve the family", fields)
-    save_improve_state({"last": now(), "finished": []})
+    save_improve_state(dict(improve_state(), last=now(), finished=[]))  # building and built stay (module 22)
     folder, status = load(task)
     owner = fields.get("scope") == "owner"
     (folder / "inbox.md").write_text(notes_text(notes, owner))
     if traces:
         (folder / "traces.md").write_text("# Family traces\n\nEvery debug run on this machine, summed: what each role "
                                           "costs and where runs fail.\n\n" + trace.all_summary(traces, owner))
+    # key: task ids repeat (one improvement a day has one title), so the notes remember this run's own key
     status.update(route=["improver"], step=0, round=0, state="briefed", waiting=None, rounds_used_up=False,
-                  improve={"owner": owner, "notes": [n["id"] for n in notes]})
+                  improve={"owner": owner, "notes": [n["id"] for n in notes], "key": f"{task}@{os.urandom(8).hex()}"})
     (folder / "improver").mkdir(exist_ok=True)
     save(folder, status)
     print(f"improve: {task} with {len(notes)} open note(s) and {len(traces)} trace(s); " + ("owner: an accepted proposal is built in the family repo."
@@ -2743,13 +2763,17 @@ def improve_start(args) -> int:
         raise Fail(f"git worktree add failed: {result.stderr.strip()}")
     status["improve_started"] = str(place)  # saved first: a retry must not try a second worktree
     save(folder, status)
+    state = improve_state()
+    state.setdefault("building", []).append({"task": improve_key(status, task), "branch": branch, "title": task_text.splitlines()[0][:120],
+                                             "notes": status.get("improve", {}).get("proposed") or [], "at": now()})
+    save_improve_state(state)
     proposal = place / ".family" / "improve" / "proposal.md"
     proposal.parent.mkdir(parents=True, exist_ok=True)
     proposal.write_text((folder / "proposal.md").read_text())
     (proposal.parent / "approval.md").write_text(
         f"approved by: {'the human' if needs_human or human_ok else 'mom'}\n"
         + (f"needs the human: {'; '.join(needs_human)}\n" if needs_human else "small: Mom may open the PR if the change stays small\n"))
-    notes = " ".join(status.get("improve", {}).get("notes", []))
+    notes = " ".join(status.get("improve", {}).get("proposed") or status.get("improve", {}).get("notes", []))
     print(f"family: worktree {place} on {branch} (from {base}).")
     print(f"next: tell the human to open a session in {place} and run:")
     print(f'  /family:mom Build the family improvement in .family/improve/proposal.md (inbox notes: {notes})')
@@ -2974,6 +2998,54 @@ def improve_score(since: str) -> tuple:
     return score, reasons
 
 
+BUILT_KEEP, DONE_DAYS = 20, 30
+
+
+def forget_in_memory(ids) -> int:
+    """Deletes the lines of the improver's memory in this project that cite one of these notes."""
+    memory = family_dir() / "roles" / "improver" / "MEMORY.md"
+    if not ids or not memory.is_file():
+        return 0
+    lines = memory.read_text().splitlines(keepends=True)
+    kept = [line for line in lines if not any(i in line for i in ids)]
+    if len(kept) != len(lines):
+        memory.write_text("".join(kept))
+    return len(lines) - len(kept)
+
+
+def reconcile_built() -> list:
+    """Module 22: the improvements whose branch is merged into the family repo's main are built. Their notes are
+    done, the improver's memory forgets them, and old done notes leave the inbox. Returns the newly built."""
+    state = improve_state()
+    building, repo, newly = state.get("building") or [], family_repo(), []
+    if building and repo is not None:
+        refs = [r for r in ("main", "origin/main") if subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", r], capture_output=True, timeout=10).returncode == 0]
+        for entry in list(building):
+            merged = any(subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", entry["branch"], r],
+                                        capture_output=True, timeout=10).returncode == 0 for r in refs)
+            if merged:
+                done = inbox.finish(entry["task"])
+                forget_in_memory(done + list(entry.get("notes") or []))
+                building.remove(entry)
+                newly.append(dict(entry, built=now()))
+        if newly:
+            state["building"] = building
+            state["built"] = ((state.get("built") or []) + newly)[-BUILT_KEEP:]
+            save_improve_state(state)
+    inbox.prune(DONE_DAYS)
+    return newly
+
+
+def built_note() -> str:
+    built = improve_state().get("built") or []
+    if not built:
+        return ""
+    return ("- Already built and merged into the family (newest last); propose none of them again, and drop from your "
+            "memory every line they settle, a cause you noted for later included:\n"
+            + "".join(f"  - {b.get('built', '')[:10]}: {b.get('title', '')}\n" for b in built))
+
+
 def improve_due() -> tuple:
     """(due, reasons, what is missing): enough new evidence, enough tasks since the last
     improvement, a day's pause, and none open."""
@@ -3112,6 +3184,10 @@ def cmd_done(args) -> int:
     folder, status = load(args[0])
     if args[1:] != ["--yes"]:
         raise Fail(f"Not deleted: ask the human first, then run family done {args[0]} --yes.")
+    if is_improvement(status) and status.get("improve", {}).get("owner") and not status.get("improve_started"):
+        back = inbox.reopen(improve_key(status, args[0]))  # module 22: a dropped proposal gives its notes back
+        if back:
+            print(f"family: {len(back)} note(s) of the dropped proposal are open again")
     fixed = human_fixes(status)
     for f in fixed:
         inbox.add("human-fix", f"the human changed a file after the coder delivered it: {f}",

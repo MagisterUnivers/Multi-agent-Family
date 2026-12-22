@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- **The improver forgets what is done** (module 22). An inbox note is `open`, `proposed` or `done`.
+  - The notes a proposal cites leave the inbox with it, so they are not proposed again and no longer count toward "due". A dropped owner proposal gives them back.
+  - When an improvement's branch is merged into the family's `main`, its notes are `done`, the improver's memory lines that cite them are deleted, and the next improver's brief lists it as built.
+  - Done notes leave the inbox file after 30 days.
 - **Part worktrees** (module 21), from a live run's incident (`docs/incidents/MODULE-18.md`):
   - `family brief --part n` cuts each part's worktree itself, from HEAD plus the main copy's uncommitted files, contracts included, and commits that as the part's base. Mom spawns parts without `isolation`, and parts always run in parallel.
   - `family report --part n` takes no `--worktree`. It refuses a worktree moved off its base.

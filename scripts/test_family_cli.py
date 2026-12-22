@@ -2130,6 +2130,95 @@ class FamilyCliTest(SignedPluginCase):
         (place / "plugins/family/agents/tester.md").write_text("changed\n")
         self.assertIn("files the proposal did not name (plugins/family/agents/tester.md)", check().stdout)
 
+    # module 22: the improver forgets what is done
+    def family_repo(self):
+        repo = self.tmp / "family-repo"
+        shutil.copytree(self.plugin, repo / "plugins" / "family")
+        (repo / "LICENSE").write_text("proprietary\n")
+        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+        subprocess.run(self.git_in(repo) + ["add", "-A"], check=True)
+        subprocess.run(self.git_in(repo) + ["commit", "-qm", "init"], check=True)
+        return repo
+
+    def git_in(self, where):
+        return ["git", "-C", str(where), "-c", "user.name=t", "-c", "user.email=t@t"]
+
+    def from_repo(self, repo, *args):
+        out = subprocess.run(["python3", str(repo / "plugins/family/bin/family"), *args], cwd=self.root,
+                             capture_output=True, text=True, env=self.env())
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        return out.stdout
+
+    def test_a_proposal_takes_its_notes_out_of_the_inbox_and_a_dropped_one_gives_them_back(self):
+        self.permit(scope="owner")
+        other = re.search(r"noted (N-\S+)", self.family("note", "the tester ran nothing")).group(1)
+        task, note, _ = self.improve()
+        self.assertIn("accepted: improver done", self.propose(task, self.proposal(note)))
+        inbox_now = self.family("inbox")
+        self.assertNotIn(note, inbox_now)
+        self.assertIn(other, inbox_now, "a note the proposal does not cite stays open")
+        self.assertIn("1 note(s) of the dropped proposal are open again", self.family("done", task, "--yes"))
+        self.assertIn(note, self.family("inbox"))
+
+    def test_a_merged_improvement_closes_its_notes_and_the_improver_forgets_it(self):
+        task, note, _ = self.improve()
+        self.propose(task, self.proposal(note, task="Make the coder name every file.\nDone when: a test shows it."))
+        repo = self.family_repo()
+        self.from_repo(repo, "improve", "start", task)
+        place = self.tmp / "family-repo-improve-make-the-coder-name-every-file"
+        memory = self.root / ".family/roles/improver/MEMORY.md"
+        memory.parent.mkdir(parents=True, exist_ok=True)
+        memory.write_text(f"# improver memory\n2026-01-01 — {note} — make the coder name every file\n2026-01-01 — keep this\n")
+        self.family("done", task, "--yes")
+        self.assertNotIn(note, self.family("inbox"), "a started proposal keeps its notes")
+        (place / "plugins/family/agents/coder.md").write_text("changed\n")
+        subprocess.run(self.git_in(place) + ["commit", "-qam", "the fix"], check=True)
+        self.family("note", "a new failure")
+        out = self.from_repo(repo, "improve")
+        self.assertNotIn("built and merged", out, "an unmerged branch is not built")
+        new = re.search(r"improve: (\S+)", out).group(1)
+        self.family("done", new, "--yes")
+        subprocess.run(self.git_in(repo) + ["merge", "--no-ff", "-qm", "merge", "improve/make-the-coder-name-every-file"],
+                       check=True)
+        out = self.from_repo(repo, "improve")
+        self.assertIn("built and merged: Make the coder name every file. (1 note(s) done)", out)
+        self.assertNotIn(note, memory.read_text())
+        self.assertIn("keep this", memory.read_text())
+        new = re.search(r"improve: (\S+)", out).group(1)
+        brief = self.family("brief", new, "improver", self.token)
+        self.assertIn("Already built and merged into the family", brief)
+        self.assertIn(": Make the coder name every file.", brief)
+        self.assertNotIn(note, (self.root / ".family/tasks" / new / "inbox.md").read_text())
+
+    def test_improvements_started_in_the_same_second_do_not_share_their_notes(self):
+        cli = self.plugin / "bin" / "family"
+        frozen = cli.read_text().replace("def now() -> str:\n", 'def now() -> str:\n    return "2026-01-01T00:00:00Z"\n')
+        self.assertNotEqual(frozen, cli.read_text())
+        self.permit(scope="owner")
+        cli.write_text(frozen)
+        task, note, _ = self.improve()
+        self.propose(task, self.proposal(note, task="Make the coder name every file.\nDone when: a test shows it."))
+        self.from_repo(self.family_repo(), "improve", "start", task)
+        self.family("done", task, "--yes")
+        self.family("note", "a new failure")
+        second = re.search(r"improve: (\S+)", self.family("improve")).group(1)
+        self.assertEqual(second, task, "the id is free again after done")
+        self.assertNotIn("open again", self.family("done", second, "--yes"))
+        self.assertNotIn(note, self.family("inbox"), "the first improvement's note stays proposed")
+
+    def test_done_notes_leave_the_inbox_file_after_thirty_days(self):
+        self.permit(scope="owner")
+        notes = self.perm_dir / "inbox" / "notes.jsonl"
+        notes.parent.mkdir(parents=True, exist_ok=True)
+        old = {"id": "N-20200101-000000-aaaa", "at": "2020-01-01T00:00:00Z", "kind": "human", "detail": "old",
+               "state": "done", "done_at": "2020-01-01T00:00:00Z"}
+        recent = dict(old, id="N-20200101-000000-bbbb", done_at="2999-01-01T00:00:00Z")
+        notes.write_text(json.dumps(old) + "\n" + json.dumps(recent) + "\n")
+        self.family("improve", "due", ok=None)
+        text = notes.read_text()
+        self.assertNotIn("aaaa", text)
+        self.assertIn("bbbb", text)
+
     # modes
     def test_review_fix_runs_review_coder_review(self):
         task = self.task("review-fix")
