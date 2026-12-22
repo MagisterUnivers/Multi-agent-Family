@@ -45,9 +45,9 @@ Report `needs-human` and plan nothing yet when either is true:
 - the task needs a **shared** change that is not plain reuse, and brief.md's Decisions does not settle it. Shared means design tokens, the theme or global styles, a shared component's API, the CMS schema or a shared query or fragment, a dependency, or an existing export others use, created, extended or deleted;
 - the task needs a value outside the design system: a hard-coded colour, size or font instead of a token. That bypasses the design system, so it is the human's choice too, never yours.
 
-Write every question to `planner/questions.md` in the task folder, from the template the brief names, numbered: what is missing and where you looked, then the options, the one you recommend first, `Other` last. Example: the ticket asks for a red CTA and the design system has no red. Offer the closest existing colour, a new token after the designer agrees, or a one-off hard-coded colour (not recommended: it breaks the styleguide), and Other. Ask every question the task needs, not a few. Do not guess, and do not pick for the human.
+Write every question to `planner/questions.md` in the task folder, from the template the brief names, numbered, each starting with its kind (`1. [token] …`; the kinds are in the template): what is missing and where you looked, then the options, the one you recommend first, `Other` last. Example: the ticket asks for a red CTA and the design system has no red. Offer the closest existing colour, a new token after the designer agrees, or a one-off hard-coded colour (not recommended: it breaks the styleguide), and Other. Ask every question the task needs, not a few. Do not guess, and do not pick for the human.
 
-The human's answers come back as `D1`, `D2`, … in brief.md's Decisions, and you run again.
+The human's answers come back as `D1`, `D2`, … in brief.md's Decisions, and you run again. In auto mode a fresh decider answers the questions that are not `content`, `dependency` or `delete`: its answers come back the same way, marked `(Q1, arbiter)`. Treat them as the human's.
 
 ### 2. Plan
 

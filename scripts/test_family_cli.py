@@ -68,7 +68,7 @@ A: the header already has a Button; B adds a component for one use.
 
 QUESTIONS = """# Questions: Add a login button
 
-1. The header has no outline button. Which style?
+1. [component] The header has no outline button. Which style?
    - A. The existing primary Button (recommended)
    - B. Other
 """
@@ -215,10 +215,11 @@ class FamilyCliTest(SignedPluginCase):
         return out
 
     def judge(self, task, role, lines, ok=True):
-        """Plays the plan's critic (plan-review.md) or arbiter (arbitration.md)."""
+        """Plays the plan's critic (plan-review.md), arbiter (arbitration.md) or decider (decisions.md)."""
         folder = self.root / ".family/tasks" / task
         self.family("brief", task, role, self.token)
-        name, section = ("plan-review.md", "Comments") if role == "critic" else ("arbitration.md", "Rulings")
+        name, section = {"critic": ("plan-review.md", "Comments"), "arbiter": ("arbitration.md", "Rulings"),
+                         "decider": ("decisions.md", "Decisions")}[role]
         (folder / name).write_text(f"# {role}\n\n## {section}\n{lines}\n")
         (folder / role).mkdir(exist_ok=True)
         (folder / role / "report.md").write_text(f"status: done\ntoken: {self.token}\nfiles: {name}\n---\n{role}\n")
@@ -855,14 +856,81 @@ class FamilyCliTest(SignedPluginCase):
         self.step(task, "coder")
         self.assertIn("finished", self.step(task, "tester"))
 
-    def test_an_auto_route_still_stops_for_the_human(self):
+    # module 20: in auto mode a decider answers the planner's questions, except the critical ones
+    DEPENDENCY = """
+2. [dependency] Add a date picker package?
+   - A. No, the native date input (recommended)
+   - B. Add a date picker package
+   - C. Other
+"""
+
+    def asks(self, questions, auto=True):
         task = self.task()
-        self.family("route", task, "planner", "coder", "--auto")
+        self.family("route", task, "planner", "coder", *(["--auto"] if auto else []))
+        folder = self.root / ".family/tasks" / task
         self.family("brief", task, "planner", self.token)
-        (self.root / ".family/tasks" / task / "planner").mkdir(exist_ok=True)
-        (self.root / ".family/tasks" / task / "planner/questions.md").write_text(QUESTIONS)
+        (folder / "planner").mkdir(exist_ok=True)
+        (folder / "planner/questions.md").write_text(questions)
         self.child(task, "planner", status="needs-human", output=False, files="planner/questions.md")
-        self.assertIn("ask the human", self.family("report", task, "planner", self.token))
+        return task, folder, self.family("report", task, "planner", self.token, ok=None)
+
+    def test_a_question_needs_its_kind(self):
+        _, _, out = self.asks(QUESTIONS.replace("[component] ", ""))
+        self.assertIn("Q1 has no kind: start each question with one of [token|component|", out)
+
+    def test_without_auto_mode_every_question_waits_for_the_human(self):
+        task, _, out = self.asks(QUESTIONS, auto=False)
+        self.assertIn("Ask the human every one, with its options", out)
+        self.assertEqual(self.status(task)["state"], "waiting-human")
+
+    def test_an_auto_route_still_stops_for_a_critical_question(self):
+        task, _, out = self.asks("# Questions\n" + self.DEPENDENCY)
+        self.assertIn("ask the human", out)
+        self.assertNotIn("decider", out)
+
+    def test_in_auto_mode_a_fresh_decider_answers_and_the_planner_runs_again(self):
+        task, folder, out = self.asks(QUESTIONS)
+        self.assertIn("next: decider on sonnet (auto mode: it answers the planner's questions Q1 for the human", out)
+        self.assertIn("spawn family:reviewer", out)
+        brief = self.family("brief", task, "decider", self.token)
+        self.assertIn("You are the decider", brief)
+        self.assertIn(str(folder / "planner/questions.md"), brief)
+        self.assertIn(str(folder / "decisions.md"), brief.split("## Finish")[0])
+        self.assertIn("is with its decider", self.family("brief", task, "planner", self.token, ok=False))
+        self.assertIn("picks C for Q1, an option Q1 does not offer", self.judge(task, "decider", "- Q1 — C — why", ok=False))
+        self.assertIn("picks Other for Q1", self.judge(task, "decider", "- Q1 — B — why", ok=False))
+        out = self.judge(task, "decider", "- Q1 — A — the header uses the primary Button, `src/Header.tsx`")
+        self.assertIn("accepted: decider done (decided D1)", out)
+        self.assertIn("next: planner on", out)
+        self.assertIn("- D1 (Q1, arbiter): A. The existing primary Button (recommended) — the header uses the primary "
+                      "Button, `src/Header.tsx`", (folder / "brief.md").read_text())
+        self.assertIn("Decisions", self.family("brief", task, "planner", self.token))
+        self.child(task, "planner")
+        self.family("report", task, "planner", self.token)
+        self.judge(task, "critic", "- none")
+        self.assertIn("list the decisions the arbiter took for them in auto mode, one line each (D1 (Q1): A. The "
+                      "existing primary Button (recommended))", self.step(task, "coder"))
+
+    def test_critical_and_handed_back_questions_still_wait_for_the_human(self):
+        task, folder, out = self.asks(QUESTIONS + self.DEPENDENCY.replace("2.", "3.") + "\n2. [scope] Where?\n   - A. Header\n   - B. Other\n")
+        self.assertIn("answers the planner's questions Q1, Q2 for", out)
+        self.assertIn("decides no Q2", self.judge(task, "decider", "- Q1 — A — the primary Button", ok=False))
+        out = self.judge(task, "decider", "- Q1 — A — the primary Button\n- Q2 — human — the ticket says nothing")
+        self.assertIn("accepted: decider done (decided D1; Q3, Q2 wait for the human)", out)
+        self.assertIn("Ask the human only Q3 (dependency), Q2 (scope), with their options", out)
+        self.assertIn("(D1 in brief.md)", out)
+        self.assertIn("(- D2 (Q3)", out)
+        self.assertEqual(self.status(task)["state"], "waiting-human")
+
+    def test_a_third_round_of_questions_goes_to_the_human(self):
+        task, folder, _ = self.asks(QUESTIONS)
+        for round_ in (1, 2):
+            self.judge(task, "decider", "- Q1 — A — the primary Button")
+            self.family("brief", task, "planner", self.token)
+            self.child(task, "planner", status="needs-human", output=False, files="planner/questions.md")
+            out = self.family("report", task, "planner", self.token)
+        self.assertIn("Ask the human every one", out)
+        self.assertIn("(- D3 (Q1)", out)
 
     def test_a_plan_only_route_just_finishes(self):
         self.assertIn("next: finished", self.step(self.task("planner"), "planner"))

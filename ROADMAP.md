@@ -66,6 +66,7 @@ Mom creates these files in the target project from the templates in `plugins/fam
 | 17 ✓ | **Flow audit** | the trace against the children's reports at the end of every task, and the human's own fixes at `done`: inbox notes for runs that passed every check but went wrong | [17-flow-audit](docs/modules/17-flow-audit.md) |
 | 18 ✓ | **Seniors** | a senior coder writes the contracts, cuts a big plan and joins the parts; junior coders and testers on Haiku work the parts; a senior tester runs the commands once | [18-seniors](docs/modules/18-seniors.md) |
 | 19 ✓ | **Critics** | a fresh critic comments on every plan, the planner answers each comment, a fresh arbiter settles the blocking ones it disputes | [19-critics](docs/modules/19-critics.md) |
+| 20 ✓ | **Auto planner** | in auto mode a fresh decider answers the planner's questions, except the critical ones; the end lists what it decided | [20-auto-planner](docs/modules/20-auto-planner.md) |
 
 **v0 (2026-12-14):** every module is built and unit-tested; the live checks run on real tasks ([the list](docs/modules/08-release.md#live-checks-on-real-data)).
 

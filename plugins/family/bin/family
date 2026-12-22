@@ -152,7 +152,8 @@ def next_role(status: dict):
 
 MODEL_LADDER = ("haiku", "sonnet", "opus")
 BASE_MODEL = {"planner": "sonnet", "designer": "sonnet", "coder": "sonnet", "tester": "haiku",
-              "reviewer": "sonnet", "improver": "sonnet", "critic": "sonnet", "arbiter": "sonnet"}
+              "reviewer": "sonnet", "improver": "sonnet", "critic": "sonnet", "arbiter": "sonnet",
+              "decider": "sonnet"}
 SMALL_PLAN_FILES, SMALL_PLAN_STEPS = 3, 5
 
 
@@ -566,7 +567,10 @@ def next_action(task: str, status: dict) -> str:
         return (f"next: show the human the issue draft in {tasks_dir() / task / 'proposal.md'}; they decide whether to "
                 f"send it to the family's owner. Then /family:mom done {task}.")
     if state == "finished":
-        return (f"next: finished. Tell the human what each child reported; /family:mom done {task} cleans up."
+        decided = status.get("auto_decisions") or []
+        listed = (f" list the decisions the arbiter took for them in auto mode, one line each ({'; '.join(decided)});"
+                  if decided else "")
+        return (f"next: finished. Tell the human what each child reported;{listed} /family:mom done {task} cleans up."
                 + due_line())
     if state == "waiting-human":
         return f"next: ask the human. {status.get('waiting') or ''}".rstrip()
@@ -587,8 +591,10 @@ def next_action(task: str, status: dict) -> str:
     judge = plan_phase(status)
     if judge in PLAN_JUDGES:
         model = model_for(judge, status, folder)
-        what = ("a fresh reader of the plan: it comments, it never edits" if judge == "critic" else
-                "it settles the blocking comments the planner disputes, fresh, from disputes.md")
+        what = {"critic": "a fresh reader of the plan: it comments, it never edits",
+                "arbiter": "it settles the blocking comments the planner disputes, fresh, from disputes.md",
+                "decider": f"auto mode: it answers the planner's questions "
+                           f"{', '.join((status.get('plan_review') or {}).get('questions') or [])} for the human, fresh"}[judge]
         again = " again: its report was rejected and its new brief says what to fix" if rejected_streak(status, judge) else ""
         return (f"next: {judge}{again} on {model} ({what}). family brief {task} {judge} <token>, spawn family:reviewer "
                 f"with model {model} and that brief, save its answer to {folder / judge / 'report.md'}, family report "
@@ -668,7 +674,9 @@ def check_plan(folder: Path) -> None:
 
 # ---------- the plan's critic and arbiter (module 19)
 
-PLAN_JUDGES = ("critic", "arbiter")  # steps inside the planner's, run by the family:reviewer agent
+# steps inside the planner's, run by the family:reviewer agent (modules 19 and 20)
+PLAN_JUDGES = ("critic", "arbiter", "decider")
+JUDGE_OUTPUT = {"critic": "plan-review.md", "arbiter": "arbitration.md", "decider": "decisions.md"}
 DASH = r"\s+[—–-]+\s+"
 COMMENT_LINE = re.compile(r"^\s*[-*]\s*(C\d+)" + DASH + r"(blocking|minor)" + DASH + r"(.+?)" + DASH + r"(.+?)\s*$", re.I)
 ANSWER_LINE = re.compile(r"^\s*[-*]\s*(C\d+)" + DASH + r"(accepted|disputed)" + DASH + r"(.+?)\s*$", re.I)
@@ -678,7 +686,7 @@ EVIDENCE = re.compile(r"`[^`]+`|\b(?:AC|R|Q|D)\d+\b|\bS-[A-Z]+-\d+\b|\b(?:" + "|
 
 
 def plan_phase(status: dict) -> str:
-    """Where the planner's step is: '' (the author), 'critic', 'answer', 'arbiter', 'fix' or 'done'."""
+    """Where the planner's step is: '' (the author), 'decider', 'critic', 'answer', 'arbiter', 'fix' or 'done'."""
     if next_role(status) != "planner":
         return ""
     return (status.get("plan_review") or {}).get("phase", "")
@@ -809,8 +817,113 @@ def end_plan_step(folder: Path, status: dict, task: str) -> None:
         wait_for_human(status, plan_ready(folder, status))
 
 
+# ---------- auto mode's decider of the planner's questions (module 20)
+
+DECISION_LINE = re.compile(r"^\s*[-*]\s*(Q\d+)" + DASH + r"([A-Za-z]|human)" + DASH + r"(.+?)\s*$", re.I)
+
+
+def questions_wait(folder: Path, task: str, left=(), taken=()) -> str:
+    """The wait for the human's answers: every question, or only the ones left after the decider."""
+    path = folder / "planner" / "questions.md"
+    which = "every one, with its options"
+    if left:
+        kinds = planner_questions(folder)
+        which = (f"only {', '.join(f'{q} ({kinds[q][0]})' if q in kinds else q for q in left)}, with their options: "
+                 f"they are the human's. The arbiter decided "
+                 + (f"the others for the human ({', '.join(taken)} in brief.md): show them in one line each" if taken
+                    else "none of the others"))
+    return (f"The planner has questions before it plans: {path}. Ask the human {which}. Write the answers into "
+            f"{folder / 'brief.md'} under ## Decisions (- D{next_decision(folder)} ({left[0] if left else 'Q1'}): <the answer>), "
+            f"then family "
+            f"resume {task}: the planner runs again.")
+
+
+def start_deciding(folder: Path, status: dict) -> bool:
+    """In auto mode, hand the questions that are not critical to a fresh decider; False when the human takes them all."""
+    info = status.setdefault("plan_review", {})
+    questions = planner_questions(folder)
+    ids = [q for q, (kind, _, _) in questions.items() if kind not in roles.CRITICAL_KINDS]
+    rounds = info.get("decide_rounds", 0)
+    if not status.get("auto") or not ids or rounds >= MAX_ROUNDS or info.get("phase", "") != "":
+        return False
+    info.update(phase="decider", questions=ids, critical=[q for q in questions if q not in ids],
+                decide_rounds=rounds + 1)
+    return True
+
+
+def decider_answers(folder: Path) -> dict:
+    found = {}
+    for line in section_lines(folder / "decisions.md", "Decisions"):
+        match = DECISION_LINE.match(line)
+        if not match:
+            raise Strict(f"decisions.md line '{line.strip()[:60]}' is not `- Q1 — <the option's letter>|human — <why>`")
+        pick = match.group(2)
+        found[match.group(1).upper()] = (pick.lower() if pick.lower() == "human" else pick.upper(), match.group(3))
+    return found
+
+
+def check_decisions(folder: Path, ids: list) -> None:
+    path = folder / "decisions.md"
+    if not path.is_file():
+        raise Strict("the decider reported done but decisions.md does not exist")
+    try:
+        check_sections("decisions.md", path.read_text(), roles.DECISION_SECTIONS)
+    except Fail as err:
+        raise Strict(str(err)) from err
+    questions, answers = planner_questions(folder), decider_answers(folder)
+    missing = [q for q in ids if q not in answers]
+    if missing:
+        raise Strict(f"decisions.md decides no {', '.join(missing)}: one line per question, an option's letter or human")
+    for q in ids:
+        pick, options = answers[q][0], questions.get(q, ("", "", {}))[2]
+        if pick == "human":
+            continue
+        if pick not in options:
+            raise Strict(f"decisions.md picks {pick} for {q}, an option {q} does not offer")
+        if options[pick].lower().startswith("other"):
+            raise Strict(f"decisions.md picks Other for {q}: pick a named option, or hand it back with human")
+
+
+def next_decision(folder: Path) -> int:
+    return max((int(d[1:]) for d in brief_decisions(folder)), default=0) + 1
+
+
+def add_decisions(folder: Path, lines: list) -> None:
+    """Append lines to brief.md's ## Decisions, after the last one there."""
+    brief = folder / "brief.md"
+    text = brief.read_text()
+    head = re.search(r"^## Decisions[ \t]*\n", text, re.MULTILINE)
+    if not head:
+        brief.write_text(text.rstrip("\n") + "\n\n## Decisions\n\n" + "\n".join(lines) + "\n")
+        return
+    after = re.search(r"^## ", text[head.end():], re.MULTILINE)
+    end = head.end() + after.start() if after else len(text)
+    body = text[head.end():end].rstrip("\n")
+    brief.write_text(text[:head.end()] + body + ("\n" if body else "") + "\n".join(lines) + "\n\n" + text[end:])
+
+
+def apply_decisions(folder: Path, status: dict) -> tuple:
+    """The decider's answers as D<n> in brief.md; (the D ids taken, the questions handed back)."""
+    info, questions, answers = status["plan_review"], planner_questions(folder), decider_answers(folder)
+    number, lines, taken, back = next_decision(folder), [], [], []
+    for q in info.get("questions") or []:
+        pick, why = answers[q]
+        if pick == "human":
+            back.append(q)
+            continue
+        option = questions[q][2][pick]
+        lines.append(f"- D{number} ({q}, arbiter): {pick}. {option} — {why}")
+        status.setdefault("auto_decisions", []).append(f"D{number} ({q}): {pick}. {option}")
+        taken.append(f"D{number}")
+        number += 1
+    if lines:
+        add_decisions(folder, lines)
+    return taken, back
+
+
 def judge_inputs(folder: Path, role: str) -> list:
-    names = ("brief.md", "plan.md") if role == "critic" else ("brief.md", "plan.md", "disputes.md")
+    names = {"critic": ("brief.md", "plan.md"), "arbiter": ("brief.md", "plan.md", "disputes.md"),
+             "decider": ("brief.md", "planner/questions.md")}[role]
     inputs = [folder / name for name in names if (folder / name).exists()]
     if (family_dir() / "stack.md").exists():
         inputs.append(family_dir() / "stack.md")
@@ -821,6 +934,19 @@ def judge_inputs(folder: Path, role: str) -> list:
 
 
 def judge_notes(role: str, status: dict) -> str:
+    if role == "decider":
+        ids = (status.get("plan_review") or {}).get("questions") or []
+        return (f"\n## You are the decider\n\n"
+                f"- The task runs in auto mode: the human gave one go for the whole path. The planner asked questions "
+                f"before it plans (`planner/questions.md`); you answer {', '.join(ids)} for the human, fresh. Decide each "
+                f"one alone by the ticket's acceptance criteria and the human's decisions in brief.md, the project's "
+                f"maps and rules, the styleguide and the code: the option that meets the criteria with the least change "
+                f"to what is shared. The planner's recommendation is a view, not evidence.\n"
+                f"- Write `decisions.md` from the template `{TEMPLATES / 'decisions.md'}`: one line per question, "
+                f"`- Q1 — <the option's letter> — <why, with the evidence you checked>`. Pick only an option the "
+                f"question offers, never Other. When none fits, or the choice would be hard to undo, write "
+                f"`- Q1 — human — <why>`: the human decides it.\n"
+                f"- Never edit the questions or any plan. Run only read-only git.\n")
     if role == "critic":
         return (f"\n## You are the plan's critic\n\n"
                 f"- A planner wrote plan.md. You did not write it and owe it nothing. Read it against the ticket's "
@@ -852,7 +978,7 @@ def brief_judge(folder: Path, status: dict, task: str, token: str, role: str) ->
     status["state"] = "running"
     save(folder, status)
     inputs = judge_inputs(folder, role)
-    out = "plan-review.md" if role == "critic" else "arbitration.md"
+    out = JUDGE_OUTPUT[role]
     trace.set_current(root(), task, "reviewer")
     brief = fill(
         "child-brief.md", role=role, task=task, round=status.get("round", 0), token=token, folder=folder,
@@ -883,6 +1009,8 @@ def report_judge(folder: Path, status: dict, task: str, token: str, role: str) -
             raise Strict(f"'{fields['status']}' is not a status the {role} can report ({' | '.join(roles.STATUSES)})")
         if fields["status"] == "done" and role == "critic":
             check_plan_review(folder)
+        elif fields["status"] == "done" and role == "decider":
+            check_decisions(folder, (status.get("plan_review") or {}).get("questions") or [])
         elif fields["status"] == "done":
             ids = (status.get("plan_review") or {}).get("disputes") or []
             missing = [c for c in ids if c not in rulings(folder)]
@@ -907,6 +1035,13 @@ def report_judge(folder: Path, status: dict, task: str, token: str, role: str) -
         inbox.add(verdict, fields["summary"], project=root().name, task=task, role=role)
         wait_for_human(status, f"The {role} reported {verdict}: {fields['summary'][:300]}")
         said = verdict
+    elif role == "decider":
+        taken, back = apply_decisions(folder, status)
+        left = (info.get("critical") or []) + back
+        info["phase"] = ""
+        if left:
+            wait_for_human(status, questions_wait(folder, task, left, taken))
+        said = f"done (decided {', '.join(taken) or 'nothing'}" + (f"; {', '.join(left)} wait for the human)" if left else ")")
     elif role == "critic" and plan_comments(folder):
         info["phase"] = "answer"
         said = f"done ({len(plan_comments(folder))} comment(s))"
@@ -1204,11 +1339,37 @@ def check_maps() -> None:
             raise Fail(f".family/{roles.PROJECT}/{name} names paths that do not exist: {', '.join(gone[:5])}")
 
 
+QUESTION_LINE = re.compile(r"^\s*(\d+)\.\s*(?:\[([^\]]*)\]\s*)?(\S.*)$")
+OPTION_LINE = re.compile(r"^\s*[-*]\s*([A-Za-z])\.\s*(.+?)\s*$")
+
+
+def planner_questions(folder: Path) -> dict:
+    """{Q1: (kind, question, {A: option})} of planner/questions.md, without the template's placeholders."""
+    path = folder / "planner" / "questions.md"
+    found, current = {}, None
+    for line in uncommented(path.read_text()).splitlines() if path.is_file() else []:
+        question = QUESTION_LINE.match(line)
+        if question:
+            kind, text = (question.group(2) or "").strip().lower(), question.group(3)
+            current = None if text.startswith("<") or kind.startswith("<") else f"Q{question.group(1)}"
+            if current:
+                found[current] = (kind, text, {})
+            continue
+        option = OPTION_LINE.match(line)
+        if option and current:
+            found[current][2][option.group(1).upper()] = option.group(2)
+    return found
+
+
 def check_questions(folder: Path) -> None:
-    questions = folder / "planner" / "questions.md"
-    if not questions.is_file() or not re.search(r"^\s*1\.\s*[^<\s]", uncommented(questions.read_text()), re.MULTILINE):
+    questions = planner_questions(folder)
+    if not questions:
         raise Strict("the planner reported needs-human without its questions: write them, numbered, with their "
                      "options, to planner/questions.md")
+    kindless = [q for q, (kind, _, _) in questions.items() if kind not in roles.QUESTION_KINDS]
+    if kindless:
+        raise Strict(f"planner/questions.md's {', '.join(kindless)} has no kind: start each question with one of "
+                     f"[{'|'.join(roles.QUESTION_KINDS)}], e.g. `1. [token] Which colour?`")
 
 
 def check_stack(top: Path) -> None:
@@ -2094,10 +2255,8 @@ def cmd_report(args) -> int:
         deliver(status)
     route = status["route"]
     if verdict == "needs-human" and role == "planner":
-        wait_for_human(status, f"The planner has questions before it plans: {folder / 'planner' / 'questions.md'}. Ask "
-                               f"the human every one, with its options. Write the answers into {folder / 'brief.md'} "
-                               f"under ## Decisions (- D1 (Q1): <the answer>), then family resume {task}: the planner "
-                               f"runs again.")
+        if not start_deciding(folder, status):  # module 20: in auto mode a decider takes what is not critical
+            wait_for_human(status, questions_wait(folder, task))
     elif verdict in ("blocked", "needs-human"):
         inbox.add(verdict, report["summary"], project=root().name, task=task, role=role)
         wait_for_human(status, f"The {role} reported {verdict}: {report['summary'][:300]}")
