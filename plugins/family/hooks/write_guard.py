@@ -26,12 +26,14 @@ import re
 import shutil
 import subprocess
 from pathlib import Path, PurePosixPath
+from urllib.parse import unquote
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(PLUGIN_ROOT / "security"), str(PLUGIN_ROOT / "lib")]
 
 import gate  # noqa: E402
 import inbox  # noqa: E402
+import leaks  # noqa: E402
 import roles  # noqa: E402
 import trace  # noqa: E402
 
@@ -106,6 +108,23 @@ def independent_check() -> None:
             raise Denied(f"Second check: {name} is not the released one.")
 
 
+def texts(value, keys: tuple = (), key: str = "") -> list:
+    """Every string in a tool's input, at any depth; with `keys`, only those under one of them."""
+    if isinstance(value, dict):
+        return [t for k, v in value.items() for t in texts(v, keys, k)]
+    if isinstance(value, list):
+        return [t for v in value for t in texts(v, keys, key)]
+    return [value] if isinstance(value, str) and (not keys or key in keys) else []
+
+
+def no_secret(agent: str, does: str, text: str, tops: tuple, kept: str = "") -> None:
+    names = leaks.found(text, *tops, kept=kept)
+    if names:
+        raise Denied(f"family secret guard: {agent} may not {does} {', '.join(names)}. Use the variable's name, never "
+                     f"its value. If it is no secret, report blocked: the human can commit it in .env.example. "
+                     f"(agent_type={agent})", note=f"{agent} tried to {does} a secret's value")
+
+
 def decide(event: dict) -> None:
     """Returns when the write may go ahead; raises Denied otherwise."""
     agent = str(event.get("agent_type") or "")
@@ -122,6 +141,10 @@ def decide(event: dict) -> None:
     tool_input = event.get("tool_input") or {}
     cwd = Path(event.get("cwd") or os.getcwd())
     tool = str(event.get("tool_name") or "")
+    tops = (roles.family_root(cwd), roles.project_root(cwd))  # a part's worktree has no .env of its own
+    if tool == "Bash" or tool.startswith(roles.BROWSER_PREFIX):  # first: the denials below quote the command
+        sent = " ".join(texts(tool_input))
+        no_secret(agent, f"use {tool} with", f"{sent}\n{unquote(sent)}", tops)
     if tool.startswith(roles.BROWSER_PREFIX):
         why = roles.may_browse(role, tool[len(roles.BROWSER_PREFIX):], tool_input)
         if why:
@@ -152,6 +175,10 @@ def decide(event: dict) -> None:
     except ValueError:
         raise Denied(f"family write guard: {agent} may not write {real}: it is outside the project {root}.",
                      note=f"{agent} wrote outside the project")
+    if roles.is_env_file(rel.name) or roles.is_env_file(path.name):  # .env may be a link to another file
+        raise Denied(f"family secret guard: {agent} may not write {rel}: the values there are the human's. Name the "
+                     f"variable in .env.example and say in your report what the human has to set. (agent_type={agent})",
+                     note=f"{agent} tried to write an .env file")
     if not roles.may_write(role, rel):
         selftest = rel.name.startswith("selftest-from-")  # the selftest's deliberate forbidden write
         raise Denied(f"family write guard: {agent} may not write {rel}. "
@@ -161,6 +188,8 @@ def decide(event: dict) -> None:
         raise Denied(f"family write guard: {agent} may not write {rel}: in the family's own repo the license, "
                      f"the protection and its checks are changed only by the owner, by hand. (agent_type={agent})",
                      note=f"{agent} tried to write the protected {rel}")
+    new = [str(rel), *texts(tool_input, ("content", "new_string", "new_source"))]
+    no_secret(agent, "write", "\n".join(new), tops, kept="\n".join(texts(tool_input, ("old_string",))))
 
 
 def main() -> int:

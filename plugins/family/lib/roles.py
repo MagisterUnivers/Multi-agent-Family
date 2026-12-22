@@ -93,6 +93,7 @@ PROPOSAL_SECTIONS = ("Notes", "Cause", "Change", "Files", "Test", "Task for the 
 # the checks that enforce it. No family child writes them there, and no proposal may name them.
 PROTECTED = ("LICENSE", "plugins/family/LICENSE", "plugins/family/security/", "plugins/family/hooks/",
              "plugins/family/lib/roles.py", "plugins/family/lib/inbox.py",  # they run inside the guard
+             "plugins/family/lib/leaks.py",
              "plugins/family/lib/trace.py",  # and in the trace hook: what the family records about itself
              "scripts/check.sh", "scripts/sign-release.sh", "scripts/issue-permission.sh", ".github/")
 # The plugin's own folders, as a proposal may name them relative to the plugin.
@@ -126,6 +127,7 @@ GIT_READ = ("status", "diff", "log", "show", "rev-parse", "ls-files", "blame", "
 GIT_RUNS_A_PROGRAM = ("-O", "--open-files-in-pager", "--ext-diff", "--textconv")  # these start another program
 # Folders no child ever writes, the coder included: git internals and Claude Code's own settings.
 NEVER = (".git", ".claude")
+ENV_EXAMPLES = ("example", "sample", "template", "dist")  # .env files without real values: .env.example, sample.env
 
 
 def project_root(cwd) -> Path:
@@ -189,6 +191,13 @@ def _in_task(role: str, parts: tuple) -> bool:
     return False
 
 
+def is_env_file(name: str) -> bool:
+    """Whether a file name is an .env file with the human's own values (module 30)."""
+    name = name.casefold()
+    return (name == ".envrc" or name.startswith(".env.") or name.endswith(".env")) \
+        and not any(part in ENV_EXAMPLES for part in name.split("."))
+
+
 def may_write(role: str, rel: PurePosixPath) -> bool:
     """Whether a family child in this role may write the file at rel (relative to the project root)."""
     if role not in ROLES:
@@ -196,7 +205,7 @@ def may_write(role: str, rel: PurePosixPath) -> bool:
     parts = rel.parts
     # macOS and Windows file systems ignore case: .GIT/ is .git/, .FAMILY/ is .family/
     first = parts[0].casefold() if parts else ""
-    if not parts or first in ("..", "/") or first in NEVER:
+    if not parts or first in ("..", "/") or first in NEVER or is_env_file(parts[-1]):
         return False
     if first != FAMILY:
         return role == "coder"
