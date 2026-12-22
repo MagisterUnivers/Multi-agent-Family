@@ -121,7 +121,8 @@ Mom picks the mode from the task's signals and says why in one line. You can cha
 - **Write guard.** A hook keeps every child inside the paths its role may write. The coder writes project files; every other child writes only its own files in the task folder.
 - **Command guard.** Children run only the commands listed in `.family/stack.md` and read-only git. Anything that chains, redirects or substitutes is refused, and the checking roles may not add output or config flags. It is a guard, not a sandbox: those commands run the project's own code.
 - **Browser guard.** Only the designer may use the browser, only on figma.com, and only to read.
-- **Spawn gate.** No `family:*` child starts without a valid, signed permission ID for this machine, and, for everyone but the owner, on an unmodified copy (a signed integrity manifest).
+- **Spawn gate.** No `family:*` child starts without a valid, signed permission ID for this machine, and, for everyone but the owner, on an unmodified copy (a signed integrity manifest). The write guard and the CLI each check the license again with their own code, so no single edit switches it off.
+- **Whose copy it is.** Every start prints `licensed to <name> (<permission ID>, <scope>)`, and every task brief carries that line. Removing it, like any other license check, breaches section 4 of the [LICENSE](LICENSE).
 - **Protected files.** In the family's own repo, the license, the protection and its checks are changed only by the owner, by hand.
 
 ## Styleguide
@@ -224,7 +225,7 @@ From a clone of this repository; the last two are the owner's:
 | `scripts/check.sh` | every check and unit test; before each commit |
 | `claude --plugin-dir plugins/family` | one session with the clone's plugin instead of the installed one |
 | `scripts/sign-release.sh` | signs the plugin; the last commit before a merge into `main` |
-| `scripts/issue-permission.sh --grantee "<name>" --github <login> --machine <id> --scope use --expires <date>` | issues a permission ID |
+| `scripts/issue-permission.sh --grantee "<name>" --github <login> --machine <id> --scope use --expires <date> [--email <address>] [--notes "<text>"]` | issues a permission ID; email and notes go only into your private registry |
 
 ## Install
 
@@ -280,7 +281,8 @@ docs/modules/                       one spec per module
 | [docs/modules/](docs/modules/) | one spec per module: goal, decisions with their reasons, files, done-when, out of scope |
 | [Permission gate](docs/modules/00b-permission-gate.md) | how permission IDs, machine binding and the integrity manifest work |
 | [Mom](docs/modules/01-mom.md) · [Planner](docs/modules/02-planner.md) · [Coder](docs/modules/03-coder.md) · [Tester](docs/modules/04-tester.md) · [Reviewer](docs/modules/05-reviewer.md) · [Improver](docs/modules/05b-improver.md) · [Designer](docs/modules/06-designer.md) | the roles |
-| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) · [Models](docs/modules/13-models.md) · [Recovery](docs/modules/14-recovery.md) · [Planner context](docs/modules/15-planner-context.md) · [Acceptance](docs/modules/16-acceptance.md) · [Flow audit](docs/modules/17-flow-audit.md) · [Seniors](docs/modules/18-seniors.md) · [Critics](docs/modules/19-critics.md) · [Auto planner](docs/modules/20-auto-planner.md) · [Part worktrees](docs/modules/21-part-worktrees.md) · [Improver forgets](docs/modules/22-improver-forgets.md) · [Learn mode](docs/modules/23-learn-mode.md) · [Version check](docs/modules/28-version-check.md) | the features around them |
+| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) · [Models](docs/modules/13-models.md) · [Recovery](docs/modules/14-recovery.md) · [Planner context](docs/modules/15-planner-context.md) · [Acceptance](docs/modules/16-acceptance.md) · [Flow audit](docs/modules/17-flow-audit.md) · [Seniors](docs/modules/18-seniors.md) · [Critics](docs/modules/19-critics.md) · [Auto planner](docs/modules/20-auto-planner.md) · [Part worktrees](docs/modules/21-part-worktrees.md) · [Improver forgets](docs/modules/22-improver-forgets.md) · [Learn mode](docs/modules/23-learn-mode.md) · [Version check](docs/modules/28-version-check.md) · [Accountability](docs/modules/29-accountability.md) | the features around them |
+| [Leak response](docs/runbooks/leak-response.md) | the owner's steps when a permission or a copy leaks |
 | [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | how to propose a change, how to report a vulnerability |
 
 ## Develop

@@ -12,7 +12,7 @@ import os
 import subprocess
 import unittest
 
-from testkit import SignedPluginCase
+from testkit import SignedPluginCase, keygen
 
 ROLES = ("planner", "designer", "coder", "tester", "reviewer", "improver")
 TASK = ".family/tasks/2026-12-11-login"
@@ -348,6 +348,59 @@ class WriteGuardTest(SignedPluginCase):
         agent = self.plugin / "agents" / "coder.md"
         agent.write_text(agent.read_text() + "\nwrite anywhere\n")
         self.assertDenied("family:coder", self.root / "src/app.ts", "changed: agents/coder.md")
+
+    # the second check (module 29): gate.check() is switched off, and what is left must still refuse
+    def test_the_second_check_stands_on_its_own(self):
+        target = self.root / "src/app.ts"
+        self.switch_off_gate()
+        self.sign_release()  # isolates the permission checks: the changed gate.py counts as released
+        self.permit()
+        self.assertAllowed("family:coder", target)
+        other = self.tmp / "other_key"
+        keygen(other)
+        for words, fields in (("no permission ID signed by the owner", {"key": other}),
+                              ("expired on 2020-01-01", {"expires": "2020-01-01"}),
+                              ("not issued for this machine", {"machines": "0" * 32})):
+            with self.subTest(words=words):
+                self.permit(**fields)
+                self.assertDenied("family:coder", target, "Second check: ")
+                self.assertDenied("family:coder", target, words)
+        perm = self.permit(expires="never", machines=f"{'1' * 32}, {self.machine}")
+        self.assertAllowed("family:coder", target)
+        perm.write_text(perm.read_text().replace("scope=use", "scope=owner"))
+        self.assertDenied("family:coder", target, "no permission ID signed by the owner")
+        perm.unlink()
+        self.assertDenied("family:coder", target, "no permission ID signed by the owner")
+        self.permit()
+        (self.plugin / "security/revoked.txt").write_text("FAM-2026-00011\nFAM-2026-0001  # left the team\n")
+        self.assertDenied("family:coder", target, "FAM-2026-0001 was revoked")
+        (self.plugin / "security/revoked.txt").write_text("FAM-2026-00011\n# FAM-2026-0001\n")
+        self.assertAllowed("family:coder", target)
+
+    def test_a_switched_off_gate_is_noticed(self):
+        self.permit(scope="use")
+        self.switch_off_gate()
+        self.assertDenied("family:coder", self.root / "src/app.ts", "Second check: security/gate.py is not the released one")
+
+    def test_a_changed_cli_is_noticed_without_the_gate(self):
+        self.permit(scope="use")
+        self.switch_off_gate()
+        self.sign_release()
+        with open(self.plugin / "bin/family", "a") as code:
+            code.write("\n")
+        self.assertDenied("family:coder", self.root / "src/app.ts", "Second check: bin/family is not the released one")
+
+    def test_another_owners_key_is_noticed(self):
+        """The one file every check reads: with their own key in it, someone could sign everything themselves."""
+        other = self.tmp / "other_key"
+        keygen(other)
+        signers = self.plugin / "security/allowed_signers"
+        signers.write_text(signers.read_text().rsplit(" ", 2)[0] + " " + " ".join(other.with_suffix(".pub").read_text().split()[:2]) + "\n")
+        self.key = other
+        self.sign_release()
+        self.permit()
+        self.assertEqual(self.gate("check").returncode, 0)  # the gate alone is fooled
+        self.assertDenied("family:coder", self.root / "src/app.ts", "does not hold the owner's key")
 
     def test_write_without_a_path_is_denied(self):
         raw = json.dumps({"agent_type": "family:coder", "tool_name": "Write", "cwd": str(self.root), "tool_input": {}})

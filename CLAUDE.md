@@ -25,7 +25,8 @@ The project is proprietary (see `LICENSE`): © 2026 Andrii Shaposhnikov, all rig
 The family runs only with a signed permission ID (`~/.claude/family/permission.txt` + `.sig`) and, for everyone but the owner, on an unmodified copy. See `docs/modules/00b-permission-gate.md`.
 - The owner's family signing key lives in `~/.family-owner/` and never enters the repo. Never print, copy or move it. It has a passphrase: the scripts sign through ssh-agent, and if the key is not loaded they stop and say to run `ssh-add --apple-use-keychain ~/.family-owner/signing_key` (the owner does that, Claude never types the passphrase).
 - **Before every merge into `main`, run `scripts/sign-release.sh` and commit `plugins/family/security/INTEGRITY*` as the last commit.** Grantees install from `main`; an unsigned change stops the family for all of them. `check.sh` verifies the owner's signature: it warns on a branch and fails on `main` and in CI (`.github/workflows/check.yml`, every pull request into `main`).
-- New permission IDs: `scripts/issue-permission.sh --grantee "<name>" --github <login> --machine <id> [--machine <id>] --scope use --expires <date>`; a permission works only on the machines it lists. Revoke by adding the ID to `plugins/family/security/revoked.txt`.
+- New permission IDs: `scripts/issue-permission.sh --grantee "<name>" --github <login> --machine <id> [--machine <id>] --scope use --expires <date>`; a permission works only on the machines it lists. `--email` and `--notes` go only into the owner's registry. Revoke by adding the ID to `plugins/family/security/revoked.txt`; after a leak follow `docs/runbooks/leak-response.md`.
+- The license is checked in three places that share no code on purpose: `gate.check()`, `independent_check()` in the write guard, `second_look()` in the CLI. Never merge them (module 29).
 - Permission files, keys and the registry never enter git: `.gitignore` covers them and `check.sh` fails if one is force-added.
 
 ## Layout
@@ -44,6 +45,7 @@ plugins/family/                     the plugin that gets installed
   security/                         permission gate, signers, revocations, INTEGRITY
 scripts/check.sh                    validation; runs the unit tests in scripts/test_*.py
 docs/modules/NN-name.md             module specs
+docs/runbooks/                      what the owner does when something goes wrong
 ```
 
 ## Writing agents and skills

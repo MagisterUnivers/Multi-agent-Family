@@ -6,6 +6,7 @@
 SignedPluginCase runs everything from a throwaway copy of the plugin whose allowed_signers
 holds a throwaway key, so the owner's real key and permission are never needed or touched.
 """
+import hashlib
 import os
 import shutil
 import subprocess
@@ -38,6 +39,13 @@ class SignedPluginCase(unittest.TestCase):
         pub = " ".join(self.key.with_suffix(".pub").read_text().split()[:2])
         (self.plugin / "security" / "allowed_signers").write_text(
             f'owner@multi-agent-family namespaces="family-permission,family-integrity" {pub}\n')
+        # The second checks pin the owner's key by the hash of allowed_signers: here, the throwaway one.
+        real, mine = (hashlib.sha256((folder / "security/allowed_signers").read_bytes()).hexdigest()
+                      for folder in (PLUGIN, self.plugin))
+        for name in ("hooks/write_guard.py", "bin/family"):
+            code = (self.plugin / name).read_text()
+            assert real in code, f"{name}: OWNER_SIGNERS is not the sha256 of security/allowed_signers"
+            (self.plugin / name).write_text(code.replace(real, mine))
         # The tests own their revocation list: the real one revokes real IDs.
         (self.plugin / "security" / "revoked.txt").write_text("# test revocation list\n")
         self.perm_dir = self.tmp / "perm"
@@ -62,6 +70,11 @@ class SignedPluginCase(unittest.TestCase):
         integrity = self.plugin / "security" / "INTEGRITY"
         integrity.write_text(f"# released {released}\n" + self.gate("manifest").stdout)
         sign(self.key, "family-integrity", integrity)
+
+    def switch_off_gate(self):
+        """What someone who edits one place does: gate.check() says yes to everything."""
+        with open(self.plugin / "security" / "gate.py", "a") as code:
+            code.write("\n\ndef check():\n    return {'id': 'x', 'grantee': 'x', 'scope': 'use'}\n")
 
     def permit(self, key=None, **fields):
         values = {"id": "FAM-2026-0001", "grantee": "Jane Doe", "github": "janedoe",

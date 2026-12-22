@@ -8,10 +8,13 @@ throwaway key, so the owner's real key is never needed or touched.
 Run: python3 scripts/test_gate.py
 """
 import json
+import os
 import shutil
+import subprocess
+import sys
 import unittest
 
-from testkit import SignedPluginCase, keygen, sign
+from testkit import REPO, SignedPluginCase, keygen, sign
 
 
 class GateTest(SignedPluginCase):
@@ -41,6 +44,27 @@ class GateTest(SignedPluginCase):
         perm = self.permit()
         perm.write_text(perm.read_text().replace("scope=use", "scope=owner"))
         self.assertBlocked(self.gate("check"), "not signed by the owner, or it was edited")
+
+    def test_the_identity_cannot_be_removed_or_changed(self):
+        for gone, instead in (("id=FAM-2026-0001\n", ""), ("grantee=Jane Doe\n", ""), ("Jane Doe", "Nobody")):
+            with self.subTest(gone=gone):
+                perm = self.permit()
+                perm.write_text(perm.read_text().replace(gone, instead))
+                self.assertBlocked(self.gate("check"), "not signed by the owner, or it was edited")
+
+    def test_every_start_names_the_permission(self):
+        self.permit(id="FAM-2026-0042")
+        for command in ("check", "session"):
+            self.assertIn("licensed to Jane Doe (FAM-2026-0042, use)", self.gate(command).stdout.splitlines()[0])
+
+    def test_fingerprint_is_short_stable_and_per_id(self):
+        code = ("import sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import gate\n"
+                "print(*(gate.fingerprint({'id': i}) for i in ('FAM-2026-0001', 'FAM-2026-0001', 'FAM-2026-0002')))")
+        first, again, other = subprocess.run([sys.executable, "-c", code, str(self.plugin / "security")],
+                                             capture_output=True, text=True, check=True).stdout.split()
+        self.assertRegex(first, r"^[0-9a-f]{8}$")
+        self.assertEqual(first, again)
+        self.assertNotEqual(first, other)
 
     def test_expired_permission_blocks(self):
         self.permit(expires="2020-01-01")
@@ -263,6 +287,44 @@ class GateTest(SignedPluginCase):
     def test_hook_fails_closed_on_bad_input(self):
         result = self.hook("not json")
         self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+
+class IssueTest(SignedPluginCase):
+    """scripts/issue-permission.sh with a throwaway key in its own ssh-agent and a throwaway owner folder."""
+
+    def setUp(self):
+        super().setUp()
+        self.owner = self.tmp / "owner"
+        self.owner.mkdir()
+        agent = subprocess.run(["ssh-agent", "-s"], capture_output=True, text=True, check=True).stdout
+        self.agent = dict(part.split("=", 1) for part in agent.replace("\n", ";").split(";") if "=" in part)
+        self.addCleanup(subprocess.run, ["ssh-agent", "-k"], env=dict(os.environ, **self.agent), capture_output=True)
+        subprocess.run(["ssh-add", "-q", str(self.key)], env=dict(os.environ, **self.agent), check=True, capture_output=True)
+
+    def issue(self, *args):
+        return subprocess.run(["bash", str(REPO / "scripts/issue-permission.sh"), "--grantee", "Jane Doe", "--machine",
+                               self.machine, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                              env=dict(os.environ, FAMILY_OWNER_DIR=str(self.owner), FAMILY_SIGNING_KEY=str(self.key), **self.agent))
+
+    def test_the_registry_ties_an_id_to_a_person_and_the_permission_works(self):
+        old = "id\tgrantee\tgithub\tscope\tissued\texpires\tmachines\nFAM-2020-0001\tOld One\t\tuse\t2020-01-01\tnever\tm\n"
+        (self.owner / "registry.tsv").write_text(old)
+        result = self.issue("--email", "jane@example.com", "--notes", "a friend")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        header, before, row = (line.split("\t") for line in (self.owner / "registry.tsv").read_text().splitlines())
+        self.assertEqual(before, old.splitlines()[1].split("\t"))  # rows from before email and notes stay as they are
+        found = dict(zip(header, row))
+        self.assertEqual((found["grantee"], found["email"], found["notes"]), ("Jane Doe", "jane@example.com", "a friend"))
+        folder = self.owner / "issued" / found["id"]
+        self.assertNotIn("jane@example.com", (folder / "permission.txt").read_text())
+        for name in ("permission.txt", "permission.txt.sig"):
+            shutil.copy(folder / name, self.perm_dir)
+        self.assertIn(f"licensed to Jane Doe ({found['id']}, use)", self.gate("check").stdout)
+
+    def test_a_value_that_would_break_the_files_is_refused(self):
+        result = self.issue("--notes", "a friend\nscope=owner")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(list(self.owner.iterdir()), [])
 
 
 if __name__ == "__main__":
