@@ -39,6 +39,7 @@ Usage (run inside the project):
   family trace --limit [<MB>]          the copies' limit once the disk is over 80% full (default 2048 MB)
   family improve due                   is an improvement of the family due? the score and what is missing
   family resume [<task>]               continue a paused task, or one waiting for the human after they answered
+  family resume [<task>] --accept "<why>"  at the fix-round limit: the failures left stay, on to the next child
   family done <task> --yes             deletes the task folder; role memory stays
   family selftest-check                after /family:mom selftest: which writes landed; removes them
 """
@@ -882,13 +883,18 @@ def end_plan_step(folder: Path, status: dict, task: str) -> None:
     """The planner's step is over: on to the next child, after the human's go unless the task runs in auto mode."""
     status.setdefault("plan_review", {})["phase"] = "done"
     status["step"] += 1
-    if status["step"] >= len(status["route"]):
-        status["state"] = "finished"
-        if not is_improvement(status):
-            count_finished(task)
-        audit(folder, status, task)
-    elif not status.get("auto"):
+    if not finish_if_over(folder, status, task) and not status.get("auto"):
         wait_for_human(status, plan_ready(folder, status))
+
+
+def finish_if_over(folder: Path, status: dict, task: str) -> bool:
+    if status["step"] < len(status["route"]):
+        return False
+    status["state"] = "finished"
+    if not is_improvement(status):
+        count_finished(task)
+    audit(folder, status, task)
+    return True
 
 
 # ---------- auto mode's decider of the planner's questions (module 20)
@@ -1526,7 +1532,7 @@ def role_notes(role: str, status: dict) -> str:
                   + (f"- This project's styleguide tag is `{tag}`: apply the untagged rules and those tagged `[{tag}]`, "
                      f"skip rules tagged for another project.\n" if tag else
                      "- This project has no styleguide tag: apply the untagged rules only, skip every project-tagged one.\n"))
-    return notes + (command_rules() if role in SHELL_ROLES else "") + learn_note(role, status)
+    return notes + (command_rules() if role in SHELL_ROLES else "") + learn_note(role, status) + accepted_note(role, status)
 
 
 LEARN_OUTPUT = {"coder": "changes.md", "tester": "test-report.md", "reviewer": "review.md"}
@@ -2511,12 +2517,15 @@ def cmd_report(args) -> int:
     elif role == "planner" and verdict == "done":
         end_plan_step(folder, status, task)
     elif verdict in roles.VERDICTS.get(role, ()) and "coder" in route:
-        if status.get("round", 0) >= MAX_ROUNDS:
-            inbox.add("fix-loop-limit", f"{role} still reported '{verdict}' after {MAX_ROUNDS} fix rounds: "
+        if status.get("round", 0) >= status.get("round_limit", MAX_ROUNDS):
+            inbox.add("fix-loop-limit", f"{role} still reported '{verdict}' after {status['round']} fix rounds: "
                       f"{report['summary']}", project=root().name, task=task, role=role)
+            status["at_limit"] = {"role": role, "step": status["step"]}
             status["step"] = route.index("coder")
-            wait_for_human(status, f"The {role} reported '{verdict}' after {MAX_ROUNDS} fix rounds; "
-                                   "decide whether to continue (family resume) or stop.", rounds_used_up=True)
+            wait_for_human(status, f"The {role} reported '{verdict}' after {status['round']} fix rounds. Show what is "
+                                   f"left ({folder / roles.MAIN_OUTPUT[role]}) and ask: fix on (family resume {task}), "
+                                   f"accept it as it is and go on (family resume {task} --accept \"<their words>\"), "
+                                   f"or stop.", rounds_used_up=True)
         else:
             status["round"] = status.get("round", 0) + 1
             status["step"] = route.index("coder")
@@ -2529,11 +2538,7 @@ def cmd_report(args) -> int:
         if role == "improver" and verdict == "done":
             status.setdefault("improve", {})["needs_human"] = size_improvement(folder)
             status["improve"]["proposed"] = inbox.propose(cited_notes(folder), improve_key(status, task))  # module 22
-        if status["step"] >= len(route):
-            status["state"] = "finished"
-            if not is_improvement(status):
-                count_finished(task)
-            audit(folder, status, task)
+        finish_if_over(folder, status, task)
     save(folder, status)
     print(f"accepted: {role} {verdict}" + (f" (waived: {report['waived']})" if report.get("waived") else ""))
     if trace.enabled(root()):
@@ -3306,20 +3311,62 @@ def improve_check() -> int:
 
 
 def cmd_resume(args) -> int:
+    accept = take_option(args, "--accept")
     require_gate()
     task = args[0] if args else latest_open("resume")
     folder, status = load(task)
-    if status.get("state") == "paused":
+    if accept is not None:
+        accept_failures(folder, status, task, " ".join(accept.split()))
+        save(folder, status)
+    elif status.get("state") == "paused":
         status["state"] = status.pop("paused_from", None) or "running"
         save(folder, status)
     elif status.get("state") == "waiting-human":
         if status.get("rounds_used_up"):
-            status["round"] = 0
+            # the count goes on: round 0 is the first build, where a split plan has its senior and its parts
+            status["round"] = status.get("round", 0) + 1
+            status["round_limit"] = status["round"] + MAX_ROUNDS
+            status.pop("at_limit", None)
         status.update(state="running", waiting=None, rounds_used_up=False)
         save(folder, status)
     print(task)
     print(next_action(task, status))
     return 0
+
+
+def accept_failures(folder: Path, status: dict, task: str, words: str) -> None:
+    """At the fix-round limit the human takes what the checker still fails: a decision in brief.md, a copy of the
+    report for the children after it, and on to the next step, with fix rounds of its own."""
+    limit = status.get("at_limit")
+    if status.get("state") != "waiting-human" or not status.get("rounds_used_up") or not limit:
+        raise Fail(f"{task} is not at the fix-round limit: there is nothing to accept.")
+    if not words:
+        raise Fail("Say why in the human's words: family resume <task> --accept \"<their words>\"")
+    role, decision = limit["role"], f"D{next_decision(folder)}"
+    copy = folder / f"accepted-{decision.lower()}.md"
+    shutil.copyfile(folder / roles.MAIN_OUTPUT[role], copy)
+    add_decisions(folder, [f"- {decision} (accepted, {role}): what the {role} still failed stays as it is: {words}"])
+    status.setdefault("accepted", []).append({"decision": decision, "role": role, "file": copy.name})
+    status.pop("at_limit")
+    status.update(state="running", waiting=None, rounds_used_up=False, step=limit["step"] + 1,
+                  round_limit=status.get("round", 0) + MAX_ROUNDS)
+    if status.get("learn"):
+        journal_add(task, status, f"The human accepted what the {role} still failed", f"- {decision}: {words}")
+    finish_if_over(folder, status, task)
+
+
+def accepted_note(role: str, status: dict) -> str:
+    """For the children after an acceptance: what the human took as it is, and what each of them does with it."""
+    accepted = status.get("accepted") or []
+    if not accepted or role not in ("coder", "tester", "reviewer"):
+        return ""
+    use = {"coder": "Do not fix them, unless a later finding asks for it.",
+           "tester": "They are no failures: leave them out of Failures, and write a requirement they cover as "
+                     "`- R1 — not checked — accepted (<the decision>)`. Everything else you test as always.",
+           "reviewer": "They are no findings. Everything else you review as always."}[role]
+    files = "\n".join(f"- {a['decision']}: the failures of the {a['role']} in "
+                      f"`{tasks_dir() / status['task'] / a['file']}`" for a in accepted)
+    return f"\n## Accepted by the human\n\n{files}\n\n{use}\n"
 
 
 def cmd_done(args) -> int:

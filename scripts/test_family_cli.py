@@ -413,7 +413,49 @@ class FamilyCliTest(SignedPluginCase):
         self.assertIn("is waiting-human", self.family("brief", task, "coder", self.token, ok=False))
         self.family("resume", task)
         status = self.status(task)
-        self.assertEqual((status["state"], status["round"]), ("running", 0))
+        self.assertEqual((status["state"], status["round"], status["round_limit"]), ("running", 3, 5))
+        self.assertIn("fix round 3", self.family("brief", task, "coder", self.token))
+
+    def at_the_limit(self, *route):
+        """A task whose tester still fails after two fix rounds."""
+        task = self.task(*route)
+        self.step(task, "coder")
+        for _ in range(2):
+            self.step(task, "tester", status="fail")
+            self.step(task, "coder")
+        out = self.step(task, "tester", status="fail")
+        self.assertIn("--accept", out)
+        return task, self.root / ".family/tasks" / task
+
+    def test_the_human_can_accept_the_failures_left_at_the_limit(self):
+        task, folder = self.at_the_limit("coder", "tester", "reviewer")
+        report = (folder / "test-report.md").read_text()
+        self.assertIn("next: reviewer", self.family("resume", task, "--accept", "the button comes later"))
+        self.assertRegex((folder / "brief.md").read_text(), r"- D1 \(accepted, tester\): .*the button comes later")
+        self.assertEqual((folder / "accepted-d1.md").read_text(), report)
+        for role in ("reviewer", "coder", "tester"):
+            with self.subTest(role=role):
+                if role != "reviewer":
+                    self.assertIn(f"next: {role}", out)
+                brief = self.family("brief", task, role, self.token)
+                self.assertIn("## Accepted by the human", brief)
+                self.assertIn(str(folder / "accepted-d1.md"), brief)
+                self.child(task, role, status="changes" if role == "reviewer" else "done")
+                out = self.family("report", task, role, self.token)
+        self.assertIn("next: reviewer", out)
+
+    def test_accepting_the_last_checker_finishes_the_task(self):
+        task, _ = self.at_the_limit("coder", "tester")
+        self.assertIn("next: finished", self.family("resume", task, "--accept", "fine as it is"))
+        self.assertEqual(self.status(task)["state"], "finished")
+
+    def test_only_failures_at_the_limit_can_be_accepted(self):
+        task = self.task("coder", "tester")
+        self.step(task, "coder", status="blocked", output=False, files="-")
+        self.assertIn("nothing to accept", self.family("resume", task, "--accept", "go on", ok=False))
+        self.assertEqual(self.status(task)["state"], "waiting-human")
+        task, _ = self.at_the_limit("coder", "tester")
+        self.assertIn("in the human's words", self.family("resume", task, "--accept", " ", ok=False))
 
     def test_a_verdict_without_a_coder_finishes_the_task(self):
         task = self.task("reviewer")
@@ -1949,6 +1991,25 @@ class FamilyCliTest(SignedPluginCase):
         self.assertIn("accepted: tester fail", out)
         self.assertIn("next: coder on", out)
         self.assertNotIn("senior", out)  # a fix round is one coder, then one tester
+
+    def test_a_split_plan_resumed_at_the_limit_gets_a_plain_fix_round(self):
+        task, folder = self.split()
+        self.build_in_parallel(task, folder)
+        self.integrate(task, folder)
+        self.family("brief", task, "tester", self.token, "--part", "1")
+        self.junior_test(folder, 1)
+        self.family("report", task, "tester", self.token, "--part", "1")
+        path = folder / "status.json"
+        status = json.loads(path.read_text())
+        status["round"] = 2  # two fix rounds later
+        path.write_text(json.dumps(status))
+        self.family("brief", task, "tester", self.token)
+        self.child(task, "tester", status="fail")
+        self.assertIn("after 2 fix rounds", self.family("report", task, "tester", self.token))
+        out = self.family("resume", task)
+        self.assertIn("next: coder on", out)
+        self.assertNotIn("senior", out)
+        self.assertIn("fix round 3", self.family("brief", task, "coder", self.token))
 
     # recovery (module 14)
     BAD_CHANGES = CHANGES.replace("`src/Header.tsx`", "the header")
