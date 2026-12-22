@@ -24,7 +24,7 @@ It is one Claude Code plugin, built only on what Claude Code already has: subage
 - [Models and parallel coders](#models-and-parallel-coders)
 - [Recovery](#recovery)
 - [The tracer and self-improvement](#the-tracer-and-self-improvement)
-- [Use](#use)
+- [Commands](#commands)
 - [Install](#install)
 - [Stay up to date](#stay-up-to-date)
 - [Project layout](#project-layout)
@@ -144,29 +144,87 @@ A rejected report does not stop the task. The child runs again, one model up, wi
 - **Improvements that start themselves.** When enough evidence has piled up since the last improvement (inbox notes weighing at least 6, failures repeated across tasks, a role failing in its last runs), at least 2 tasks have finished and a day has passed, Mom starts an improvement herself after the task she is on (on a grantee's machine she offers it). `family improve due` shows the score.
 - **Improver.** `/family:mom improve` reads the inbox and the traces, finds the cause in the family's prompts, templates or CLI, and writes one proposal. A small one (at most 4 family files, no new dependency, no new permission) Mom approves and builds as a PR; a big one waits for you. On a grantee's machine the proposal becomes an issue draft for the owner, with no project names or paths.
 
-## Use
+## Commands
 
-```
-/family:mom <task>               a new task: brief, route, then the children one by one
-/family:mom auto <task>          the same, with one go for the whole route (no stop after the plan;
-                                 a fresh decider answers the planner's questions, except the critical ones)
-/family:mom learn <task>         for a learner: every open choice is your question (Why, Benefit, Cost),
-                                 the roles explain theirs, and a journal keeps it all 14 days
-/family:mom journal [<task-id>]  a learn task's questions, answers and choices, to trace a bug to its answer
-/family:mom debug <task>         the full trace: whole transcripts too (debug stays on until debug off)
-/family:mom tasks                task ids with their state and title
-/family:mom stop                 pause the task and switch Mom off (saying "stop" works too)
-/family:mom resume [<task-id>]   bring Mom back to a task, also from a new session
-/family:mom trace [<task-id>]    the trace of a run: tokens per role, largest tool results, failures (every run is traced)
-/family:mom inbox                the family's own failures, collected for the Improver
-/family:mom improve              the Improver proposes one fix from them and the traces: the owner's family builds it as a PR
-                                 on a yes; anyone else gets an issue draft to send to the owner
-/family:mom done <task-id>       delete a finished task's folder (role memory and traces stay)
-/family:mom update               is a newer family released? installs it on your yes
-/family:mom selftest             every child can write its own files and nothing else
-```
+Everything you can run, in one place. `<…>` is yours to fill in, `[…]` is optional.
+
+### Give Mom a task
+
+In a Claude Code session opened in the project the task is for:
+
+| Command | What it does |
+|---|---|
+| `/family:mom <task>` | a new task: brief, route, then the children one by one. Mom waits for your go on the route and again after the plan |
+| `/family:mom auto <task>` | the same with one go for the whole route. A fresh decider answers the planner's questions, except the critical ones |
+| `/family:mom learn <task>` | for a learner: every open choice is your question (Why, Benefit, Cost), the roles explain theirs, and a journal keeps it all for 14 days |
+| `/family:mom debug <task>` | the full trace, whole transcripts included. `debug auto <task>` works too. Debug stays on for the project until you turn it off |
+| `/family:mom debug off` | turns debug off |
+
+To choose the route yourself, name a [mode](#modes-only-the-children-a-task-needs) in the task, for example "review this branch, mode `review-fix`".
 
 Once started, Mom stays on: each next message is about her task. She waits for your go on the route and again after the plan, and switches off when you say stop or run another command.
+
+### Manage tasks
+
+| Command | What it does |
+|---|---|
+| `/family:mom tasks` (or `status`) | every task with its id, state, next role and title |
+| `/family:mom stop [<task-id>]` | pauses the task and switches Mom off. Saying "stop" works too |
+| `/family:mom resume [<task-id>]` | brings Mom back to a task, also from a new session |
+| `/family:mom done <task-id>` | deletes a finished task's folder after your yes. Role memory and traces stay |
+
+### Look into a run, improve the family
+
+| Command | What it does |
+|---|---|
+| `/family:mom trace [<task-id>]` | what a run cost: tokens per role, the largest tool results, the failures |
+| `/family:mom journal [<task-id>]` | a learn task's questions, answers and choices, to trace a bug to the answer it came from |
+| `/family:mom inbox` | the family's own failures, collected for the improver |
+| `/family:mom improve` | the improver proposes one fix from them and the traces. The owner's family builds it as a pull request; anyone else gets an issue draft for the owner |
+| `/family:mom selftest` | checks that every child can write its own files and nothing else |
+| `/family:mom update` | is a newer family released? Installs it on your yes |
+
+### Ask Mom in your own words
+
+These have no slash command. Mom runs them with the `family` CLI behind her when you ask:
+
+| Ask for | What Mom runs |
+|---|---|
+| the cost of every task on this machine | `family trace --all` |
+| the whole story of a debug run | `family trace <task-id> --full` |
+| a bigger limit for the transcript copies | `family trace --limit <MB>` |
+| whether the family is due for an improvement | `family improve due` |
+| closing inbox notes | `family inbox close <note-id>…` |
+| writing down a failure of the family | `family note "<text>" [<task-id>]` |
+| going on after two fix rounds with what still fails | `family resume <task-id> --accept "<why>"` |
+
+The rest of the CLI (`init`, `new`, `route`, `brief`, `report`) is Mom's own bookkeeping. Its full usage is at the top of [`plugins/family/bin/family`](plugins/family/bin/family).
+
+### Install, update, remove
+
+In a terminal:
+
+| Command | What it does |
+|---|---|
+| `claude plugin marketplace add MagisterUnivers/Multi-agent-Family` | adds the marketplace, once |
+| `claude plugin install family@multi-agent-family --scope user` | installs the family |
+| `claude plugin marketplace update multi-agent-family` | update, step 1: what is released |
+| `claude plugin update family@multi-agent-family` | update, step 2: the plugin |
+| `claude plugin disable family@multi-agent-family` | switches it off without removing it (`enable` brings it back) |
+| `claude plugin uninstall family@multi-agent-family` | removes it |
+
+In a session: `/reload-plugins` loads what you installed or updated, and `/plugin` → **Marketplaces** turns auto-update on ([Stay up to date](#stay-up-to-date)).
+
+### Work on the family itself
+
+From a clone of this repository; the last two are the owner's:
+
+| Command | What it does |
+|---|---|
+| `scripts/check.sh` | every check and unit test; before each commit |
+| `claude --plugin-dir plugins/family` | one session with the clone's plugin instead of the installed one |
+| `scripts/sign-release.sh` | signs the plugin; the last commit before a merge into `main` |
+| `scripts/issue-permission.sh --grantee "<name>" --github <login> --machine <id> --scope use --expires <date>` | issues a permission ID |
 
 ## Install
 
