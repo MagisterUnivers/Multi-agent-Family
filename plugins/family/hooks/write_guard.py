@@ -9,14 +9,22 @@ as part of enforcing the Multi-agent Family license (LICENSE, section 4), denies
 write of a family child when the permission gate fails. The main session and agents that
 are not family children are never touched.
 
+The license is checked twice, by two pieces of code that share nothing: gate.check() and
+independent_check() below (module 29).
+
 Any error inside the guard denies the write of a family child: a bug must not open a hole.
 """
 import sys
 
 sys.dont_write_bytecode = True  # never leave caches inside the signed plugin
 
+import datetime
+import hashlib
 import json
 import os
+import re
+import shutil
+import subprocess
 from pathlib import Path, PurePosixPath
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +44,68 @@ class Denied(Exception):
         self.note = note
 
 
+# ---------- the second license check (module 29)
+# It repeats security/gate.py on purpose and calls nothing in it, so changing gate.check() alone does not switch
+# the guard off. bin/family has a third one, second_look(). Do not merge them into a shared helper.
+
+OWNER_SIGNERS = "5438b9162b77c8a75ecb59f7fb5f4cccb32ee5444dc2f786bf248ed74913f9c9"  # sha256 of allowed_signers
+CROSS_CHECKED = ("security/gate.py", "bin/family", "hooks/hooks.json")  # the other two checks, and what starts this one
+
+
+def signed_by_owner(data: bytes, signature: Path, namespace: str) -> bool:
+    signers = PLUGIN_ROOT / "security" / "allowed_signers"
+    if hashlib.sha256(signers.read_bytes()).hexdigest() != OWNER_SIGNERS:
+        raise Denied("Second check: the plugin's allowed_signers does not hold the owner's key.")
+    tool = shutil.which("ssh-keygen") or "/usr/bin/ssh-keygen"
+    return subprocess.run([tool, "-Y", "verify", "-f", str(signers), "-I", "owner@multi-agent-family", "-n", namespace,
+                           "-s", str(signature)], input=data, capture_output=True, timeout=30).returncode == 0
+
+
+def hardware_id() -> str:
+    given = os.environ.get("FAMILY_MACHINE_ID", "").strip()
+    if given:
+        return given
+    if sys.platform == "darwin":
+        listing = subprocess.run(["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"], capture_output=True, text=True,
+                                 timeout=10).stdout
+        return re.search(r'"IOPlatformUUID" = "([^"]+)"', listing).group(1)
+    known = [p for p in (Path("/etc/machine-id"), Path("/var/lib/dbus/machine-id")) if p.exists() and p.read_text().strip()]
+    return known[0].read_text().strip()
+
+
+def independent_check() -> None:
+    """Raises Denied unless the permission is the owner's, current, for this machine and not revoked, and the files
+    that hold the other checks are the released ones (as in gate.py, not for the owner's own working copy)."""
+    folder = Path(os.environ.get("FAMILY_PERMISSION_DIR") or Path.home() / ".claude" / "family")
+    try:
+        permission = (folder / "permission.txt").read_bytes()
+        signed = signed_by_owner(permission, folder / "permission.txt.sig", "family-permission")
+    except FileNotFoundError:
+        signed = False
+    if not signed:
+        raise Denied("Second check: there is no permission ID signed by the owner.")
+    lines = [line.split("#", 1)[0] for line in permission.decode().splitlines()]
+    held = {k.strip(): v.strip() for k, _, v in (line.partition("=") for line in lines)}
+    if held["expires"] != "never" and datetime.date.fromisoformat(held["expires"]) < datetime.date.today():
+        raise Denied(f"Second check: permission {held['id']} expired on {held['expires']}.")
+    me = hashlib.sha256(f"multi-agent-family:{hardware_id()}".encode()).hexdigest()[:32]
+    if me not in re.split(r"\s*,\s*", held["machines"]):
+        raise Denied(f"Second check: permission {held['id']} is not issued for this machine.")
+    revoked = (PLUGIN_ROOT / "security" / "revoked.txt").read_text()
+    if re.search(rf"^\s*{re.escape(held['id'])}\s*(#|$)", revoked, re.M):
+        raise Denied(f"Second check: permission {held['id']} was revoked.")
+    if held["scope"] == "owner":
+        return
+    manifest = PLUGIN_ROOT / "security" / "INTEGRITY"
+    listed = manifest.read_bytes()
+    if not signed_by_owner(listed, manifest.with_name("INTEGRITY.sig"), "family-integrity"):
+        raise Denied("Second check: the plugin's integrity manifest is not signed by the owner.")
+    for name in CROSS_CHECKED:
+        line = f"{hashlib.sha256((PLUGIN_ROOT / name).read_bytes()).hexdigest()}  {name}"
+        if line not in listed.decode().splitlines():
+            raise Denied(f"Second check: {name} is not the released one.")
+
+
 def decide(event: dict) -> None:
     """Returns when the write may go ahead; raises Denied otherwise."""
     agent = str(event.get("agent_type") or "")
@@ -48,6 +118,7 @@ def decide(event: dict) -> None:
         gate.check()
     except gate.GateError as err:
         raise Denied(f"{err} {gate.HOW_TO_ASK}{gate.this_machine()}")
+    independent_check()
     tool_input = event.get("tool_input") or {}
     cwd = Path(event.get("cwd") or os.getcwd())
     tool = str(event.get("tool_name") or "")

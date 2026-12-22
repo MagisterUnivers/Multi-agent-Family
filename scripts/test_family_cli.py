@@ -18,7 +18,7 @@ import subprocess
 import sys
 import unittest
 
-from testkit import SignedPluginCase
+from testkit import SignedPluginCase, keygen
 
 TODAY = datetime.date.today().isoformat()
 
@@ -228,6 +228,29 @@ class FamilyCliTest(SignedPluginCase):
         (folder / role).mkdir(exist_ok=True)
         (folder / role / "report.md").write_text(f"status: done\ntoken: {self.token}\nfiles: {name}\n---\n{role}\n")
         return self.family("report", task, role, self.token, ok=ok)
+
+    # the CLI's own license check (module 29)
+    def test_the_cli_refuses_without_the_gate(self):
+        self.switch_off_gate()
+        self.assertIn("Second check: security/gate.py is not the released one", self.family("init", ok=False))
+        self.sign_release()  # now the changed gate.py counts as released
+        self.family("init")
+        guard = self.plugin / "hooks/write_guard.py"
+        released = guard.read_text()
+        guard.write_text(released + "\n")
+        self.assertIn("Second check: hooks/write_guard.py is not the released one", self.family("init", ok=False))
+        self.permit(scope="owner")
+        self.family("init")  # the owner's working copy changes all the time
+        guard.write_text(released)
+        other = self.tmp / "other_key"
+        keygen(other)
+        self.permit(key=other)
+        self.assertIn("Second check: The permission ID is not signed by the owner", self.family("init", ok=False))
+        (self.perm_dir / "permission.txt").unlink()
+        self.assertIn("Second check: The license could not be checked", self.family("init", ok=False))
+        signers = self.plugin / "security/allowed_signers"
+        signers.write_text(signers.read_text() + "\n")
+        self.assertIn("does not hold the owner's key", self.family("init", ok=False))
 
     # init
     def test_init_creates_role_folders_and_excludes_family(self):

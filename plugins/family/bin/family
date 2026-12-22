@@ -135,11 +135,52 @@ def tasks_dir() -> Path:
     return family_dir() / "tasks"
 
 
+OWNER_SIGNERS = "5438b9162b77c8a75ecb59f7fb5f4cccb32ee5444dc2f786bf248ed74913f9c9"  # sha256 of allowed_signers
+
+
+def second_look() -> str:
+    """What is wrong with the license, or "" (module 29). It repeats security/gate.py on purpose and calls nothing in
+    it, so changing gate.check() alone does not switch the CLI off; hooks/write_guard.py has its own. Do not merge
+    them into a shared helper. The guard checks expiry, machine and revocation again; here: whose signature the
+    permission carries, and that the files with the other two checks are the released ones."""
+    security = PLUGIN_ROOT / "security"
+    permission = Path(os.environ.get("FAMILY_PERMISSION_DIR") or Path.home() / ".claude" / "family") / "permission.txt"
+
+    def carries_owners_signature(file: Path, namespace: str) -> bool:
+        with open(file, "rb") as content:
+            return subprocess.run(
+                [shutil.which("ssh-keygen") or "/usr/bin/ssh-keygen", "-Y", "verify", "-n", namespace,
+                 "-I", "owner@multi-agent-family", "-f", str(security / "allowed_signers"), "-s", f"{file}.sig"],
+                stdin=content, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30).returncode == 0
+
+    try:
+        if hashlib.sha256((security / "allowed_signers").read_bytes()).hexdigest() != OWNER_SIGNERS:
+            return "The plugin's allowed_signers does not hold the owner's key."
+        if not carries_owners_signature(permission, "family-permission"):
+            return "The permission ID is not signed by the owner."
+        if "scope=owner" in permission.read_text().splitlines():
+            return ""  # the owner works on a copy whose files change all the time
+        if not carries_owners_signature(security / "INTEGRITY", "family-integrity"):
+            return "The plugin's integrity manifest is not signed by the owner."
+        released = dict(reversed(row.split("  ", 1)) for row in (security / "INTEGRITY").read_text().splitlines()
+                        if "  " in row)
+        for name in ("security/gate.py", "hooks/write_guard.py", "hooks/hooks.json"):
+            if released.get(name) != hashlib.sha256((PLUGIN_ROOT / name).read_bytes()).hexdigest():
+                return f"{name} is not the released one."
+        return ""
+    except (OSError, ValueError, subprocess.SubprocessError) as err:
+        return f"The license could not be checked ({type(err).__name__})."
+
+
 def require_gate(token=None) -> dict:
     try:
-        return gate.check_session(token) if token is not None else gate.check()
+        fields = gate.check_session(token) if token is not None else gate.check()
     except gate.GateError as err:
         raise Fail(f"family: blocked. {err} {gate.HOW_TO_ASK}{gate.this_machine()}")
+    wrong = second_look()
+    if wrong:
+        raise Fail(f"family: blocked. Second check: {wrong} {gate.HOW_TO_ASK}")
+    return fields
 
 
 def fill(template: str, **values) -> str:
