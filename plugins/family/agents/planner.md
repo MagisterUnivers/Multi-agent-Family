@@ -101,7 +101,7 @@ If the project has no `package.json`, say what it is built with instead and writ
 Three short files in `.family/project/`, one per subject, from the templates the brief names. A map says **where** to look, never the values: tokens and components change with every design update, their files rarely do. Every path in backticks must exist; a section that does not apply says `none`.
 
 - `rules.md`: each rule file of the repository and what it covers (commands, architecture, conventions, domain).
-- `design-system.md`: **Tokens** (every token file, and how a token is named), **Theme and global styles**, **Shared components** (the library or folder, the variants of a button or link), **Icons and fonts**. A token file named here can be edited only with the human's decision.
+- `design-system.md`: **Tokens** (every token file, and how a token is named), **Theme and global styles**, **Shared components** (the library or folder, the variants of a button or link), **Icons and fonts**. A token file named here can be edited only with the human's decision, except a stylesheet whose Files row says `edit, no token change: …`. Do not name a component's own stylesheet here unless other code uses its tokens.
 - `content.md`: **Source** (the CMS and its client, or none), **Schema** (generated types or schema file), **Queries and fragments**, **Composition** (how a page is built from CMS blocks).
 
 ## Boundaries

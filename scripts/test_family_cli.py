@@ -8,6 +8,8 @@ from testkit, and plays the children by writing their files and reports by hand.
 Run: python3 scripts/test_family_cli.py
 """
 import datetime
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -2010,6 +2012,160 @@ class FamilyCliTest(SignedPluginCase):
         self.assertIn("next: coder on", out)
         self.assertNotIn("senior", out)
         self.assertIn("fix round 3", self.family("brief", task, "coder", self.token))
+
+    # one rejection, every fault
+    def test_a_plan_is_rejected_once_with_every_fault(self):
+        plan = PLAN.replace("| a button | `src/Header.tsx`: the header's Button | reuse | yes | planner |",
+                            "| a player | `src/Player.tsx` | extend: take a prop | yes (its API) | planner |") \
+            .replace("| `src/Header.tsx` | edit | 1 |", "| src/Header.tsx | edit | 1 |") \
+            .replace("covers R1\n", "covers R7\n").replace("### A.", "A.").replace("### B.", "B.")
+        task, out = self.plan_report(plan)
+        self.assertIn("rejected: 6 faults, fix every one: (1) ", out)
+        for fault in ("the action is one of reuse, extend, create, delete, not 'extend: take a prop'",
+                      "Shared is yes or no, not 'yes (its API)'", "would extend 'a player', which is shared",
+                      "Files row 'src/Header.tsx' names no file in backticks", "step 1 covers R7", "plan.md has no option"):
+            with self.subTest(fault=fault):
+                self.assertIn(fault, out)
+        self.assertIn("6 faults", self.family("brief", task, "planner", self.token))
+        self.assertEqual(self.inbox()[-1]["detail"].count("\n"), 0)
+
+    def test_a_split_and_a_critic_are_rejected_once_with_every_fault(self):
+        task, folder = self.split_task()
+        self.family("brief", task, "coder", self.token)
+        out = self.senior(task, folder, parts=self.PARTS.replace("R1", "R9").replace("`src/b.ts`", "`src/zz.ts`"), ok=False)
+        for fault in ("cites R9", "names src/zz.ts, which is not in the plan's Files", "no part builds src/b.ts"):
+            self.assertIn(fault, out)
+        task = self.task("planner", "coder")
+        self.step(task, "planner", critic=None)
+        out = self.judge(task, "critic", "- C1 — minor — one\n- C2 — loud — two — Steps", ok=False)
+        self.assertIn("comment '- C1 — minor — one'", out)
+        self.assertIn("comment '- C2 — loud — two — Steps'", out)
+
+    def test_the_same_check_on_other_files_is_the_same_check(self):
+        self.permit(scope="owner")
+        task, folder = self.coder_task()
+        self.child(task, "coder")
+        self.bad_coder_reports(task, folder, 1)
+        for name in ("One", "Two"):
+            (self.root / f"src/{name}.tsx").write_text("x")
+        self.assertIn("the rule likely misfires here", self.bad_coder_reports(task, folder, 1))
+
+    def test_a_waiver_never_skips_the_humans_decision_on_a_dependency(self):
+        self.permit(scope="owner")
+        task, folder = self.coder_task()
+        self.child(task, "coder")
+        (self.root / "package.json").write_text('{"dependencies": {"left-pad": "1"}}')
+        out = self.bad_coder_reports(task, folder, 2)
+        self.assertIn("changes.md does not name", out)
+        self.assertIn("(design tokens or dependencies)", out)
+        self.assertNotIn("misfires", out)
+        self.assertIn("nothing to waive", self.family("report", task, "coder", self.token, "--waive", ok=False))
+
+    def test_a_waiver_of_the_report_never_skips_a_boundary(self):
+        self.permit(scope="owner")
+        task, folder = self.coder_task()
+        self.child(task, "coder")
+        bad = CHANGES.replace("## Deviations\n- none\n\n", "")
+        (folder / "changes.md").write_text(bad)
+        for _ in range(2):
+            self.family("report", task, "coder", self.token, ok=False)
+        (self.root / "package.json").write_text('{"dependencies": {"left-pad": "1"}}')
+        self.assertIn("(design tokens or dependencies)",
+                      self.family("report", task, "coder", self.token, "--waive", ok=False))
+
+    def test_a_finding_that_does_not_parse_hides_no_wrong_verdict(self):
+        task = self.task("reviewer")
+        self.family("brief", task, "reviewer", self.token)
+        self.child(task, "reviewer", "done")
+        (self.root / ".family/tasks" / task / "review.md").write_text(
+            "# Review\n\n## Findings\n1. the button is wrong\n\n## Quality\n- none\n\n## Checked and clean\n- all\n\n"
+            "## Verdict\nchanges\n")
+        out = self.family("report", task, "reviewer", self.token, ok=False)
+        self.assertIn("review.md's Verdict says 'changes'", out)
+        self.assertIn("finding '1. the button is wrong'", out)
+
+    # fewer false alarms
+    def test_the_audit_ignores_what_is_no_file_of_the_project(self):
+        task = self.task("planner")
+        folder = self.root / ".family/tasks" / task
+        (self.root / "src/pages").mkdir(parents=True, exist_ok=True)
+        (self.root / "src/pages/home.tsx").write_text("x")
+        (self.root / "src/feed.ts").write_text("x")
+        self.family("brief", task, "planner", self.token)
+        self.traced("planner", [self.read("src/pages/home.tsx")])
+        self.child(task, "planner")
+        (folder / "plan.md").write_text(PLAN.replace(
+            "- Design system: the header's Button", "- Design system: `/about`, `/src/feed.ts`, `feat/new-theme`, `next/image`, "
+            "`feed.ts`, `src/pages/`, `pages/home.tsx`, `src/feed.ts`, `src/made-up.ts`"))
+        self.family("report", task, "planner", self.token)
+        self.judge(task, "critic", "- none")
+        named = [d.rsplit(": ", 1)[1] for _, _, d in self.audit_notes() if "never read" in d]
+        self.assertEqual(named, ["src/feed.ts", "src/made-up.ts"])
+
+    def token_free_task(self, change="edit, no token change: a class for the button", dirty=""):
+        (self.root / "src").mkdir(exist_ok=True)
+        (self.root / "src/tokens.css").write_text(":root { --brand: red; }\n.a { color: var(--brand); }\n")
+        (self.root / "src/Header.tsx").write_text("x\n")
+        self.write_maps(Tokens="`src/tokens.css`")
+        self.commit()
+        if dirty:
+            (self.root / "src/tokens.css").write_text(dirty)
+        task = self.task("planner", "coder")
+        folder = self.root / ".family/tasks" / task
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        (folder / "plan.md").write_text(PLAN.replace("| `src/Header.tsx` | edit | 1 |",
+                                                     f"| `src/Header.tsx` | edit | 1 |\n| `src/tokens.css` | {change} | 1 |"))
+        return task, folder, self.family("report", task, "planner", self.token, ok=None)
+
+    def test_class_rules_in_a_token_stylesheet_need_no_decision_and_a_token_still_does(self):
+        self.assertIn("without a shared Reuse row", self.token_free_task(change="edit: a class")[2])
+        task, folder, out = self.token_free_task()
+        self.assertIn("accepted: planner done", out)
+        self.judge(task, "critic", "- none")
+        self.family("resume", task)
+        self.family("brief", task, "coder", self.token)
+        self.child(task, "coder")
+        (folder / "changes.md").write_text(CHANGES.replace("`src/Header.tsx`", "`src/Header.tsx`, `src/tokens.css`"))
+        css = self.root / "src/tokens.css"
+        css.write_text(css.read_text().replace("--brand: red", "--brand: blue"))
+        self.assertIn("src/tokens.css: tokens changed, but the plan says 'no token change'",
+                      self.family("report", task, "coder", self.token, ok=False))
+        css.write_text(css.read_text().replace("--brand: blue", "--brand: red") + ".b:hover { color: var(--brand); }\n")
+        self.assertIn("accepted: coder done", self.family("report", task, "coder", self.token))
+
+    def test_a_token_change_in_a_file_the_human_had_uncommitted_is_seen(self):
+        task, folder, _ = self.token_free_task(dirty=":root { --brand: green; }\n")
+        self.judge(task, "critic", "- none")
+        self.family("resume", task)
+        self.family("brief", task, "coder", self.token, "--dirty-ok")
+        self.child(task, "coder")
+        (folder / "changes.md").write_text(CHANGES)
+        css = self.root / "src/tokens.css"
+        css.write_text(":root { --brand: blue; }\n")
+        self.assertIn("src/tokens.css: tokens changed", self.family("report", task, "coder", self.token, ok=False))
+        css.write_text(":root { --brand: green; }\n.b { top: 0; }\n")
+        self.assertIn("accepted: coder done", self.family("report", task, "coder", self.token))
+
+    def test_css_tokens_sees_every_way_to_change_a_token(self):
+        path = str(self.plugin / "bin" / "family")
+        spec = importlib.util.spec_from_loader("family_cli", importlib.machinery.SourceFileLoader("family_cli", path))
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        base = ('@import "a.css";\n:root { --a: 1px; --icon: url(data:x;y,z); --s: "a;b"; }\n.dark { --a: 2px }\n'
+                "$gap: #{$x}px;\n.a { color: red; }\n")
+        same = (base + ".b--on:hover { color: var(--a); }", base.replace("red", "blue"), base.replace("1px", "1px /* why */"),
+                base.replace(" --a: 1px;", "\n  --a:   1px;"), base + "@media (width > 1px) { .c { top: 0 } }")
+        other = (base.replace("1px;", "3px;"), base.replace("2px", "3px"), base.replace("y,z", "y,q"), base.replace("a;b", "a;c"),
+                 base.replace("$x", "$y"), base.replace("a.css", "b.css"), base + ".d { --a: 3px }", base.replace(".dark", ".dim"),
+                 base.replace("--a: 1px;", ""), base.replace("1px;", "\n 4px;"),
+                 base + "@property --a { initial-value: 3px }")
+        for text in same:
+            with self.subTest(same=text):
+                self.assertEqual(cli.css_tokens(text), cli.css_tokens(base))
+        for text in other:
+            with self.subTest(other=text):
+                self.assertNotEqual(cli.css_tokens(text), cli.css_tokens(base))
 
     # recovery (module 14)
     BAD_CHANGES = CHANGES.replace("`src/Header.tsx`", "the header")

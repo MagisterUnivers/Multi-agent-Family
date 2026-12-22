@@ -83,6 +83,31 @@ class Hard(Strict):
     """A rejection at a boundary of the family: never retried, never waived (module 14)."""
 
 
+def reject(faults: list, kind=Strict) -> None:
+    """One rejection for every fault a check found: a fault per rejection costs a whole run of the child each."""
+    faults = list(dict.fromkeys(faults))
+    if not faults:
+        return
+    err = kind(faults[0] if len(faults) == 1 else f"{len(faults)} faults, fix every one: "
+               + "; ".join(f"({n}) {fault}" for n, fault in enumerate(faults, 1)))
+    err.faults = faults
+    raise err
+
+
+def every(*checks) -> None:
+    """Runs every check and rejects once with all they found: Strict when any of it is, a boundary (Hard) at once."""
+    faults, kind = [], Fail
+    for check in checks:
+        try:
+            check()
+        except Hard:
+            raise
+        except Fail as err:
+            faults += getattr(err, "faults", [str(err)])
+            kind = Strict if isinstance(err, Strict) else kind
+    reject(faults, kind)
+
+
 # ---------- helpers
 
 def root() -> Path:
@@ -273,43 +298,45 @@ def check_split(folder: Path, status: dict) -> tuple:
             raise Strict(f"split.md cuts no part, so there is no contract to write; one coder builds the plan. "
                          f"Undo {', '.join(sorted(changed) or contracts)}")
         return [], [], set(), True
+    faults = []
     unnamed = sorted(changed - set(contracts))
     if unnamed:
-        raise Strict(f"the senior changed {', '.join(unnamed)}, which split.md's Contracts does not name: before the "
-                     f"parts, it writes contracts only")
+        faults.append(f"the senior changed {', '.join(unnamed)}, which split.md's Contracts does not name: before the "
+                      f"parts, it writes contracts only")
     for c in contracts:
         if not in_plan(c, planned):
-            raise Strict(f"contract {c} is not in the plan's Files")
+            faults.append(f"contract {c} is not in the plan's Files")
     for f in shared:
         if not in_plan(f, planned):
-            raise Strict(f"shared file {f} is not in the plan's Files")
+            faults.append(f"shared file {f} is not in the plan's Files")
         if f in contracts:
-            raise Strict(f"{f} is both a contract and a shared file: a contract is written before the parts, a "
-                         f"shared file is added to after them")
+            faults.append(f"{f} is both a contract and a shared file: a contract is written before the parts, a "
+                          f"shared file is added to after them")
     if len(parts) < 2 or sorted(n for n, _, _, _ in parts) != list(range(1, len(parts) + 1)):
-        raise Strict("split.md Parts must number two or more parts 1, 2, …, or say none — <why>")
+        faults.append("split.md Parts must number two or more parts 1, 2, …, or say none — <why>")
     known, seen = set(plan_requirements(folder)), {}
     for n, _, files, reqs in parts:
         if not files:
-            raise Strict(f"split.md Part {n} names no file in backticks")
+            faults.append(f"split.md Part {n} names no file in backticks")
         unknown = [r for r in reqs if r not in known]
         if unknown:
-            raise Strict(f"split.md Part {n} cites {', '.join(unknown)}, which plan.md's Requirements do not have")
+            faults.append(f"split.md Part {n} cites {', '.join(unknown)}, which plan.md's Requirements do not have")
         for f in sorted(files):
             if f in seen:
-                raise Strict(f"split.md Parts overlap: {f} is in Part {seen[f]} and Part {n}")
+                faults.append(f"split.md Parts overlap: {f} is in Part {seen[f]} and Part {n}")
             if f in contracts:
-                raise Strict(f"split.md Part {n} names {f}, which is a contract: the parts use contracts, never change them")
+                faults.append(f"split.md Part {n} names {f}, which is a contract: the parts use contracts, never change them")
             if f in shared:
-                raise Strict(f"split.md Part {n} names {f}, which is shared: the parts write their additions to "
-                             f"coder/shared-<n>.md and the senior adds them")
+                faults.append(f"split.md Part {n} names {f}, which is shared: the parts write their additions to "
+                              f"coder/shared-<n>.md and the senior adds them")
             if not in_plan(f, planned):
-                raise Strict(f"split.md Part {n} names {f}, which is not in the plan's Files")
+                faults.append(f"split.md Part {n} names {f}, which is not in the plan's Files")
             seen[f] = n
     missing = sorted(f for f in planned if not f.endswith("/") and f not in seen and f not in contracts + shared)
     if missing:
-        raise Strict(f"no part builds {', '.join(missing)} and it is no contract or shared file: every file of the "
-                     f"plan's Files is in one part, the contracts or Shared")
+        faults.append(f"no part builds {', '.join(missing)} and it is no contract or shared file: every file of the "
+                      f"plan's Files is in one part, the contracts or Shared")
+    reject(faults)
     return contracts, shared, changed, False
 
 
@@ -326,12 +353,14 @@ def check_integration(folder: Path, status: dict) -> list:
     changed = (changed_files(root()) or set()) - set(status.get("baseline") or [])
     fixed = sorted(f for f in changed | set(delivered) if file_hash(root() / f) != delivered.get(f))
     planned, contracts = plan_files(folder), set((status.get("parts") or {}).get("contracts") or [])
+    faults = []
     outside = [f for f in fixed if not in_plan(f, planned) and f not in contracts]
     if outside:
-        raise Strict(f"the senior changed {', '.join(outside)}, outside the plan's Files: it fixes seams only")
+        faults.append(f"the senior changed {', '.join(outside)}, outside the plan's Files: it fixes seams only")
     unnamed = [f for f in fixed if not mentions(found["Fixed"], f)]
     if unnamed:
-        raise Strict(f"integration.md's Fixed does not name {', '.join(unnamed)}")
+        faults.append(f"integration.md's Fixed does not name {', '.join(unnamed)}")
+    every(lambda: reject(faults), lambda: check_token_free(folder))
     return fixed
 
 
@@ -394,7 +423,6 @@ def report_senior(folder: Path, status: dict, task: str, token: str, phase: str)
         info.update(split=True, contracts=sorted(contracts), shared=sorted(shared))
         said = f"{len(split_parts(folder))} parts, {len(contracts)} contract(s)"
     else:
-        info["integrated"] = True
         deliver(status)
         if status.get("learn"):  # module 23: the merged changes.md holds every part's Decisions I made
             journal_report(folder, status, task, "coder", "done")
@@ -737,14 +765,16 @@ def check_sections(name: str, text: str, required: tuple) -> dict:
 def check_plan(folder: Path) -> None:
     """The plan's shape; the checks a waiver may skip. Module 15's own checks run first (check_plan_scope)."""
     plan = check_sections("plan.md", (folder / "plan.md").read_text(), roles.PLAN_SECTIONS)
+    faults = []
     if not re.search(r"^\s*-\s*R\d+\b", plan["Requirements"], re.MULTILINE):
-        raise Fail("plan.md lists no requirement (- R1 …)")
+        faults.append("plan.md lists no requirement (- R1 …)")
     if not re.search(r"^### ", plan["Options"], re.MULTILINE):
-        raise Fail("plan.md has no option (### A. …)")
+        faults.append("plan.md has no option (### A. …)")
     if not plan["Decision"].strip() or plan["Decision"].strip().startswith("<"):
-        raise Fail("plan.md has no decision")
+        faults.append("plan.md has no decision")
     if not re.search(r"^\s*1\.", plan["Steps"], re.MULTILINE):
-        raise Fail("plan.md has no numbered step")
+        faults.append("plan.md has no numbered step")
+    reject(faults, Fail)
 
 
 # ---------- the plan's critic and arbiter (module 19)
@@ -776,12 +806,14 @@ def section_lines(path: Path, section: str) -> list:
 
 def plan_comments(folder: Path) -> dict:
     """{C1: (severity, problem, evidence)} of plan-review.md; raises Strict on a line that does not parse."""
-    found = {}
+    found, faults = {}, []
     for line in section_lines(folder / "plan-review.md", "Comments"):
         match = COMMENT_LINE.match(line)
         if not match:
-            raise Strict(f"plan-review.md comment '{line.strip()[:60]}' is not `- C1 — blocking|minor — <problem> — <evidence>`")
+            faults.append(f"plan-review.md comment '{line.strip()[:60]}' is not `- C1 — blocking|minor — <problem> — <evidence>`")
+            continue
         found[match.group(1).upper()] = (match.group(2).lower(), match.group(3), match.group(4))
+    reject(faults)
     return found
 
 
@@ -802,12 +834,14 @@ def check_plan_review(folder: Path) -> dict:
 
 
 def plan_answers(folder: Path) -> dict:
-    found = {}
+    found, faults = {}, []
     for line in section_lines(folder / "plan-answers.md", "Answers"):
         match = ANSWER_LINE.match(line)
         if not match:
-            raise Strict(f"plan-answers.md answer '{line.strip()[:60]}' is not `- C1 — accepted|disputed — <what or why>`")
+            faults.append(f"plan-answers.md answer '{line.strip()[:60]}' is not `- C1 — accepted|disputed — <what or why>`")
+            continue
         found[match.group(1).upper()] = (match.group(2).lower(), match.group(3))
+    reject(faults)
     return found
 
 
@@ -831,12 +865,14 @@ def disputes(folder: Path) -> list:
 
 
 def rulings(folder: Path) -> dict:
-    found = {}
+    found, faults = {}, []
     for line in section_lines(folder / "arbitration.md", "Rulings"):
         match = RULING_LINE.match(line)
         if not match:
-            raise Strict(f"arbitration.md ruling '{line.strip()[:60]}' is not `- C1 — uphold|drop — <why>`")
+            faults.append(f"arbitration.md ruling '{line.strip()[:60]}' is not `- C1 — uphold|drop — <why>`")
+            continue
         found[match.group(1).upper()] = (match.group(2).lower(), match.group(3))
+    reject(faults)
     return found
 
 
@@ -1224,6 +1260,59 @@ def guarded_files(paths, status: dict) -> list:
     return sorted(p for p in paths if is_dependency_file(p) or any(touches(p, t) for t in tokens))
 
 
+STYLESHEETS = (".css", ".pcss", ".scss", ".less")
+NO_TOKEN_CHANGE = "no token change"
+CSS_PIECE = re.compile(r"""#\{[^}]*\}|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|url\([^)]*\)|[{};]|[^{};"'u#]+|[u#]""")
+CSS_TOKEN = re.compile(r"(--[\w-]+|[$@][\w-]+)\s*:|@(?:import|use|forward|plugin|config)\b")
+
+
+def css_tokens(text: str) -> list:
+    """Every token a stylesheet declares, with the block it is in and its value: custom properties, Sass and Less
+    variables, and the imports that can bring more."""
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.DOTALL)
+    text = re.sub(r"(^|\s)//[^\n]*", r"\1", text)
+    found, blocks, line = [], [], ""
+    for piece in CSS_PIECE.findall(text) + [";"]:
+        if piece not in ("{", "}", ";"):
+            line += piece
+            continue
+        line = " ".join(line.split())
+        if piece == "{":
+            blocks.append(line)
+        elif CSS_TOKEN.match(line) or any(b.startswith("@property") for b in blocks):
+            found.append((tuple(blocks), line))
+        if piece == "}" and blocks:
+            blocks.pop()
+        line = ""
+    return found
+
+
+def token_free(folder: Path) -> set:
+    """The stylesheets the plan's Files table says it edits with no token change: rules only, so no decision of the
+    human is needed. check_token_free holds the coder to it."""
+    plan = folder / "plan.md"
+    rows = table_rows(dict(sections(plan.read_text())).get("Files", "")) if plan.is_file() else []
+    return {norm(p) for row in rows if len(row) > 1 and NO_TOKEN_CHANGE in row[1].lower()
+            for p in backticked(row[0]) if p.endswith(STYLESHEETS)}
+
+
+def token_print(path: str) -> str:
+    """A stylesheet's tokens in one hash; a missing file has none."""
+    full = root() / path
+    text = full.read_text(errors="replace") if full.is_file() else ""
+    return hashlib.sha256(repr(css_tokens(text)).encode()).hexdigest()
+
+
+def check_token_free(folder: Path) -> None:
+    """Against the tokens as they were before the first coder (status.tokens), so a file with uncommitted changes of
+    the human's is held to it too."""
+    before = json.loads((folder / "status.json").read_text()).get("tokens") or {}
+    moved = sorted(f for f, tokens in before.items() if token_print(f) != tokens)
+    if moved:
+        raise Strict(f"{', '.join(moved)}: tokens changed, but the plan says '{NO_TOKEN_CHANGE}'. That is the human's "
+                     f"decision. Undo the token change, or report blocked and say why")
+
+
 # ---------- acceptance criteria and quality (module 16)
 
 CRITERIA_ROLES = {"planner", "coder", "tester"}  # the routes that build or test against the ticket's criteria
@@ -1251,22 +1340,23 @@ def check_criteria(folder: Path, body: str) -> None:
     criteria = brief_criteria(folder)
     if not criteria:
         return  # a task from before module 16, or an improvement: nothing to trace
-    covered = set()
+    covered, faults = set(), []
     for req, rest in REQUIREMENT_LINE.findall(uncommented(body)):
         if not req.startswith("R"):
             continue
         cited = re.findall(r"\bAC\d+\b", rest)
         if not cited and "(implied)" not in rest.lower():
-            raise Strict(f"plan.md's {req} cites no acceptance criterion: write - {req} (AC1) …, or (implied) for one "
-                         f"the brief clearly implies")
+            faults.append(f"plan.md's {req} cites no acceptance criterion: write - {req} (AC1) …, or (implied) for one "
+                          f"the brief clearly implies")
         unknown = [c for c in cited if c not in criteria]
         if unknown:
-            raise Strict(f"plan.md's {req} cites {', '.join(unknown)}, which brief.md's Acceptance criteria does not list")
+            faults.append(f"plan.md's {req} cites {', '.join(unknown)}, which brief.md's Acceptance criteria does not list")
         covered.update(cited)
     left = [c for c in criteria if c not in covered]
     if left:
-        raise Strict(f"plan.md covers no requirement for {', '.join(left)}: every acceptance criterion of the ticket "
-                     f"needs one")
+        faults.append(f"plan.md covers no requirement for {', '.join(left)}: every acceptance criterion of the ticket "
+                      f"needs one")
+    reject(faults)
 
 
 def plan_quality(folder: Path) -> list:
@@ -1309,23 +1399,25 @@ def check_plan_scope(folder: Path, status: dict) -> None:
     listed = set(re.findall(r"^\s*-\s*(R\d+)\b", plan["Requirements"], re.MULTILINE))
     if not listed:
         raise Strict("plan.md lists no requirement (- R1 …)")
-    check_criteria(folder, plan["Requirements"])
+    faults = []
     if "Quality" not in plan or not quality_items(plan["Quality"]):
-        raise Strict("plan.md has no Quality criterion (- Q1 …): what this task must keep by the styleguide, the "
-                     "project's rules and the Reuse table")
+        faults.append("plan.md has no Quality criterion (- Q1 …): what this task must keep by the styleguide, the "
+                      "project's rules and the Reuse table")
     for number, step in re.findall(r"^(\d+)\.(.*?)(?=^\d+\.|\Z)", plan["Steps"], re.MULTILINE | re.DOTALL):
         cited = set(re.findall(r"\bR\d+\b", step))
         if not cited:
-            raise Strict(f"plan.md step {number} covers no requirement: every step serves one (covers R1), "
-                         f"or it is outside the task")
+            faults.append(f"plan.md step {number} covers no requirement: every step serves one (covers R1), "
+                          f"or it is outside the task")
         if cited - listed:
-            raise Strict(f"plan.md step {number} covers {', '.join(sorted(cited - listed))}, which Requirements "
-                         f"does not list")
+            faults.append(f"plan.md step {number} covers {', '.join(sorted(cited - listed))}, which Requirements "
+                          f"does not list")
     for row in table_rows(plan["Files"]):
         if not backticked(row[0]):
-            raise Strict(f"plan.md's Files row '{row[0]}' names no file in backticks")
+            faults.append(f"plan.md's Files row '{row[0]}' names no file in backticks")
     planned = {norm(p) for p in plan_files(folder)} | {norm(p) for p in backticked(plan["Steps"])}
-    check_reuse(folder, plan["Reuse"], template["Reuse"], guarded_files(planned, status))
+    every(lambda: check_criteria(folder, plan["Requirements"]), lambda: reject(faults),
+          lambda: check_reuse(folder, plan["Reuse"], template["Reuse"],
+                              guarded_files(planned - token_free(folder), status)))
 
 
 def check_reuse(folder: Path, body: str, template: str, guarded: list) -> None:
@@ -1335,25 +1427,29 @@ def check_reuse(folder: Path, body: str, template: str, guarded: list) -> None:
     if not rows:
         raise Strict("plan.md's Reuse table has no row: name what the task needs and what already exists")
     decisions = brief_decisions(folder)
-    decided = []  # the rows the human decided, as text: Need and Found
+    decided, faults = [], []  # decided: the rows the human decided, as text: Need and Found
     for row in rows:
         if len(row) < 5:
-            raise Strict(f"plan.md's Reuse row '{row[0]}' needs five cells: Need | Found | Action | Shared | Decided")
+            faults.append(f"plan.md's Reuse row '{row[0]}' needs five cells: Need | Found | Action | Shared | Decided")
+            continue
         need, action, shared = row[0], cell(row[2]), cell(row[3])
         if action not in REUSE_ACTIONS:
-            raise Strict(f"plan.md's Reuse row '{need}': the action is one of {', '.join(REUSE_ACTIONS)}, not '{row[2]}'")
+            faults.append(f"plan.md's Reuse row '{need}': the action is one of {', '.join(REUSE_ACTIONS)}, not '{row[2]}'")
         if shared not in ("yes", "no"):
-            raise Strict(f"plan.md's Reuse row '{need}': Shared is yes or no, not '{row[3]}'")
+            faults.append(f"plan.md's Reuse row '{need}': Shared is yes or no, not '{row[3]}'")
+        action, shared = (re.match(r"\w*", word).group() for word in (action, shared))  # 'yes (an API)' is still a yes
         if shared == "no" or action == "reuse":
             continue
         cited = re.findall(r"\bD\d+\b", row[4])
         if not cited:
-            raise Strict(f"plan.md would {action} '{need}', which is shared, without the human's decision. Ask "
-                         f"first: report needs-human with the question and its options in planner/questions.md")
+            faults.append(f"plan.md would {action} '{need}', which is shared, without the human's decision. Ask "
+                          f"first: report needs-human with the question and its options in planner/questions.md")
+            continue
         unknown = [d for d in cited if d not in decisions]
         if unknown:
-            raise Strict(f"plan.md's Reuse row '{need}' cites {', '.join(unknown)}, which brief.md's Decisions "
-                         f"does not have: only the human's answers are decisions")
+            faults.append(f"plan.md's Reuse row '{need}' cites {', '.join(unknown)}, which brief.md's Decisions "
+                          f"does not have: only the human's answers are decisions")
+            continue
         decided.append(" ".join(row[:2]))
 
     def covered(path):
@@ -1364,9 +1460,10 @@ def check_reuse(folder: Path, body: str, template: str, guarded: list) -> None:
         return False
     loose = [p for p in guarded if not covered(p)]
     if loose:
-        raise Strict(f"plan.md changes {', '.join(loose)} (design tokens or dependencies) without a shared Reuse row "
-                     f"that names it and cites the human's decision. Ask first: report needs-human with "
-                     f"planner/questions.md")
+        faults.append(f"plan.md changes {', '.join(loose)} (design tokens or dependencies) without a shared Reuse row "
+                      f"that names it and cites the human's decision. Ask first: report needs-human with "
+                      f"planner/questions.md")
+    reject(faults)
 
 
 # ---------- project maps (module 15)
@@ -1446,10 +1543,11 @@ def check_questions(folder: Path) -> None:
     if not questions:
         raise Strict("the planner reported needs-human without its questions: write them, numbered, with their "
                      "options, to planner/questions.md")
+    faults = []
     kindless = [q for q, (kind, _, _) in questions.items() if kind not in roles.QUESTION_KINDS]
     if kindless:
-        raise Strict(f"planner/questions.md's {', '.join(kindless)} has no kind: start each question with one of "
-                     f"[{'|'.join(roles.QUESTION_KINDS)}], e.g. `1. [token] Which colour?`")
+        faults.append(f"planner/questions.md's {', '.join(kindless)} has no kind: start each question with one of "
+                      f"[{'|'.join(roles.QUESTION_KINDS)}], e.g. `1. [token] Which colour?`")
     if json.loads((folder / "status.json").read_text()).get("learn"):
         for q, options in option_details(folder).items():
             for letter, detail in options.items():
@@ -1457,8 +1555,9 @@ def check_questions(folder: Path) -> None:
                     continue
                 missing = [w for w in LEARN_LINES if not re.search(rf"^\s*{w}:\s*\S", detail, re.MULTILINE)]
                 if missing:
-                    raise Strict(f"planner/questions.md's {q} option {letter} has no {', '.join(missing)} line: in learn "
-                                 f"mode every option but Other says Why:, Benefit: and Cost: under it")
+                    faults.append(f"planner/questions.md's {q} option {letter} has no {', '.join(missing)} line: in learn "
+                                  f"mode every option but Other says Why:, Benefit: and Cost: under it")
+    reject(faults)
 
 
 LEARN_LINES = ("Why", "Benefit", "Cost")
@@ -1746,7 +1845,11 @@ def role_notes_of(role: str, status: dict) -> str:
             f"Correct any map you find incomplete.\n" + "\n".join(maps) + "\n"
             f"- A shared change that is not reuse needs the human's decision in brief.md's Decisions. Without it, write "
             f"every question to `{tasks_dir() / status.get('task', '<task>') / 'planner' / 'questions.md'}` from "
-            f"`{TEMPLATES / 'questions.md'}` and report `needs-human`. Ask as many as the task needs.\n")
+            f"`{TEMPLATES / 'questions.md'}` and report `needs-human`. Ask as many as the task needs.\n"
+            f"- Table cells are checked word for word. Reuse: Action is one of {', '.join(REUSE_ACTIONS)} and Shared is "
+            f"`yes` or `no`, nothing else in the cell; what changes goes into Found. Files: the path in backticks.\n"
+            f"- A stylesheet the design map names as a token file, edited without touching a token (class rules only): "
+            f"write `edit, {NO_TOKEN_CHANGE}: <what>` in its Files row and it needs no decision. The coder is held to it.\n")
 
 
 def git_exclude_file(top: Path):
@@ -1927,6 +2030,7 @@ def cmd_brief(args) -> int:
                        f"{', …' if len(dirty) > 5 else ''}). Ask the human to commit or stash them, "
                        f"or to allow starting on top of them: family brief {task} coder <token> --dirty-ok")
         status["baseline"] = sorted(dirty or [])
+        status["tokens"] = {f: token_print(f) for f in sorted(token_free(folder))}
     status["state"] = "running"
     if role == "planner":  # the token files as the human last saw them: a planner's map edit cannot drop one
         status["token_files"] = sorted(design_token_files() | set(status.get("token_files") or []))
@@ -2065,33 +2169,41 @@ def mentions(text: str, path: str) -> bool:
 
 
 def check_changes(folder: Path, top: Path, baseline) -> None:
+    """The boundaries first, then the rest together: a waiver of changes.md's own checks must never skip a boundary
+    or the human's decision on tokens and dependencies."""
+    changed = changed_files(top)
+    if changed is not None:
+        changed -= set(baseline or [])
+        hidden = sorted(f for f in changed if PurePosixPath(f).parts[0].casefold() in roles.NEVER)
+        if hidden:
+            raise Hard(f"files no family child may change were changed ({', '.join(hidden)})")
+        if roles.is_family_repo(top):
+            # a script the coder may edit can write anywhere when a stack command runs it: catch it here
+            touched = sorted(f for f in changed if roles.protected(f))
+            if touched:
+                raise Hard(f"protected files of the family repo changed ({', '.join(touched)}): only the owner changes them")
+    planned = plan_files(folder)
+    every(lambda: check_changes_file(folder, changed, planned),
+          lambda: check_guarded_changes(folder, changed or set(), planned), lambda: check_token_free(folder))
+
+
+def check_changes_file(folder: Path, changed, planned: set) -> None:
+    """changes.md against what git says changed (None: no git, nothing to compare)."""
     text = (folder / "changes.md").read_text()
     parts = check_sections("changes.md", text, roles.CHANGES_SECTIONS)
-    changed = changed_files(top)
     if changed is None:
-        return  # not a git repo: nothing to compare against
-    changed -= set(baseline or [])
-    hidden = sorted(f for f in changed if PurePosixPath(f).parts[0].casefold() in roles.NEVER)
-    if hidden:
-        raise Hard(f"files no family child may change were changed ({', '.join(hidden)})")
-    if roles.is_family_repo(top):
-        # a script the coder may edit can write anywhere when a stack command runs it: catch it here
-        touched = sorted(f for f in changed if roles.protected(f))
-        if touched:
-            raise Hard(f"protected files of the family repo changed ({', '.join(touched)}): only the owner changes them")
+        return
     if not changed:
         raise Fail("the coder reported done but changed no project file")
+    faults = []
     unnamed = sorted(f for f in changed if not mentions(text, f))
     if unnamed:
-        raise Fail(f"changes.md does not name {', '.join(unnamed)}")
-    planned = plan_files(folder)
+        faults.append(f"changes.md does not name {', '.join(unnamed)}")
     if planned:
-        def in_plan(f):
-            return f in planned or any(p.endswith("/") and f.startswith(p) for p in planned)
-        off_plan = sorted(f for f in changed if not in_plan(f) and not mentions(parts["Deviations"], f))
+        off_plan = sorted(f for f in changed if not in_plan(f, planned) and not mentions(parts["Deviations"], f))
         if off_plan:
-            raise Fail(f"{', '.join(off_plan)} changed outside the plan's Files without a word in Deviations")
-    check_guarded_changes(folder, changed, planned)
+            faults.append(f"{', '.join(off_plan)} changed outside the plan's Files without a word in Deviations")
+    reject(faults, Fail)
 
 
 def check_guarded_changes(folder: Path, changed: set, planned: set) -> None:
@@ -2159,23 +2271,25 @@ def requirement_results(body: str) -> dict:
 
 def check_test_report(folder: Path, status: str) -> None:
     parts = check_sections("test-report.md", (folder / "test-report.md").read_text(), roles.TEST_SECTIONS)
+    faults = []
     expected = "fail" if status == "fail" else "pass"
     found = verdict_word(parts["Verdict"])
     if found != expected:
-        raise Fail(f"the tester reported '{status}' but test-report.md's Verdict says '{found or 'nothing'}'"
-                   f" (expected '{expected}')")
+        faults.append(f"the tester reported '{status}' but test-report.md's Verdict says '{found or 'nothing'}'"
+                      f" (expected '{expected}')")
     results = requirement_results(parts["Requirements"])
     missing = [r for r in plan_requirements(folder) or brief_criteria(folder) if r not in results]
     if missing:
-        raise Fail(f"test-report.md gives no result (pass, fail or not checked) for {', '.join(missing)}")
+        faults.append(f"test-report.md gives no result (pass, fail or not checked) for {', '.join(missing)}")
     if status == "fail" and not lists_a_failure(parts["Failures"]):
-        raise Fail("the tester reported fail but lists no failure for the coder")
+        faults.append("the tester reported fail but lists no failure for the coder")
     if status == "done":
         failed = [r for r, result in results.items() if result == "fail"]
         if failed:
-            raise Fail(f"the tester reported pass but {', '.join(failed)} failed")
+            faults.append(f"the tester reported pass but {', '.join(failed)} failed")
         if lists_a_failure(parts["Failures"]):
-            raise Fail("the tester reported pass but lists failures")
+            faults.append("the tester reported pass but lists failures")
+    reject(faults, Fail)
 
 
 # A finding: "1. <where> — <severity> — …"; the location is free text (a range, no line, a path with spaces).
@@ -2186,7 +2300,7 @@ BULLET_FINDING = re.compile(r"^\s*[-*]\s+(.+?)\s+[—–-]+\s+[*_`]*([A-Za-z]+)[
 
 def review_findings(body: str) -> list:
     """(number, location, severity) for every numbered line; raises Fail on one that does not parse."""
-    found = []
+    found, faults = [], []
     for line in plain(body).splitlines():
         bullet = BULLET_FINDING.match(line)
         if bullet and bullet.group(2).lower() in roles.SEVERITIES:
@@ -2196,33 +2310,39 @@ def review_findings(body: str) -> list:
             continue
         match = FINDING.match(line)
         if not match:
-            raise Fail(f"review.md finding '{line.strip()[:60]}' is not `1. file:line — severity — problem — evidence — fix`")
+            faults.append(f"review.md finding '{line.strip()[:60]}' is not `1. file:line — severity — problem — evidence — fix`")
+            continue
         found.append((line.strip(), match.group(2).strip("`* "), match.group(3).lower()))
+    reject(faults, Fail)
     return found
 
 
 def check_review(folder: Path, status: str) -> None:
     parts = check_sections("review.md", (folder / "review.md").read_text(), roles.REVIEW_SECTIONS)
+    faults = []
     expected = "changes" if status == "changes" else "approve"
     found = verdict_word(parts["Verdict"])
     if found != expected:
-        raise Fail(f"the reviewer reported '{status}' but review.md's Verdict says '{found or 'nothing'}'"
-                   f" (expected '{expected}')")
-    check_review_quality(folder, status, parts["Quality"])
-    findings = review_findings(parts["Findings"])
+        faults.append(f"the reviewer reported '{status}' but review.md's Verdict says '{found or 'nothing'}'"
+                      f" (expected '{expected}')")
+    try:
+        findings = review_findings(parts["Findings"])
+    except Fail as err:  # what the readable findings say would mislead: only the verdict and Quality go with it
+        every(lambda: reject(faults + err.faults, Fail), lambda: check_review_quality(folder, status, parts["Quality"]))
     unknown = sorted({sev for _, _, sev in findings if sev not in roles.SEVERITIES})
     if unknown:
-        raise Fail(f"review.md uses unknown severities {', '.join(unknown)} ({' | '.join(roles.SEVERITIES)})")
+        faults.append(f"review.md uses unknown severities {', '.join(unknown)} ({' | '.join(roles.SEVERITIES)})")
     blocking = [where for _, where, sev in findings if sev != "nit"]
     if status == "changes" and not blocking:
-        raise Fail("the reviewer asked for changes but review.md has no finding above nit (1. `file:line` — severity — …)")
+        faults.append("the reviewer asked for changes but review.md has no finding above nit (1. `file:line` — severity — …)")
     if status == "done" and blocking:
-        raise Fail(f"the reviewer approved with findings above nit ({', '.join(blocking[:3])}); report changes instead")
+        faults.append(f"the reviewer approved with findings above nit ({', '.join(blocking[:3])}); report changes instead")
     rules = [(line, where) for line, where, sev in findings if sev == "rule"]
     uncited = [where for line, where in rules if not RULE_ID.search(line) and not RULE_FILE.search(line.split(where, 1)[-1])]
     if uncited:
-        raise Fail(f"rule findings must name their rule, a styleguide ID (S-TS-01) or the project's rule file: "
-                   f"{', '.join(uncited[:3])}")
+        faults.append(f"rule findings must name their rule, a styleguide ID (S-TS-01) or the project's rule file: "
+                      f"{', '.join(uncited[:3])}")
+    every(lambda: reject(faults, Fail), lambda: check_review_quality(folder, status, parts["Quality"]))
     note_candidates([line for line, _ in rules if not RULE_ID.search(line)])
 
 
@@ -2407,31 +2527,34 @@ def check_report(folder: Path, role: str, token: str, baseline=None, waive: str 
 
 
 def rejection_check(role: str, err) -> str:
-    """Which check a rejection came from: its text without paths or numbers, as the inbox compares notes."""
-    return note_signature({"kind": "rejected-report", "role": role, "detail": str(err)})
+    """Which checks a rejection came from: its faults without paths, names or numbers, as the inbox compares notes."""
+    return " + ".join(sorted({note_signature({"kind": "rejected-report", "role": role, "detail": fault})
+                              for fault in getattr(err, "faults", [str(err)])}))
 
 
 def check_content(folder: Path, role: str, status: str, top: Path, baseline) -> None:
-    """The role's own checks of what it wrote: the ones a waiver may skip, except their Hard parts."""
+    """The role's own checks of what it wrote, all of them run: a waiver skips a Fail, never a Strict beside it."""
+    checks = []
     if role == "planner" and status == "done":
-        check_plan_scope(folder, json.loads((folder / "status.json").read_text()))
-        check_plan(folder)
-        check_stack(top)
-        check_maps()
+        now_at = json.loads((folder / "status.json").read_text())
+        every(lambda: check_plan_scope(folder, now_at), lambda: check_plan(folder), lambda: check_stack(top), check_maps,
+              lambda: check_plan_phase(folder, now_at))
     if role == "planner" and status == "needs-human":
         check_questions(folder)
     if role in LEARN_OUTPUT and status in ("done", "fail", "changes") \
             and json.loads((folder / "status.json").read_text()).get("learn"):
         text = (folder / LEARN_OUTPUT[role]).read_text() if (folder / LEARN_OUTPUT[role]).is_file() else ""
         if not plain(dict(sections(text)).get("Decisions I made", "")).strip():
-            raise Fail(f"{LEARN_OUTPUT[role]} has no `## Decisions I made` section: in learn mode every choice the "
-                       f"plan did not settle goes there, with Why, Benefit and Cost, or `none`")
+            checks.append(lambda: reject([
+                f"{LEARN_OUTPUT[role]} has no `## Decisions I made` section: in learn mode every choice the "
+                f"plan did not settle goes there, with Why, Benefit and Cost, or `none`"], Fail))
     if role == "coder" and status == "done":
-        check_changes(folder, top, baseline)
+        checks.append(lambda: check_changes(folder, top, baseline))
     if role == "tester" and status in ("done", "fail"):
-        check_test_report(folder, status)
+        checks.append(lambda: check_test_report(folder, status))
     if role == "reviewer" and status in ("done", "changes"):
-        check_review(folder, status)
+        checks.append(lambda: check_review(folder, status))
+    every(*checks)
     if role == "improver" and status == "done":
         check_proposal(folder, bool(json.loads((folder / "status.json").read_text()).get("improve", {}).get("owner")))
     if role == "designer" and status == "done":
@@ -2479,8 +2602,6 @@ def cmd_report(args) -> int:
         report = check_report(folder, role, token, status.get("baseline"), waivable.get("check", "") if waive else "")
         if senior_tester:
             check_juniors_stand(folder, status)
-        if role == "planner" and report["status"] == "done":
-            check_plan_phase(folder, status)
     except Fail as err:
         inbox.add("rejected-report", str(err), project=root().name, task=task, role=role)
         trace.add(root(), "report", task=task, role=role, result="rejected", reason=str(err)[:300])
@@ -2669,12 +2790,14 @@ def check_part(folder: Path, status: dict, n: int, parts: dict, top: Path) -> se
             raise Fail(f"protected files of the family repo changed ({', '.join(touched)})")
     if not changed:
         raise Fail(f"part {n} reported done but changed no project file")
+    faults = []
     outside = sorted(f for f in changed if f not in parts[n])
     if outside:
-        raise Fail(f"part {n} changed {', '.join(outside)}, outside its part")
+        faults.append(f"part {n} changed {', '.join(outside)}, outside its part")
     unnamed = sorted(f for f in changed if not mentions(text, f))
     if unnamed:
-        raise Fail(f"changes-{n}.md does not name {', '.join(unnamed)}")
+        faults.append(f"changes-{n}.md does not name {', '.join(unnamed)}")
+    reject(faults, Fail)
     return changed
 
 
@@ -2987,6 +3110,7 @@ def count_finished(task: str) -> None:
 
 def note_signature(note: dict) -> str:
     detail = re.sub(r"[^\s`'\"]*/[^\s`'\"]*", "<path>", str(note.get("detail") or "").lower())
+    detail = re.sub(r"(<path>[, ]*){2,}", "<path> ", detail).strip()  # one path or five: the same failure
     return f"{note.get('kind')}|{note.get('role')}|{re.sub(r'[0-9]+', '#', detail)[:60]}"
 
 
@@ -3009,12 +3133,24 @@ def child_runs(events: list) -> list:
     return runs
 
 
+def names_a_file(path: str, calls: list) -> bool:
+    """Whether a path in a plan's Context is a file of the project, or claims to be one (a folder and an extension).
+    A route (/about), a branch (feat/x), a package (next/image), a bare name, or the end of a path that was read is not."""
+    if path.startswith("/"):
+        return False
+    if (root() / norm(path)).exists():
+        return True
+    return "/" in path and bool(PATH_EXT.search(path)) \
+        and not any(str(c.get("target") or "").endswith("/" + norm(path)) for c in calls)
+
+
 def looked_at(path: str, calls: list) -> bool:
-    """A Read of the file, or a Grep or Glob over it or a folder above it (the whole project does not count)."""
+    """A Read of the file (or of one inside the folder), or a Grep or Glob over it or a folder above it (the whole
+    project does not count)."""
     path = norm(path).rstrip("/")
     for c in calls:
         target = norm(str(c.get("target") or "")).rstrip("/")
-        if c.get("tool") == "Read" and target == path:
+        if c.get("tool") == "Read" and (target == path or target.startswith(path + "/")):
             return True
         if c.get("tool") in ("Grep", "Glob") and target not in ("", ".") and (path == target or path.startswith(target + "/")):
             return True
@@ -3066,7 +3202,7 @@ def audit_findings(folder: Path, status: dict, task: str) -> list:
     if "planner" in did and plan.is_file():
         context = dict(sections(plan.read_text())).get("Context", "")
         for path in dict.fromkeys(map_paths(context)):
-            if not looked_at(path, did["planner"]):
+            if names_a_file(path, did["planner"]) and not looked_at(path, did["planner"]):
                 found.append(("planner", f"plan.md's Context names a file the planner never read: {path}"))
     if "coder" in did and plan.is_file() and not status.get("parts"):
         if not any(c.get("tool") == "Read" and str(c.get("target") or "").endswith("plan.md") for c in did["coder"]):
