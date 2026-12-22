@@ -17,7 +17,7 @@ The owner's question: should every request compare the copy with the repo 1:1? O
 | D1 | **Once per start.** `gate.py session` fetches `INTEGRITY`, `INTEGRITY.sig` and `revoked.txt` from `main` on GitHub. The spawn hook and the CLI stay local | the manifest holds the hash of every plugin file, so comparing it is the 1:1 check, at the cost of three small files |
 | D2 | **What is fetched counts only with the owner's signature**, and `revoked.txt` only when its hash is the one in that manifest | a proxy or a wrong address can hide an update, never invent a version or a revocation |
 | D3 | **The manifest says when it was signed**: `scripts/sign-release.sh` writes `# released <UTC time>` as its first line. A copy is old only when the released one is newer and its files differ | a hash alone has no order: a branch signed after `main`, or GitHub's five-minute cache right after an update, would look like an old copy |
-| D4 | **An old copy is a question, not a stop.** Before a new task Mom shows both dates and asks: update now or go on. For anything else (`resume`, `tasks`, …) she says it in one line. On a yes she runs the two update commands, and the human reloads the plugin | the human decides when their tool changes; a running task ends on the version it began on |
+| D4 | **An old copy is a question, not a stop.** The gate prints a ready message in English: both dates, the update commands, `/reload-plugins` and how to turn auto-update on. Mom shows it word for word, once in a conversation. Before a new task she then asks: update now or go on. On a yes she runs the commands, and the human reloads the plugin | the human decides when their tool changes; a running task ends on the version it began on. A fixed text cannot lose a command, as a retold one can |
 | D5 | **A revoked permission stops at the next start**, whatever the copy's age | this is what the revocation list is for |
 | D6 | **No answer from GitHub never stops a run**: `version: not checked`, and Mom goes on, at most 5 seconds later | the family must work offline |
 | D7 | **The request is disclosed and says nothing about the human**: a plain download of public files, no ID, no machine, no project | the family never makes a hidden network call (module 00b) |
@@ -38,6 +38,7 @@ Someone who blocks the network keeps an old copy and a revoked permission workin
 
 ## Done when
 
+- [x] an old copy prints the whole message; a clone gets `git pull` instead, without the auto-update line
 - [x] an old copy, the current one and one newer than `main` are told apart
 - [x] a permission revoked on `main` is refused by a copy that does not know it yet, and no token is issued
 - [x] a manifest or a revocation list the owner did not sign is ignored

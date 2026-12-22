@@ -6,7 +6,7 @@
 
 - **README: every command in one section.** Mom's commands, what to ask her in words, install and update, and the scripts for working on the family.
 - **Version check** (module 28). Claude Code does not update third-party plugins by itself unless the user turns that on, so an old copy never knew it was old.
-  - At each start Mom compares her copy with the signed manifest on `main`. An old copy is told with both dates and asked: update now or go on. `/family:mom update` does it on request.
+  - At each start Mom compares her copy with the signed manifest on `main`. On an old copy she shows a ready message (both dates, the commands, how to turn auto-update on) and asks: update now or go on. `/family:mom update` does it on request.
   - A permission revoked on `main` stops at the next start, even on an old copy.
   - The gate now makes one disclosed network call: three public files, nothing about the user. Without a network the family works as before.
   - Copies installed before this version have no check: update them once by hand (README, "Stay up to date").

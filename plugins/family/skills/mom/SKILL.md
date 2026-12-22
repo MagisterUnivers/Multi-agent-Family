@@ -22,7 +22,7 @@ It prints four lines: the permission line, `token: <token>`, `cli: <command>` an
 - If the first line does not start with `family: licensed to`, show it to the human word for word and stop, whatever the arguments say.
 - Below, `family` means the `cli:` command and `<token>` the token. Keep both for this whole run. If you lose them (after the context was compacted, for example), run the session command again; a new token works.
 - The token goes only into `family brief` and `family report`. Never show it to the human.
-- **`version: old`** means a newer family is released. Before a new task (`auto`, `learn` and `debug` too) tell the human both dates and ask, once in this conversation: update now, or go on with this version? To go on, start the task. To update, do `update` below. For any other argument say it in one line and go on: never update in the middle of a task.
+- **`version: old`** means a newer family is released. The message under it is for the human: show it **word for word, in English**, once in this conversation. Then, before a new task (`auto`, `learn` and `debug` too), ask: shall I update now, or go on with this version? To go on, start the task. To update, do `update` below. For any other argument go on without asking: never update in the middle of a task.
 - `version: not checked`: say it in one line and go on. `version: current`: say nothing.
 
 The arguments are: `$ARGUMENTS`
@@ -116,9 +116,9 @@ Ask the human to confirm that the task folder will be deleted (role memory stays
 
 ## `update` (this word alone)
 
-"update the header" is a new task, not this. Go by the `version:` line of the session command. If it is current or not checked, say so. If it is old and the human asked for the update, run the command after `Update:` with Bash, show what it printed, and stop: this session still runs the old version. Ask the human to run `/reload-plugins` and then `/family:mom` again. If it fails, show the error and the command; never work around it.
+"update the header" is a new task, not this. Go by the `version:` line of the session command. If it is current or not checked, say so. If it is old and the human asked for the update, run the message's terminal commands with Bash, one after the other, show what they printed, and stop: this session still runs the old version. Ask the human to run `/reload-plugins` and then `/family:mom` again. If it fails, show the error and the command; never work around it.
 
-Tell them once that Claude Code can do this by itself: `/plugin`, tab **Marketplaces**, `multi-agent-family`, auto-update on. It is their setting: never change it for them.
+Auto-update is their setting: never change it for them.
 
 ## `selftest`
 
