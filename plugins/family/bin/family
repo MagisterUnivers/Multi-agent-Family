@@ -31,6 +31,8 @@ Usage (run inside the project):
                                        needs the human's yes first (--human-ok)
   family improve check                 (in the build worktree) is the change still small enough for Mom's PR?
   family inbox [close <note-id>...]    the open notes of the family inbox; close marks them done
+  family journal [<task>]              learn mode's journals (kept 14 days), or one task's questions, answers
+                                       and decisions
   family debug on|off|status           debug mode for this project: the full trace, transcripts included
   family trace [<task>|--all] [--full] the trace of a task (the latest by default), or of every task on the machine;
                                        --full tells a debug run: every brief, text, tool call and result
@@ -393,6 +395,8 @@ def report_senior(folder: Path, status: dict, task: str, token: str, phase: str)
     else:
         info["integrated"] = True
         deliver(status)
+        if status.get("learn"):  # module 23: the merged changes.md holds every part's Decisions I made
+            journal_report(folder, status, task, "coder", "done")
         status["step"] += 1
         if status["step"] >= len(status["route"]):
             status["state"] = "finished"
@@ -914,7 +918,7 @@ def start_deciding(folder: Path, status: dict) -> bool:
     questions = planner_questions(folder)
     ids = [q for q, (kind, _, _) in questions.items() if kind not in roles.CRITICAL_KINDS]
     rounds = info.get("decide_rounds", 0)
-    if not status.get("auto") or not ids or rounds >= MAX_ROUNDS or info.get("phase", "") != "":
+    if not status.get("auto") or status.get("learn") or not ids or rounds >= MAX_ROUNDS or info.get("phase", "") != "":
         return False
     info.update(phase="decider", questions=ids, critical=[q for q in questions if q not in ids],
                 decide_rounds=rounds + 1)
@@ -1440,6 +1444,40 @@ def check_questions(folder: Path) -> None:
     if kindless:
         raise Strict(f"planner/questions.md's {', '.join(kindless)} has no kind: start each question with one of "
                      f"[{'|'.join(roles.QUESTION_KINDS)}], e.g. `1. [token] Which colour?`")
+    if json.loads((folder / "status.json").read_text()).get("learn"):
+        for q, options in option_details(folder).items():
+            for letter, detail in options.items():
+                if questions[q][2].get(letter, "").lower().startswith("other"):
+                    continue
+                missing = [w for w in LEARN_LINES if not re.search(rf"^\s*{w}:\s*\S", detail, re.MULTILINE)]
+                if missing:
+                    raise Strict(f"planner/questions.md's {q} option {letter} has no {', '.join(missing)} line: in learn "
+                                 f"mode every option but Other says Why:, Benefit: and Cost: under it")
+
+
+LEARN_LINES = ("Why", "Benefit", "Cost")
+
+
+def option_details(folder: Path) -> dict:
+    """{Q1: {A: the lines under option A}} of planner/questions.md (module 23)."""
+    path = folder / "planner" / "questions.md"
+    found, question, option = {}, None, None
+    for line in uncommented(path.read_text()).splitlines() if path.is_file() else []:
+        head = QUESTION_LINE.match(line)
+        if head:
+            text, kind = head.group(3), (head.group(2) or "")
+            question = None if text.startswith("<") or kind.startswith("<") else f"Q{head.group(1)}"
+            option = None
+            if question:
+                found[question] = {}
+            continue
+        opt = OPTION_LINE.match(line)
+        if opt and question:
+            option = opt.group(1).upper()
+            found[question][option] = ""
+        elif question and option:
+            found[question][option] += line + "\n"
+    return found
 
 
 def check_stack(top: Path) -> None:
@@ -1488,7 +1526,101 @@ def role_notes(role: str, status: dict) -> str:
                   + (f"- This project's styleguide tag is `{tag}`: apply the untagged rules and those tagged `[{tag}]`, "
                      f"skip rules tagged for another project.\n" if tag else
                      "- This project has no styleguide tag: apply the untagged rules only, skip every project-tagged one.\n"))
-    return notes + (command_rules() if role in SHELL_ROLES else "")
+    return notes + (command_rules() if role in SHELL_ROLES else "") + learn_note(role, status)
+
+
+LEARN_OUTPUT = {"coder": "changes.md", "tester": "test-report.md", "reviewer": "review.md"}
+
+
+def learn_note(role: str, status: dict) -> str:
+    """Module 23: in learn mode the planner asks about every open choice, and the roles after it explain theirs."""
+    if not status.get("learn"):
+        return ""
+    if role == "planner":
+        return ("\n## Learn mode\n\n"
+                "- The human is learning: they decide every choice the code depends on, not only shared changes. Before "
+                "you plan, ask about every choice that is not obvious from the code: which component or pattern, where "
+                "state lives, what the empty and error states do, how a requirement is met when there are two ways.\n"
+                "- Under every option but Other, three lines: `Why: <when this option is right>`, `Benefit: <what it "
+                "brings>`, `Cost: <what it costs or risks>`. Recommended first; the questions that shape the code most "
+                "first. Mom asks them a few at a time.\n")
+    if role in LEARN_OUTPUT:
+        return (f"\n## Learn mode\n\n"
+                f"- The human is learning. Add a `## Decisions I made` section to `{LEARN_OUTPUT[role]}` (in a part: to "
+                f"your changes file): every choice the plan did not settle (a data structure, error handling, which test "
+                f"proves a requirement, a finding's severity), each as `- <the choice>` with `Why:`, `Benefit:` and "
+                f"`Cost:` lines under it. Write `none` only when you made no choice.\n")
+    return ""
+
+
+# ---------- learn mode's journal (module 23): kept 14 days, outside the task folder
+
+JOURNAL_DAYS = 14
+
+
+def journal_path(task: str) -> Path:
+    return family_dir() / "journal" / f"{task}.md"
+
+
+def journal_add(task: str, status: dict, heading: str, body: str) -> None:
+    path = journal_path(task)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        path.write_text(f"# Journal: {status.get('title', task)}\n\nTask `{task}`, learn mode, started "
+                        f"{status.get('created', now())}. Kept {JOURNAL_DAYS} days. Walk it from a bug back to the answer "
+                        f"behind it: the questions, the human's decisions, the plan, and each role's own choices with the "
+                        f"files it changed.\n")
+    with open(path, "a") as out:
+        out.write(f"\n## {heading} · {now()}\n\n{body.strip() or 'none'}\n")
+
+
+def journal_report(folder: Path, status: dict, task: str, role: str, verdict: str) -> None:
+    if role == "planner" and verdict == "needs-human":
+        text = uncommented((folder / "planner" / "questions.md").read_text())
+        rounds = sum(1 for h in status.get("history", []) if h.get("role") == "planner" and h.get("status") == "needs-human")
+        journal_add(task, status, f"The planner's questions, round {rounds}", re.sub(r"^# .*\n", "", text))
+    elif role == "planner" and verdict == "done":
+        brief = dict(sections((folder / "brief.md").read_text()))
+        plan = dict(sections((folder / "plan.md").read_text())) if (folder / "plan.md").is_file() else {}
+        journal_add(task, status, "The plan",
+                    "**The human's decisions** (brief.md)\n\n" + plain(brief.get("Decisions", "")).strip()
+                    + "\n\n**The plan's Decision**\n\n" + plain(plan.get("Decision", "")).strip()
+                    + "\n\n**Files**\n\n" + plain(plan.get("Files", "")).strip())
+    elif role in LEARN_OUTPUT and verdict in ("done", "fail", "changes"):
+        path = folder / LEARN_OUTPUT[role]
+        mine = plain(dict(sections(path.read_text())).get("Decisions I made", "")) if path.is_file() else ""
+        files = sorted(status.get("delivered") or {}) if role == "coder" else []
+        journal_add(task, status, f"The {role}'s decisions (round {status.get('round', 0)}, {verdict})",
+                    mine.strip() + (f"\n\nFiles changed: {', '.join(f'`{f}`' for f in files)}" if files else ""))
+
+
+def prune_journals() -> None:
+    folder = family_dir() / "journal"
+    cutoff = datetime.datetime.now().timestamp() - JOURNAL_DAYS * 86400
+    for path in folder.glob("*.md") if folder.is_dir() else []:
+        if path.stat().st_mtime < cutoff:
+            path.unlink()
+
+
+def cmd_journal(args) -> int:
+    require_gate()
+    prune_journals()
+    if len(args) > 1:
+        raise Fail("Usage: family journal [<task>]")
+    if args:
+        path = journal_path(args[0])
+        if not path.is_file():
+            raise Fail(f"No journal for {args[0]}: only learn mode keeps one, for {JOURNAL_DAYS} days.")
+        print(path.read_text(), end="")
+        return 0
+    found = sorted((family_dir() / "journal").glob("*.md")) if (family_dir() / "journal").is_dir() else []
+    if not found:
+        print(f"family: no journal (learn mode keeps one per task for {JOURNAL_DAYS} days)")
+        return 0
+    for path in found:
+        age = (datetime.datetime.now().timestamp() - path.stat().st_mtime) / 86400
+        print(f"{path.stem}  last written {age:.0f} day(s) ago  {path}")
+    return 0
 
 
 def style_tag(guide: Path) -> str:
@@ -1659,10 +1791,11 @@ def cmd_new(args) -> int:
 
 def create_task(title: str, fields: dict) -> str:
     cmd_init([], quiet=True)
+    prune_journals()
     date = datetime.date.today().isoformat()
     base = f"{date}-{slugify(title)}"
     task, n = base, 2
-    while (tasks_dir() / task).exists():
+    while (tasks_dir() / task).exists() or journal_path(task).exists():  # a journal outlives its task (module 23)
         task, n = f"{base}-{n}", n + 1
     folder = tasks_dir() / task
     folder.mkdir(parents=True)
@@ -1677,10 +1810,12 @@ def create_task(title: str, fields: dict) -> str:
 
 
 def cmd_route(args) -> int:
-    auto = "--auto" in args
-    args = [a for a in args if a != "--auto"]
+    auto, learn = "--auto" in args, "--learn" in args
+    args = [a for a in args if a not in ("--auto", "--learn")]
+    if auto and learn:
+        raise Fail("Learn mode puts every choice to the human; auto mode decides without them. Pick one.")
     if len(args) < 2:
-        raise Fail("Usage: family route <task> <mode>|<role>... [--auto]")
+        raise Fail("Usage: family route <task> <mode>|<role>... [--auto | --learn]")
     fields = require_gate()
     folder, status = load(args[0])
     mode = args[1] if len(args) == 2 and args[1] in roles.MODES else ""
@@ -1707,12 +1842,13 @@ def cmd_route(args) -> int:
             raise Fail(f"An improvement is already open ({open_one[0]}): one at a time.")
         status["improve"] = {"owner": fields.get("scope") == "owner", "notes": []}
     status.update(route=route, step=0, round=0, state="briefed", waiting=None, rounds_used_up=False, auto=auto,
-                  mode=mode)
+                  mode=mode, learn=learn)
     for role in route:
         (folder / role).mkdir(exist_ok=True)
     save(folder, status)
     print(f"route: {' -> '.join(route)}" + (f" (mode {mode})" if mode else "")
-          + (" (auto: no stop after the plan)" if auto else ""))
+          + (" (auto: no stop after the plan)" if auto else "")
+          + (" (learn: every open choice goes to the human, with Why, Benefit and Cost)" if learn else ""))
     stack = family_dir() / "stack.md"
     if "planner" not in route and set(route) & set(roles.SHELL_ROLES) \
             and recorded_fingerprint(stack) != stack_fingerprint(root()):
@@ -2278,6 +2414,12 @@ def check_content(folder: Path, role: str, status: str, top: Path, baseline) -> 
         check_maps()
     if role == "planner" and status == "needs-human":
         check_questions(folder)
+    if role in LEARN_OUTPUT and status in ("done", "fail", "changes") \
+            and json.loads((folder / "status.json").read_text()).get("learn"):
+        text = (folder / LEARN_OUTPUT[role]).read_text() if (folder / LEARN_OUTPUT[role]).is_file() else ""
+        if not plain(dict(sections(text)).get("Decisions I made", "")).strip():
+            raise Fail(f"{LEARN_OUTPUT[role]} has no `## Decisions I made` section: in learn mode every choice the "
+                       f"plan did not settle goes there, with Why, Benefit and Cost, or `none`")
     if role == "coder" and status == "done":
         check_changes(folder, top, baseline)
     if role == "tester" and status in ("done", "fail"):
@@ -2355,6 +2497,8 @@ def cmd_report(args) -> int:
     status["history"].append(entry)
     if role == "coder" and verdict == "done":
         deliver(status)
+    if status.get("learn"):  # module 23: the journal, kept outside the task folder
+        journal_report(folder, status, task, role, verdict)
     route = status["route"]
     if verdict == "needs-human" and role == "planner":
         if not start_deciding(folder, status):  # module 20: in auto mode a decider takes what is not critical
@@ -2558,7 +2702,8 @@ def merge_parts(folder: Path, status: dict, task: str) -> None:
     git("-C", str(top), "worktree", "prune")
     texts = [(n, (folder / f"changes-{n}.md").read_text()) for n, _ in done]
     out = ["# Changes", "", f"Built in {len(texts)} parts; each part's own record is changes-<n>.md.", ""]
-    for section in roles.CHANGES_SECTIONS:
+    extra = ("Decisions I made",) if any("## Decisions I made" in text for _, text in texts) else ()
+    for section in roles.CHANGES_SECTIONS + extra:
         out.append(f"## {section}")
         for n, text in texts:
             body = plain(dict(sections(text)).get(section, "")).strip()
@@ -3285,7 +3430,7 @@ COMMANDS = {
     "init": cmd_init, "new": cmd_new, "route": cmd_route, "brief": cmd_brief, "report": cmd_report,
     "status": cmd_status, "tasks": cmd_status, "stop": cmd_stop, "resume": cmd_resume, "done": cmd_done,
     "note": cmd_note, "inbox": cmd_inbox, "improve": cmd_improve, "debug": cmd_debug, "trace": cmd_trace,
-    "selftest-check": cmd_selftest_check,
+    "selftest-check": cmd_selftest_check, "journal": cmd_journal,
 }
 
 

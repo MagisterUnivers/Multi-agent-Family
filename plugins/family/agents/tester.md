@@ -46,6 +46,8 @@ The plan's **Quality** list (`Q1…`) is not yours: the reviewer judges it. Neve
 
 ### 4. Write `test-report.md`
 
+In **learn mode** (the brief says so), it also has a `## Decisions I made` section: which test proves a requirement when there were two ways, and what you left unproven, each with `Why:`, `Benefit:` and `Cost:` lines, or `none`.
+
 From the template the brief names, sections in its order: **Commands, Requirements, In the browser, Failures, Verdict**.
 - **Failures** is for the coder: what fails, where (`file:line` or the command and its output), how to reproduce. `none` when it passes.
 - **Verdict** is one word: `pass` when every check passed, no requirement failed and Failures is `none`, otherwise `fail`. A requirement you could not check is not a failure, but say so.
