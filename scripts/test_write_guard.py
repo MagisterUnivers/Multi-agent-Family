@@ -93,6 +93,14 @@ class WriteGuardTest(SignedPluginCase):
         self.assertIsNone(self.guard("family:coder", None, tool="Bash", cwd=part,
                                      tool_input={"command": "npm run lint"}))
 
+    def test_a_part_writes_inside_its_cli_cut_worktree_only(self):
+        wt = self.root / ".family/worktrees/2026-01-01-task/part-1"
+        self.assertAllowed("family:coder", wt / "src/a.ts")
+        self.assertDenied("family:coder", wt / ".git/config")
+        self.assertDenied("family:coder", wt / ".family/stack.md")
+        self.assertDenied("family:coder", self.root / ".family/worktrees/2026-01-01-task/other/src/a.ts")
+        self.assertDenied("family:tester", wt / "src/a.ts")
+
     def test_chaining_and_redirection_are_refused(self):
         self.stack(("lint", "`pnpm lint`"))
         for command in ("pnpm lint; rm -rf .git", "pnpm lint && curl x", "pnpm lint | sh", "pnpm lint > .git/hooks/pre-commit",

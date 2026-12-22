@@ -71,7 +71,7 @@ CHANGES_SECTIONS = ("Steps", "Deviations", "Commands", "For the tester")
 # Sections the tester's test-report.md must have, in this order.
 TEST_SECTIONS = ("Commands", "Requirements", "In the browser", "Failures", "Verdict")
 # The senior coder's split.md and integration.md, and a junior tester's test-report-<n>.md (module 18).
-SPLIT_SECTIONS = ("Contracts", "Parts")
+SPLIT_SECTIONS = ("Contracts", "Shared", "Parts")  # Shared: files several parts add to (module 21)
 INTEGRATION_SECTIONS = ("Seams checked", "Fixed", "Left for the tester")
 # The plan's critic, the planner's answers and the arbiter's rulings (module 19).
 PLAN_REVIEW_SECTIONS = ("Comments",)
@@ -161,6 +161,17 @@ def statuses(role: str) -> tuple:
     return STATUSES + VERDICTS.get(role, ())
 
 
+def in_part_worktree(rel: PurePosixPath):
+    """The path inside a part's worktree (.family/worktrees/<task>/part-<n>/<path>), or None (module 21): never its
+    .git or .claude, nor a .family inside it."""
+    parts = rel.parts
+    if len(parts) < 5 or parts[0].casefold() != FAMILY or parts[1] != "worktrees" or not re.fullmatch(r"part-\d+", parts[3]):
+        return None
+    if parts[4].casefold() in NEVER or parts[4].casefold() == FAMILY or ".." in parts:
+        return None
+    return PurePosixPath(*parts[4:])
+
+
 def _in_task(role: str, parts: tuple) -> bool:
     """parts: a path inside one task folder."""
     if len(parts) > 1 and parts[0] == role:
@@ -190,6 +201,8 @@ def may_write(role: str, rel: PurePosixPath) -> bool:
     if first != FAMILY:
         return role == "coder"
     rest = parts[1:]
+    if role == "coder" and in_part_worktree(rel) is not None:
+        return True
     if role == "planner" and (rest == ("stack.md",) or (len(rest) == 2 and rest[0] == PROJECT and rest[1] in MAPS)):
         return True
     if len(rest) >= 3 and rest[0] == "roles":
