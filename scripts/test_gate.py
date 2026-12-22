@@ -157,10 +157,18 @@ class GateTest(SignedPluginCase):
     def test_an_old_copy_is_told_with_both_dates_and_the_commands(self):
         self.permit()
         self.publish("2027-01-05T09:00:00Z")
-        line = self.version()
-        self.assertTrue(line.startswith("version: old (yours 2026-12-01, released 2027-01-05)"), line)
-        self.assertIn("claude plugin marketplace update multi-agent-family && "
-                      "claude plugin update family@multi-agent-family", line)
+        self.assertEqual(self.version(), "version: old")
+        self.assertEqual(self.gate("session").stdout.splitlines()[4:], [
+            "",
+            "A new version of Multi-agent Family is out (yours: 2026-12-01, released: 2027-01-05).",
+            "",
+            "Update it in a terminal:",
+            "  claude plugin marketplace update multi-agent-family",
+            "  claude plugin update family@multi-agent-family",
+            "Then run /reload-plugins in Claude Code.",
+            "",
+            "To get updates automatically: /plugin > Marketplaces > multi-agent-family > turn auto-update on.",
+        ])
 
     def test_a_clone_is_updated_with_git(self):
         self.permit(scope="owner")
@@ -170,7 +178,10 @@ class GateTest(SignedPluginCase):
         self.plugin = self.plugin.rename(self.tmp / "moved")
         (self.tmp / "plugins").mkdir()
         self.plugin = self.plugin.rename(self.tmp / "plugins/family")
-        self.assertIn(f'git -C "{self.tmp}" pull --ff-only', self.version())
+        out = self.gate("session").stdout
+        self.assertIn(f'  git -C "{self.tmp}" pull --ff-only\nThen run /reload-plugins', out)
+        self.assertNotIn("claude plugin", out)
+        self.assertNotIn("auto-update", out)  # Claude Code never updates a clone
 
     def test_the_same_files_and_a_copy_newer_than_main_are_current(self):
         self.permit()

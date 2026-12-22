@@ -239,7 +239,7 @@ Put the two files of your permission ID (`permission.txt`, `permission.txt.sig`)
 
 ## Stay up to date
 
-Each time you start Mom she compares your copy with the released one. When yours is old she says so and asks: update now, or go on. She never updates by herself or in the middle of a task.
+Each time you start Mom she compares your copy with the released one. When yours is old she shows you a short message with the update commands and asks: update now, or go on. She never updates by herself or in the middle of a task.
 
 Claude Code can also update the plugin on its own. For a marketplace like this one that is **off by default**, so turn it on once: run `/plugin`, open the **Marketplaces** tab, choose `multi-agent-family` and turn auto-update on.
 

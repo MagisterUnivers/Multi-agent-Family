@@ -55,8 +55,8 @@ MACHINE_SALT = "multi-agent-family:"
 SESSION_TTL = 24 * 3600
 RELEASE_URL = "https://raw.githubusercontent.com/MagisterUnivers/Multi-agent-Family/main/plugins/family/security"
 RELEASE_WAIT = 5  # seconds
-UPDATE = ("claude plugin marketplace update multi-agent-family && "
-          "claude plugin update family@multi-agent-family")
+UPDATE = ("claude plugin marketplace update multi-agent-family", "claude plugin update family@multi-agent-family")
+AUTO_UPDATE = "To get updates automatically: /plugin > Marketplaces > multi-agent-family > turn auto-update on."
 
 HOW_TO_ASK = (
     "Multi-agent Family is proprietary (© 2026 Andrii Shaposhnikov) and runs only with a permission ID. "
@@ -227,12 +227,17 @@ def released_version():
         return None
 
 
-def update_command() -> str:
-    """A clone installed as a folder is updated with git, an installed copy with Claude Code."""
+def update_notice(mine: str, when: str) -> str:
+    """What the human reads, word for word, when their copy is old. A clone installed as a folder is updated with
+    git, an installed copy with Claude Code."""
     repo = PLUGIN_ROOT.parents[1]
     if (repo / ".git").exists() and (repo / ".claude-plugin").is_dir() and repo.parent.name != "marketplaces":
-        return f'git -C "{repo}" pull --ff-only'
-    return UPDATE
+        commands, automatic = (f'git -C "{repo}" pull --ff-only',), ""
+    else:
+        commands, automatic = UPDATE, f"\n\n{AUTO_UPDATE}"
+    return (f"A new version of Multi-agent Family is out (yours: {mine[:10] or 'unknown'}, released: {when[:10]}).\n\n"
+            "Update it in a terminal:\n" + "".join(f"  {command}\n" for command in commands)
+            + f"Then run /reload-plugins in Claude Code.{automatic}")
 
 
 def version_line(fields: dict) -> str:
@@ -245,7 +250,7 @@ def version_line(fields: dict) -> str:
         raise GateError(f"Permission {fields['id']} was revoked.")
     mine, my_files = parse_manifest(INTEGRITY.read_text() if INTEGRITY.exists() else "")
     if files != my_files and when > mine:
-        return f"version: old (yours {mine[:10] or 'unknown'}, released {when[:10]}). Update: {update_command()}"
+        return f"version: old\n\n{update_notice(mine, when)}"
     return f"version: current ({mine[:10] or 'unknown'})"
 
 
