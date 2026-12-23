@@ -18,16 +18,21 @@ SEEN = re.compile(rf"^{NODES}\b\s*:?\s*(.+)$", re.I)  # an absence has no text t
 CLAUSE = re.compile(r'''(?:\\"|"(?:\\"|[^"])*"|\u201c[^\u201d]*\u201d|`[^`]*`|;(?!\s)|[^;])+''')
 NUMBER = re.compile(r"#[0-9a-f]{3,8}\b|\d*\.?\d+")
 WORD = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)*")
-SAME_WORD = {"centred": "center", "centered": "center", "centre": "center", "stretches": "stretch", "stretched": "stretch"}
+SAME_WORD = {"centred": "center", "centered": "center", "centre": "center", "stretches": "stretch", "stretched": "stretch",
+             "kept": "keep", "keeps": "keep", "stays": "keep"}
 FILLER = {"items", "item", "aligned", "align", "the", "to", "on", "both", "axes", "and", "of", "in", "vertically", "horizontally"}
+AXES = {"vertically", "horizontally"}  # a tester's `centred horizontally` is no proof of `centred vertically`
 CONFLICT = re.compile(r"\s*;\s*conflict:\s*", re.I)
 FILE = re.compile(r"^`([^`]+?)(?::\d+(?:-\d+)?)?`$")
+# D4: "a" and "b": two quotes of one source
+BETWEEN_QUOTES = re.compile(r"""["\u201d\u00bb]\s*(?:and|und|и|\+|,|&)\s*["\u201c\u00ab]""")
+REST = re.compile(r"(everything|anything|all) else|(the )?rest|(all )?(the )?other elements")
 RESULT = re.compile(r"^\s*[-*]\s*[*`]*(V\d+)[*`]*\s*[—–:-]+\s*[*_`]*(pass|fail|not checked)\b[*_`]*(.*)$", re.I | re.M)
 
 
 def flat(text: str) -> str:
-    """Text as quotes are compared: one space, no markdown marks or table bars, lower case."""
-    return " ".join(re.sub(r"[*_`|\\]", " ", text).split()).casefold()
+    """Text as quotes are compared: one space, none before a comma, no markdown marks or table bars, lower case."""
+    return re.sub(r" ,", ",", " ".join(re.sub(r"[*_`|\\]", " ", text).split())).casefold()
 
 
 def code(text: str) -> str:
@@ -63,6 +68,18 @@ def alone(value: str) -> str:
     return flat(re.split(r"\s\(", value)[0])
 
 
+def stays(value: str) -> bool:
+    """Whether the task leaves the value alone: `unchanged`, `unchanged (section padding)`; `unchanged, 24px on the phone`
+    is a value, `unchanged; adds to V3` is not."""
+    return (re.split(r"[;,(]", flat(value))[0].strip() == UNCHANGED
+            and not re.search(r"#[0-9a-f]{3,8}\b|(?<![\w.])\.?\d", alone(value)))
+
+
+def the_rest(row: list) -> bool:
+    """Whether a row answers for the spacing of every element without one of its own (module 34)."""
+    return REST.fullmatch(alone(row[1])) is not None and alone(row[2]) == "spacing" and nothing(row[4])
+
+
 def nothing(value: str) -> bool:
     """`none`, or `none beyond the card's padding`: nothing to find in a source."""
     return re.match(r"(none\b|$)", alone(value)) is not None and not NUMBER.search(alone(value))
@@ -87,6 +104,16 @@ def tells(value: str, quote: str) -> bool:
         said.add("row")
     wanted = {SAME_WORD.get(w, w) for w in WORD.findall(alone(value))} - FILLER
     return bool(wanted) and wanted <= said
+
+
+def unsaid(value: str, line: str) -> list:
+    """The words of a description (`OUTLINE`, size `DEFAULT`, left) that neither a tester's line nor the code it quotes
+    has, in any order (module 34); a value with a number is compared by its numbers."""
+    if says(value, line) or NUMBER.search(alone(value)):
+        return [] if says(value, line) else [value]
+    said = {SAME_WORD.get(w, w) for word in WORD.findall(flat(line)) for w in (word, *word.split("-"))}
+    wanted = [w for w in dict.fromkeys(WORD.findall(alone(value))) if w not in FILLER - AXES]
+    return [w for w in wanted if SAME_WORD.get(w, w) not in said] if wanted else [value]
 
 
 def same(value: str, other: str) -> bool:
@@ -127,7 +154,13 @@ def clause_fault(value: str, source: str, rows: dict, brief: str, decisions: set
     if quoted:
         where, _, quote = quoted.groups()
         quote = quote.replace('\\"', '"')
-        if where and flat(quote) not in flat(brief) and not stands(quote, brief) and not in_one_line(quote, brief):
+        apart = BETWEEN_QUOTES.split(quote)
+        if where and len(apart) > 1 and all(flat(q) in flat(brief) or stands(q, brief) for q in apart):
+            wanted = set(NUMBER.findall(alone(value)))
+            if lone := next((q for q in apart if wanted & set(NUMBER.findall(flat(q))) and bare(value, q)), ""):
+                return f"quotes only the value ('{lone[:60]}'): quote the words that say what it belongs to as well"
+            quote = " ".join(apart)
+        elif where and flat(quote) not in flat(brief) and not stands(quote, brief) and not in_one_line(quote, brief):
             return f"quotes '{quote[:60]}', which is not in brief.md (mark words you leave out with …)"
         if where and where.upper().startswith("D"):
             return "" if where.upper() in decisions else f"cites {where}, which brief.md's Decisions does not list"
@@ -167,7 +200,7 @@ def source_faults(table: list, brief: str, decisions: set, top: Path) -> list:
         else:
             rows[row[0]] = row
     for v, (_, _, _, _, value, source) in rows.items():
-        if re.split(r"[;,(]", flat(value))[0].strip() == UNCHANGED:
+        if stays(value):
             continue
         for n, part in enumerate(CONFLICT.split(source)):
             # a conflict quotes another value: only the quote itself is checked there
@@ -201,23 +234,26 @@ def coverage_faults(table: list) -> list:
         for name in properties_of(row[2]):
             elements.setdefault(element, {}).setdefault(name, set()).update(widths(row[3]))
         gone = flat(row[2]) == "presence" and nothing(row[4])
-        same_as_now = re.split(r"[;,(]", flat(row[4]))[0].strip() == UNCHANGED
-        left[element] = (left.get(element, (False, True))[0] or gone, left.get(element, (False, True))[1] and same_as_now)
-    faults = []
+        left[element] = (left.get(element, (False, True))[0] or gone, left.get(element, (False, True))[1] and stays(row[4]))
+    faults, without = [], {}
+    covered = any(the_rest(row) for row in table)
     for element, properties in elements.items():
         # an element that is not there, or that the task leaves alone, has no spacing to say
         missing = [p for p in ("space above", "space below") if p not in properties]
-        if "spacing" in properties or any(left[element]):
-            missing = []
-        if missing:
-            faults.append(f"Values has no {' and no '.join(missing)} for {element}: add the row, or one row "
-                          f"for both: `spacing | all | none`, or `unchanged` when the task leaves it as it is")
+        if missing and not ("spacing" in properties or any(left[element]) or covered):
+            without.setdefault(" and no ".join(missing), []).append(element)
         for name, at in properties.items():
             # `direction and alignment` at one width is in `direction, alignment and width` at the other
             gaps = [] if "all" in at else [w for w in used if w not in at and not parts(name) <= {
                 part for other, there in properties.items() if {w, "all"} & there for part in parts(other)}]
             if gaps:
                 faults.append(f"Values has no {name} of {element} at {', '.join(gaps)}")
+    if without:
+        gone = "; no ".join(f"{missing} for {', '.join(names)}" for missing, names in without.items())
+        faults.insert(0, f"Values has no {gone}: add the row, or one row for both: `spacing | all | none`, or `unchanged` when "
+                         f"the task leaves it as it is. Elements whose space the other rows already give (inside a row with its "
+                         f"gap, a box with its padding) take one row together: `everything else | spacing | all | none beyond the "
+                         f"rows above`")
     return faults
 
 
@@ -250,6 +286,8 @@ def page_agrees(value: str, got: str, what: str = ""):
     value, got = page_form(alone(value).removeprefix(f"{what}:").strip()), page_form(got)
     if nothing(value):
         value = "none"
+    if got and value == f"{what}-{got}":
+        return True  # the class `cursor-pointer`
     if not got or value == got:
         return bool(got) or None
     if COLOUR.fullmatch(value) and COLOUR.fullmatch(got):
@@ -322,6 +360,10 @@ def proof_faults(table: list, given: dict, top: Path, claimed=()) -> list:
             faults.append(f"{row[0]} is not checked without a reason")
         if result != "pass":
             continue
+        if the_rest(row):  # no place in the code to quote: what the tester looked through
+            if len(WORD.findall(rest)) < 3:
+                faults.append(f"{row[0]} passes without saying where you looked for other spacing")
+            continue
         files, quotes = {}, []
         for mark in re.findall(r"`([^`]+)`", rest):
             name = re.sub(r":\d+(-\d+)?$", "", mark)
@@ -341,8 +383,11 @@ def proof_faults(table: list, given: dict, top: Path, claimed=()) -> list:
         elif not any(stands(q, text) for q in quotes for text in files.values()):
             faults.append(f"{row[0]} quotes `{quotes[0][:60]}`, which is not in {', '.join(files)}: copy the code word for "
                           f"word from the file you name")
-        elif not (re.search(r"\b(no|none|without|0(px)?)\b", flat(rest)) if nothing(row[4]) else says(row[4], rest)):
-            faults.append(f"{row[0]} passes, but its line does not say {row[4]}: write what the code comes to")
+        elif nothing(row[4]):
+            if not re.search(r"\b(no|none|without|0(px)?)\b", flat(rest)):
+                faults.append(f"{row[0]} passes, but its line does not say {row[4]}: write what the code comes to")
+        elif gone := unsaid(row[4], rest):
+            faults.append(f"{row[0]} passes, but its line does not say {', '.join(gone)}: write what the code comes to")
     if partly:
         faults.append(f"`measured` alone proves a row only when the page gave its whole value, at every width the row names. "
                       f"Measure what is missing, or add the code: `measured`, `<file>:<line>` — `<the code there>` = <the "

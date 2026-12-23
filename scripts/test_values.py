@@ -215,6 +215,54 @@ class ValuesTest(unittest.TestCase):
         self.assertEqual(self.proofs("- V1 — pass — `a.css:2` — `margin-bottom: 1.5rem` = no space of its own", "none"), "")
         self.assertIn("does not say none", self.proofs("- V1 — pass — `a.css:2` — `margin-bottom: 1.5rem` = 24px", "none"))
 
+    # lab-7: right lines that were refused for their form (module 34)
+    def test_a_description_is_proved_by_its_words(self):
+        (self.top / "b.ts").write_text("variant: CtaVariant.OUTLINE,\nsize: CtaSize.DEFAULT,\nconst A = 'body text-secondary';\n")
+        both = "`b.ts:1` — `variant: CtaVariant.OUTLINE,` and `b.ts:2` — `size: CtaSize.DEFAULT,`"
+        for value, line in (("`OUTLINE`, size `DEFAULT`", f"{both} = OUTLINE, DEFAULT"), ("`OUTLINE`, size `DEFAULT`, left", f"{both}; left by `items-start`"),
+                            ("`body text-secondary`, left", "`b.ts:3` — `const A = 'body text-secondary';` = body text-secondary, left (the block)"),
+                            ("focus ring kept", "`b.ts:3` — `const A = 'body text-secondary';` keeps the focus ring")):
+            with self.subTest(value=value):
+                self.assertEqual(self.proofs(f"- V1 — pass — {line}", value), "")
+        for value, words in (("`PRIMARY`, size `DEFAULT`", "does not say primary:"), ("`OUTLINE`, size `DEFAULT`, right", "does not say right:")):
+            self.assertIn(words, self.proofs(f"- V1 — pass — {both} = OUTLINE, DEFAULT", value))
+        self.assertIn("does not say OUTLINE, 24px", self.proofs(f"- V1 — pass — {both} = OUTLINE", "OUTLINE, 24px"))
+
+    def test_what_the_wider_reading_does_not_let_through(self):
+        (self.top / "c.css").write_text(".a { justify-content: center; }\n")
+        self.assertIn("does not say vertically", self.proofs("- V1 — pass — `c.css:1` — `justify-content: center;` = centred horizontally", "centred vertically"))
+        self.assertFalse(values.stays("unchanged, 24px on the phone"))
+        self.assertTrue(values.stays("unchanged (24px, the section's)"))
+        for element, name, value in (("the rest of the text", "letter-spacing", "none"), ("Rest state", "spacing", "none"),
+                                     ("everything else", "spacing", "unchanged"), ("everything else", "spacing", "8px")):
+            self.assertFalse(values.the_rest(["V1", element, name, "all", value, ""]), element)
+        brief = '- AC1: The heading\n- something of 24px\n'
+        fault = values.source_fault("24px", 'AC1: "The heading" and "24px"', {}, brief, set(), self.top)
+        self.assertIn("quotes only the value ('24px')", fault)
+
+    def test_unchanged_with_a_note_is_unchanged(self):
+        self.assertTrue(values.stays("unchanged (section padding)") and values.stays("`unchanged`"))
+        self.assertFalse(values.stays("none") or values.stays("changed"))
+
+    def test_a_class_named_after_its_property(self):
+        self.assertTrue(values.page_agrees("`cursor-pointer`", "pointer", "cursor"))
+        self.assertFalse(values.page_agrees("`cursor-pointer`", "default", "cursor"))
+
+    def test_one_row_answers_for_the_spacing_of_the_rest(self):
+        rows = [["V1", "stepper", "gap", "all", "12px", "D1"], ["V2", "label", "colour", "all", "red", "D1"]]
+        faults = values.coverage_faults(rows)
+        self.assertEqual(len(faults), 1)
+        self.assertIn("for stepper, label: add the row", faults[0])
+        rest = ["V3", "Everything else", "spacing", "all", "none beyond the rows above", "D1"]
+        self.assertEqual(values.coverage_faults([*rows, rest]), [])
+        self.assertEqual(len(values.coverage_faults([*rows, [*rest[:4], "8px", "D1"]])), 1)  # a value is no such row
+        for line, count in (("- V3 — pass — no other margin or padding in the diff", 0), ("- V3 — pass — ok", 1)):
+            self.assertEqual(len(values.proof_faults([rest], values.results(line), self.top)), count)
+
+    def test_two_quotes_joined_by_a_word(self):
+        self.assertEqual(self.faults(("24px", 'AC1: "The heading" and "is 24px"')), [])
+        self.assertIn("is not in brief.md", self.faults(("24px", 'AC1: "The heading" and "is 25px"'))[0])
+
 
 if __name__ == "__main__":
     unittest.main()
