@@ -46,6 +46,10 @@ class WriteGuardTest(SignedPluginCase):
         if not result.stdout.strip():
             return None
         decision = json.loads(result.stdout)["hookSpecificOutput"]
+        if "updatedInput" in decision:  # allowed, with another input: never an "allow", which would skip the human's prompt
+            self.assertNotIn("permissionDecision", decision)
+            self.updated = decision["updatedInput"]
+            return None
         self.assertEqual(decision["permissionDecision"], "deny")
         return decision["permissionDecisionReason"]
 
@@ -216,7 +220,8 @@ class WriteGuardTest(SignedPluginCase):
                     "plugins/family/lib/roles.py", "scripts/check.sh", ".github/workflows/check.yml"):
             with self.subTest(path=rel):
                 self.assertDenied("family:coder", self.root / rel, "changed only by the owner")
-        for rel in ("license", "PLUGINS/family/security/gate.py", "plugins/family/LICENSE", "plugins/family/lib/inbox.py"):
+        for rel in ("license", "PLUGINS/family/security/gate.py", "plugins/family/LICENSE", "plugins/family/lib/inbox.py",
+                    "plugins/family/lib/measure.py"):
             with self.subTest(path=rel):
                 self.assertDenied("family:coder", self.root / rel, "changed only by the owner")
         self.assertAllowed("family:coder", self.root / "plugins/family/agents/coder.md")
@@ -249,6 +254,41 @@ class WriteGuardTest(SignedPluginCase):
     def test_other_children_do_not_browse(self):
         self.assertIn("does not use the browser", self.browse("family:coder", "get_page_text"))
         self.assertIsNone(self.browse(None, "computer", action="left_click"))
+
+    # the tester's browser (module 24)
+    def test_the_tester_opens_pages_of_this_machine_only(self):
+        for url in ("http://localhost:3000/about?x=1#top", "https://localhost", "http://127.0.0.1:5173/", "http://[::1]:3000/",
+                    "http://shop.localhost:3000/", "back"):
+            with self.subTest(url=url):
+                self.assertIsNone(self.browse("family:tester", "navigate", url=url))
+        for url in ("https://example.com/", "http://localhost.evil.example/", "http://localhost@evil.example/", "localhost:3000",
+                    "http://localhost:3000@evil.example/", "http://localhost\\@evil.example/", "http://evil.example/localhost",
+                    "file:///etc/hosts", "javascript:alert(1)", "http://192.168.0.1/", "https://www.figma.com/design/a", ""):
+            with self.subTest(url=url):
+                self.assertIn("only pages of this machine", self.browse("family:tester", "navigate", url=url))
+
+    def test_the_tester_looks_and_presses_tab(self):
+        for kw in ({"action": "hover", "coordinate": [1, 1]}, {"action": "zoom"}, {"action": "key", "text": "Tab shift+Tab"}):
+            with self.subTest(kw=kw):
+                self.assertIsNone(self.browse("family:tester", "computer", **kw))
+        for kw in ({"action": "left_click"}, {"action": "type", "text": "x"}, {"action": "key", "text": "Tab Enter"},
+                   {"action": "key", "text": "Return"}, {"action": "key"}, {"action": "left_click_drag"}):
+            with self.subTest(kw=kw):
+                self.assertIn("nothing else", self.browse("family:tester", "computer", **kw))
+        for tool in ("form_input", "browser_batch", "file_upload", "read_network_requests"):
+            with self.subTest(tool=tool):
+                self.assertIn("the tester uses", self.browse("family:tester", tool))
+
+    def test_the_testers_measure_becomes_the_fixed_script(self):
+        self.assertIsNone(self.browse("family:tester", "javascript_tool", action="javascript_exec", tabId=7,
+                                      text='measure({"V1": ["h1", "font-size"]}, 375)'))
+        self.assertEqual((self.updated["action"], self.updated["tabId"]), ("javascript_exec", 7))
+        self.assertTrue(self.updated["text"].startswith("await (async (rows, width)"))
+        self.assertTrue(self.updated["text"].endswith('})({"V1": ["h1", "font-size"]}, 375)'))
+        for text in ("document.title", 'measure({"V1": ["h1", "font-size"]}); fetch("/x")'):
+            self.assertIn("the only JavaScript", self.browse("family:tester", "javascript_tool", text=text))
+        for role in ("coder", "reviewer"):
+            self.assertIn("does not use the browser", self.browse(f"family:{role}", "javascript_tool", text='measure({"V1": ["h1", "color"]})'))
 
     # who the guard ignores
     SECRET = "q7Zp" + "4Lm9Xw2Rt6Vb8Nc3"  # made up

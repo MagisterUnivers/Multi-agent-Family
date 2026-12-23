@@ -41,9 +41,10 @@ plugins/family/                     the plugin that gets installed
   bin/family                        the CLI behind Mom: folders, task state, report checks
   lib/roles.py                      roles and the paths each may write (CLI + write guard)
   lib/values.py                     the Values table: sources, coverage, the tester's results (module 31)
+  lib/measure.py                    measuring a page on localhost: the call, the script, the record (module 24)
   lib/leaks.py                      the project's secrets: which values, finding them, cleaning a text (module 30)
   lib/inbox.py, lib/trace.py        the family inbox and the tracer
-  hooks/hooks.json, write_guard.py  the spawn gate and the write guard; trace_hook.py, the tracer's hook
+  hooks/hooks.json, write_guard.py  the spawn gate and the write guard; trace_hook.py, the tracer's hook; measure_hook.py, what the page answered
   security/                         permission gate, signers, revocations, INTEGRITY
 scripts/check.sh                    validation; runs the unit tests in scripts/test_*.py
 docs/modules/NN-name.md             module specs

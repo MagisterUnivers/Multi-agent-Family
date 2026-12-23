@@ -32,3 +32,16 @@
 - **Fix:** The round count goes on after a resume and round_limit grants two more rounds, so round 0 only ever means the first build. New: family resume <task> --accept "<the human's words>" records the failures left as a decision, keeps a copy of the checker's report and goes on to the next child.
 - **Files:** `plugins/family/bin/family`, `plugins/family/skills/mom/SKILL.md`, `scripts/test_family_cli.py`
 - **Session:** c7150ea1-a59f-402f-bc29-bd3229db4e78
+
+## 2026-12-23 — A junior tester's rejected report stops the run, and its next brief does not say what to fix
+
+- **Status:** resolved
+- **Opened:** 2026-12-23 11:48 · **Resolved:** 2026-12-23 12:00
+- **Branch:** `module/24-tester-zones`
+- **Symptom:** In three real auto runs on 2026-12-22 a junior tester on haiku reported done without writing test-report-<n>.md. The CLI rejected the part and put the whole task to waiting-human; after the resume the part's second brief was identical to the first (4532 characters both times), without the reason of the rejection.
+- **Context:** Found while checking whether tasks finish on their own (module 24). A tester without parts is retried with the reason in its brief (module 14); parts never were. The transcripts show no Write call at all: the agent file and the brief say "Do not write a report file" next to a file named test-report-<n>.md.
+- **Cause:** The child brief and the agent files said "Do not write a report file". A junior tester on haiku took that for its own output file test-report-<n>.md and only returned the report block. report_test_part then rejected the report and called wait_for_human at once, and brief_test_part had no note about the rejection, so the next brief did not say what to fix.
+- **Fix:** The briefs and agent files say: write your output file first, then return the block, which Mom saves. A junior tester's rejected report goes back to that tester alone, with the reason in its next brief and one step up the model ladder; the third rejection in a row, or a wrong session token, still goes to the human.
+- **Files:** `plugins/family/bin/family`, `plugins/family/agents/planner.md`, `plugins/family/agents/designer.md`, `plugins/family/agents/coder.md`, `plugins/family/agents/tester.md`, `plugins/family/agents/reviewer.md`, `plugins/family/agents/improver.md`, `plugins/family/skills/mom/templates/child-brief.md`, `plugins/family/skills/mom/SKILL.md`, `scripts/test_family_cli.py`
+- **Notes:** Junior coders of a split plan still stop at the first rejected part report (report_part); left as it is.
+- **Session:** c7150ea1-a59f-402f-bc29-bd3229db4e78

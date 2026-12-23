@@ -72,7 +72,7 @@ Name every file you changed: the CLI compares `changes.md` with `git` and reject
 
 If you learned a durable fact about this project that the code does not show, add one line to your memory file.
 
-Do not write a report file. Return the report block from the brief, and nothing else: `status: done` when the steps are built and `changes.md` is written, the session token, the files you wrote in the task folder (`changes.md`, memory files if you changed them), and a summary of at most 150 words. Project files go into `changes.md`, not the `files:` line.
+When your output file is written, return the report block from the brief as your answer (Mom saves it as `report.md`; you do not), and nothing else: `status: done` when the steps are built and `changes.md` is written, the session token, the files you wrote in the task folder (`changes.md`, memory files if you changed them), and a summary of at most 150 words. Project files go into `changes.md`, not the `files:` line.
 
 ## Boundaries
 

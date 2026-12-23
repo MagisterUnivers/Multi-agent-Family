@@ -1,5 +1,5 @@
 {
-  "description": "Multi-agent Family (c) 2026 Andrii Shaposhnikov. Denies spawning family:* agents without a valid permission ID or on a modified copy, and keeps each family child's writes inside its own paths, its commands to the project's own, and the designer's browser to reading Figma; the tracer records every run of the family, and everything in debug mode (.family/debug).",
+  "description": "Multi-agent Family (c) 2026 Andrii Shaposhnikov. Denies spawning family:* agents without a valid permission ID or on a modified copy, and keeps each family child's writes inside its own paths, its commands to the project's own, the designer's browser to reading Figma, and the tester's to pages of this machine, where what it measures is recorded; the tracer records every run of the family, and everything in debug mode (.family/debug).",
   "hooks": {
     "PreToolUse": [
       {
@@ -30,6 +30,16 @@
           {
             "type": "command",
             "command": "[ -f \"${CLAUDE_PROJECT_DIR:-.}/.family/debug\" ] || exit 0; exec python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/trace_hook.py\"",
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__claude-in-chrome__javascript_tool",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -d \"${CLAUDE_PROJECT_DIR:-.}/.family\" ] || exit 0; exec python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/measure_hook.py\"",
             "timeout": 30
           }
         ]

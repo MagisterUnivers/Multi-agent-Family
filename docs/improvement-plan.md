@@ -2,7 +2,7 @@
 
 > © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission and a permission ID: email andrii.shaposhnikov.dev@gmail.com or [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
 
-Status: **F1–F3 built** (2026-12-22), the rest is a plan · Written: 2026-12-22, on `main` at `315dd7a`
+Status: **F1–F3 and module 24 built**, the rest is a plan · Written: 2026-12-22, on `main` at `315dd7a`
 
 Sources: the owner's requests, the family inbox after the first real full-route run (241 open notes, 2026-12-21), the proposals in `docs/incidents/`, and the live checks in [08-release](modules/08-release.md). Each inbox problem below was compared with the code of `main`: what modules 19–21 already fixed is listed at the end, not in the plan.
 
@@ -13,7 +13,7 @@ Sources: the owner's requests, the family inbox after the first real full-route 
 | F1 | Resume after the fix limit | **built** | a live bug: it replays finished work and spends tokens |
 | F2 | One rejection lists every fault | **built** | each fault costs a whole run of an expensive model today |
 | F3 | Quieter checks: false alarms | **built** | noise hides real failures from the improver |
-| 24 | Tester zones | module | asked for by the owner |
+| 24 | Tester zones | **built** | asked for by the owner |
 | 25 | Reviewer zones and a judge for the coder's disputes | module | asked for by the owner |
 | 26 | Designer: a critic, zones and states | module | asked for by the owner; a real design failed on it |
 | 27 | Violation telemetry (Grafana) | module | drafted; waits for the owner's answers |
@@ -43,11 +43,8 @@ What was wrong and what was asked for; how it works now is in the specs of modul
 
 ## Modules
 
-### 24 — Tester zones
-A senior tester splits the check by zone, and each zone gets its own fresh tester: **code** (commands, requirements), **UX** (states, keyboard, contrast, responsive), **styleguide** (the Check lines). The senior merges their reports into one verdict.
-- Small tasks keep one tester: zones start only when the task needs more than one.
-- The UX zone needs an answer first: the tester has no browser tools, so browser requirements stay unchecked today. Either it gets read-only Claude in Chrome on localhost, or the human gets a short checklist.
-- **Done when:** three planted faults, one per zone, are each found by their own tester in one round.
+### 24 — Tester zones (built)
+See [24-tester-zones](modules/24-tester-zones.md). The owner gave the tester Chrome on localhost, for reading only.
 
 ### 25 — Reviewer zones and a judge for disputes
 - On a big change a senior reviewer splits the review: requirements and scope, correctness, project rules.
@@ -71,6 +68,7 @@ Unit tests prove the CLI, not the children's behaviour. The nine open checks are
 - [ ] module 20: an auto run in which the decider answers
 - [ ] module 22: a merged improvement closes its notes
 - [ ] module 23: a `learn` run, and a bug walked back through its journal
+- [ ] module 24: a real task with a page: the zones run, and the page's answers reach `measured.jsonl`
 - [ ] F1: a real task resumed, and one accepted, at the fix-round limit
 - [ ] F3: a token stylesheet planned with `no token change`
 

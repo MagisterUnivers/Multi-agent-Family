@@ -21,7 +21,7 @@ The owner's question: would a check of every value add hallucinations? It would,
 | D5 | **When two sources differ**, the first wins and the row ends with `; conflict: <the other source>`. The CLI names those rows, and Mom shows them | no silent choice |
 | D6 | **Every element says its `space above` and `space below`, at every width the table uses**, or `spacing \| all \| unchanged` | an empty cell shows; a sentence that is not there does not |
 | D7 | **The tester gives every row a result**: `- V1 — pass — `file:line` — `the code` = value`. The CLI checks that the quoted code is in that file and that the line states the value. A failed row fails the run | the tester's own invention is caught the same way |
-| D8 | **A pass means "the code says so", not "measured on the page"** | the tester has no browser; another rule can still override the value. Measuring comes with module 24 |
+| D8 | **A pass means "the code says so", not "measured on the page"** | another rule can still override the value. *Since module 24 the tester measures the page, when the brief names it* |
 | D9 | Sources and quotes are `Strict` (no waiver); a missing spacing row or width may be waived | an invented value must not pass; a rule about completeness may misfire |
 
 ## What it cannot do
@@ -58,5 +58,5 @@ Dry runs in a throwaway project on 2026-12-23, one or two per case, with a ticke
 
 ## Out of scope
 
-- Measuring the page in a browser (module 24).
+- Measuring the page in a browser: built in [module 24](24-tester-zones.md).
 - Checking the designer against Figma (module 26).

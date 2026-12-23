@@ -19,7 +19,7 @@ You are the family's {{role}}. Mom hands you one step of this task. You know onl
 {{role_notes}}
 ## Finish
 
-Do not write a report file: Claude Code keeps subagents from writing reports, and Mom records yours. Return this as your final answer, and nothing else:
+First check that every output named above is written, with the Write tool: an answer without the file is rejected. Then return this block as your final answer, and nothing else. Only the block itself goes into no file: Mom saves it.
 
 ```
 status: {{statuses}}

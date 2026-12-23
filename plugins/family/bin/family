@@ -64,6 +64,7 @@ sys.path[:0] = [str(PLUGIN_ROOT / "security"), str(PLUGIN_ROOT / "lib")]
 import gate  # noqa: E402
 import inbox  # noqa: E402
 import leaks  # noqa: E402
+import measure  # noqa: E402
 import roles  # noqa: E402
 import trace  # noqa: E402
 import values  # noqa: E402
@@ -235,19 +236,25 @@ def plan_steps(folder: Path) -> int:
     return len(re.findall(r"^\s*\d+\.", body, re.MULTILINE))
 
 
-def model_for(role: str, status: dict, folder: Path) -> str:
-    """The cheapest model for this child's step: the base table, haiku for the coder of a small plan and for
-    the junior coders and testers of a split one, sonnet for the seniors (module 18), one step up the ladder per
-    fix round of the coder and per rejected report of the role."""
-    base = BASE_MODEL.get(role, "sonnet")
+def small_plan(folder: Path) -> bool:
     planned = plan_files(folder)
-    small = bool(planned) and len(planned) <= SMALL_PLAN_FILES and plan_steps(folder) <= SMALL_PLAN_STEPS
+    return bool(planned) and len(planned) <= SMALL_PLAN_FILES and plan_steps(folder) <= SMALL_PLAN_STEPS
+
+
+def model_for(role: str, status: dict, folder: Path, junior: str = "") -> str:
+    """The cheapest model for this child's step: the base table, haiku for the coder of a small plan and for
+    the junior coders and testers of a split one, sonnet for the seniors (module 18) and the UX tester (module 24),
+    one step up the ladder per fix round of the coder and per rejected report of the role. A junior tester's own
+    rejections (its part or zone in `junior`) raise only that junior."""
+    base = BASE_MODEL.get(role, "sonnet")
+    small = small_plan(folder)
     phase = coder_phase(status, folder) if role == "coder" else ""
     if role == "coder" and (phase == "build" or (small and not phase)):
         base = "haiku"
-    if role == "tester" and tester_phase(status, folder) == "senior":
+    if role == "tester" and (junior == "ux" or (not junior and tester_phase(status, folder) == "senior")):
         base = "sonnet"
-    bumps = sum(1 for h in status.get("history") or [] if h.get("role") == role and h.get("status") == "rejected")
+    bumps = sum(1 for h in status.get("history") or [] if h.get("role") == role and h.get("status") == "rejected"
+                and (role != "tester" or str(h.get("part") or "") == junior))
     if role == "coder":
         bumps += status.get("round", 0)
     return MODEL_LADDER[min(MODEL_LADDER.index(base) + bumps, len(MODEL_LADDER) - 1)]
@@ -295,14 +302,44 @@ def coder_phase(status: dict, folder: Path) -> str:
 
 
 def tester_phase(status: dict, folder: Path) -> str:
-    """'parts' while the junior testers of a split plan run, 'senior' after them; '' otherwise."""
-    if next_role(status) != "tester" or status.get("round", 0) != 0 or not (status.get("parts") or {}).get("merged"):
-        return ""
-    owned = [n for n, _, _, reqs in split_parts(folder) if reqs]
-    if not owned:
+    """'parts' while the junior testers of parts (module 18) and zones (module 24) run, 'senior' after them; ''
+    otherwise."""
+    juniors = junior_testers(status, folder)
+    if not juniors:
         return ""
     done = (status.get("tests") or {}).get("done", {})
-    return "senior" if all(str(n) in done for n in owned) else "parts"
+    return "senior" if all(key in done for key in juniors) else "parts"
+
+
+def junior_testers(status: dict, folder: Path) -> dict:
+    """{part number or zone: the requirements it proves} for the first test of a change; {} when one tester does it."""
+    if next_role(status) != "tester" or status.get("round", 0) != 0:
+        return {}
+    split = split_parts(folder) if (status.get("parts") or {}).get("merged") else []
+    return {**{str(n): reqs for n, _, _, reqs in split if reqs}, **{zone: [] for zone in test_zones(status, folder)}}
+
+
+def test_zones(status: dict, folder: Path) -> list:
+    """The zones with a tester of their own (module 24): none for a small plan or before there is a change to test."""
+    built = any(h.get("role") == "coder" and h.get("status") == "done" for h in status.get("history") or [])
+    if not built or not plan_files(folder) or small_plan(folder):
+        return []
+    looks = bool(task_values(folder)[1]) or any(f.lower().endswith(values.VISUAL_FILES) for f in plan_files(folder))
+    return [zone for zone, runs in (("ux", looks and page_address(folder)), ("style", styleguide())) if runs]
+
+
+def page_address(folder: Path) -> str:
+    """The address in brief.md's Page, when it is a page of this machine; else ''."""
+    brief = folder / "brief.md"
+    body = uncommented(dict(sections(brief.read_text())).get("Page", "")) if brief.is_file() else ""
+    found = roles.LOCAL_PAGE.search(body)
+    return found.group(0).rstrip(".,;)") if found else ""
+
+
+def measurements(folder: Path, status: dict) -> dict:
+    """What the page answered since the coder's last change (module 24)."""
+    built = [h.get("at") or "" for h in status.get("history") or [] if h.get("role") == "coder" and h.get("status") == "done"]
+    return measure.recorded(folder, built[-1] if built else "")
 
 
 def parts_pending(status: dict, folder: Path) -> bool:
@@ -485,7 +522,7 @@ def report_senior(folder: Path, status: dict, task: str, token: str, phase: str)
 
 def senior_label(status: dict, folder: Path) -> str:
     if tester_phase(status, folder) == "senior":
-        return " (the senior tester: the project's commands once, the requirements no part cites, the seams)"
+        return " (the senior tester: the project's commands once, the requirements no part cites, the verdict)"
     if plan_phase(status) in ("answer", "fix"):
         return {"answer": " (it answers the critic: plan-review.md)",
                 "fix": " (it fixes what the arbiter upheld: arbitration.md)"}[plan_phase(status)]
@@ -493,103 +530,210 @@ def senior_label(status: dict, folder: Path) -> str:
             "integrate": " (the senior coder: it joins the merged parts)"}.get(coder_phase(status, folder), "")
 
 
+JUNIOR_TESTS = {"ux": "the page: values, states, keyboard, contrast", "style": "the styleguide"}
+
+
 def tests_action(task: str, status: dict, folder: Path) -> str:
     done = (status.get("tests") or {}).get("done", {})
-    left = [n for n, _, _, reqs in split_parts(folder) if reqs and str(n) not in done]
-    model = model_for("tester", status, folder)
-    progress = f" Parts in: {', '.join(sorted(done, key=int))}." if done else ""
-    return (f"next: junior testers on {model}, one per part, at the same time in this copy (no worktree: they only "
-            f"read).{progress} For each part n of {', '.join(map(str, left))}: family brief {task} tester <token> "
-            f"--part n. Then spawn every one of them in ONE message: family:tester with model {model}, the part's brief "
-            f"as the prompt. Save each answer to {folder / 'tester'}/report-<n>.md and run family report {task} tester "
-            f"<token> --part n. After the last part, the senior tester runs.")
+    left = {key: model_for("tester", status, folder, key) for key in junior_testers(status, folder) if key not in done}
+    named = ", ".join(f"{key} on {model}" + (f" ({JUNIOR_TESTS[key]})" if key in JUNIOR_TESTS else "")
+                      + (" again: its report was rejected" if junior_rejections(status, key) else "")
+                      for key, model in left.items())
+    progress = f" Reported: {', '.join(sorted(done))}." if done else ""
+    return (f"next: junior testers, one per part or zone, at the same time in this copy (no worktree: they only read): "
+            f"{named}.{progress} For each n of {', '.join(left)}: family brief {task} tester <token> --part n. Then spawn "
+            f"every one of them in ONE message: family:tester with the model named here, the brief as the prompt. Save "
+            f"each answer to {folder / 'tester'}/report-<n>.md and run family report {task} tester <token> --part n. "
+            f"After the last one, the senior tester runs.")
+
+
+def junior_rejections(status: dict, key: str) -> list:
+    """The rejected reports of one junior tester since its last accepted one, oldest first."""
+    streak = []
+    for h in reversed(status.get("history") or []):
+        if h.get("role") == "tester" and str(h.get("part") or "") == key:
+            if h.get("status") != "rejected":
+                break
+            streak.insert(0, h)
+    return streak
+
+
+def waiting_junior(folder: Path, status: dict, task: str, part: str) -> list:
+    """The requirements of the junior tester named by --part; Fail when it is not its turn."""
+    if status.get("state") not in ("briefed", "running") or tester_phase(status, folder) != "parts":
+        raise Fail(f"{task} has no junior tester now. {next_action(task, status)}")
+    juniors = junior_testers(status, folder)
+    left = [key for key in juniors if key not in (status.get("tests") or {}).get("done", {})]
+    if part not in left:
+        raise Fail(f"Part {part} of {task} is not a part waiting for its junior tester (waiting: {', '.join(left)}).")
+    return juniors[part]
+
+
+def part_test_notes(folder: Path, part: str, reqs: list) -> str:
+    text, files = next((text, files) for n, text, files, _ in split_parts(folder) if str(n) == part)
+    return (f"\n## Your part\n\nYou test **Part {part}** of the split: {text}\n"
+            f"Prove these requirements of the plan, and nothing else: {', '.join(reqs)}. Use their rows in the plan's "
+            f"Checks, read the part's files ({', '.join(f'`{f}`' for f in sorted(files))}) and the contracts that "
+            f"split.md names, and judge each requirement in the sense of the ticket's acceptance criteria in brief.md. "
+            f"Do not run the project's commands: the senior tester runs them once for every part; you read the code. "
+            f"Write `test-report-{part}.md` from the template `{TEMPLATES / 'test-report-part.md'}`.")
+
+
+def zone_notes(folder: Path, zone: str) -> str:
+    form = (f"Write `test-report-{zone}.md` from the template `{TEMPLATES / 'test-report-zone.md'}`. Do not run lint, "
+            f"type-check, tests or build, and do not prove the requirements: the senior tester does.")
+    if zone == "style":
+        guide, tag = styleguide(), style_tag(styleguide())
+        return (f"\n## Your zone: the styleguide\n\n"
+                f"- Check the change (`git diff HEAD`, and the new files `git status` shows) against `{guide}`: the untagged "
+                f"rules{f' and those tagged `[{tag}]`' if tag else ''}, no rule tagged for another project.\n"
+                f"- Run each such rule's **Check** line that is a `stack.md` command or read-only git (`git grep` too), and "
+                f"read the changed code for the rules without one. Code the task only moved is not its change.\n"
+                f"- One line per rule that applies to the change, by its ID: `- S-TS-01 — pass — <how you know>`. A `fail` "
+                f"has its `file:line` under Failures. Only a rule of the guide fails, never your taste.\n- {form}\n")
+    return (f"\n## Your zone: the page (UX)\n\n{page_note(folder)}"
+            f"- Then test what the change touches, one line each: `- U1 — pass — <what you did and saw>`. States the design "
+            f"or the brief names (hover, focus, empty, error); every link, button and field reached by Tab, in the order of "
+            f"the page, with a visible focus (`focused`); text contrast (`contrast`: 4.5 or more, 3 for text of 24px, or "
+            f"bold of 19px, and up), on hover too; no sideways scroll at 375, 768 and 1440 (`[\"body\", \"overflow\"]` is "
+            f"0px). Only these and what the brief, the plan or the design say can fail, never your taste. What needs a "
+            f"click or typing is `not checked`, with the steps for the human.\n- {form}\n")
+
+
+def page_note(folder: Path) -> str:
+    """How a tester looks at the running page and measures it (module 24); '' without an address."""
+    address = page_address(folder)
+    if not address:
+        return ""
+    name, rows = task_values(folder)
+    table = (f"- **Measure every row of the Values table** in `{folder / name}` but the `unchanged` ones, by its V id, in "
+             f"one call per width. You choose the element, the page gives the number: the family records the answers and "
+             f"compares them with the table, so never write a number the page did not give.\n" if rows else "")
+    return (f"- The page is {address}; the human runs it. In their Chrome (`mcp__claude-in-chrome__…`) open your own tab "
+            f"and close it at the end. You may open only pages of this machine, read, zoom, scroll, hover and press Tab.\n"
+            f"- First see that the page has this change (something `changes.md` names): a page of another copy proves "
+            f"nothing. No Chrome, no answer or another copy: write `not measured — <why>` and go on without it.\n{table}"
+            f"- Measure with `{measure.TOOL}`, whose text is exactly {measure.FORM}. A width other than the window's is "
+            f"measured in a fresh copy of the page, so hover and focus only without a width.\n")
 
 
 def brief_test_part(folder: Path, status: dict, task: str, token: str, part: str) -> int:
-    if status.get("state") not in ("briefed", "running") or tester_phase(status, folder) != "parts":
-        raise Fail(f"{task} has no junior tester to brief now. {next_action(task, status)}")
-    parts = {n: (text, files, reqs) for n, text, files, reqs in split_parts(folder) if reqs}
-    if not part.isdigit() or int(part) not in parts or part in (status.get("tests") or {}).get("done", {}):
-        raise Fail(f"Part {part} of {task} is not a part waiting for its junior tester "
-                   f"(parts with requirements: {', '.join(map(str, sorted(parts)))}).")
-    n = int(part)
-    text, files, reqs = parts[n]
+    reqs = waiting_junior(folder, status, task, part)
     status["state"] = "running"
     save(folder, status)
-    inputs = [folder / name for name in ("brief.md", "plan.md", "split.md", f"changes-{n}.md", "design/")
-              if (folder / name.rstrip("/")).exists()]
-    notes = (f"\n## Your part\n\nYou test **Part {n}** of the split: {text}\n"
-             f"Prove these requirements of the plan, and nothing else: {', '.join(reqs)}. Use their rows in the plan's "
-             f"Checks, read the part's files ({', '.join(f'`{f}`' for f in sorted(files))}) and the contracts that "
-             f"split.md names, and judge each requirement in the sense of the ticket's acceptance criteria in brief.md. "
-             f"Do not run the project's commands: the senior tester runs them once for every part; you read the code. "
-             f"Write `test-report-{n}.md` from the template `{TEMPLATES / 'test-report-part.md'}`. Report `status: done` "
-             f"when its Verdict is `pass`, `status: fail` with the failures when anything fails.\n") + command_rules()
+    own = {"ux": ("changes.md",), "style": ("changes.md",)}.get(part, ("split.md", f"changes-{part}.md"))
+    inputs = [folder / name for name in ("brief.md", "plan.md", *own, "design/") if (folder / name.rstrip("/")).exists()]
+    if part == "style":
+        inputs += [p for p in (family_dir() / "stack.md", styleguide()) if p.is_file()]
+    notes = ((part_test_notes(folder, part, reqs) if part not in roles.TEST_ZONES else zone_notes(folder, part))
+             + f"\nReport `status: done` when its Verdict is `pass`, `status: fail` with the failures when anything "
+               f"fails.\n" + command_rules())
+    streak = junior_rejections(status, part)
+    if streak:
+        notes += rejected_note(streak)
     trace.set_current(root(), task, "tester")
     brief = fill(
         "child-brief.md", role="tester", task=task, round=0, token=token, folder=folder,
         memory=family_dir() / "roles" / "tester" / "MEMORY.md", inputs="\n".join(f"- `{p}`" for p in inputs),
-        outputs=f"`{folder / f'test-report-{n}.md'}`", drafts=folder / "tester",
+        outputs=f"`{folder / f'test-report-{part}.md'}`", drafts=folder / "tester",
         statuses=" | ".join(roles.statuses("tester")), role_notes=notes,
     )
-    trace.add(root(), "brief", task=task, role="tester", part=n, chars=len(brief), inputs=[p.name for p in inputs])
-    trace.save_text(root(), task, "briefs", f"tester-part{n}", brief, token)
+    trace.add(root(), "brief", task=task, role="tester", part=part, chars=len(brief), inputs=[p.name for p in inputs])
+    trace.save_text(root(), task, "briefs", f"tester-part{part}", brief, token)
     print(brief, end="")
     return 0
 
 
 def report_test_part(folder: Path, status: dict, task: str, token: str, part: str) -> int:
-    if status.get("state") != "running" or tester_phase(status, folder) != "parts":
-        raise Fail(f"No junior tester's report is expected for {task} now. {next_action(task, status)}")
-    parts = {n: reqs for n, _, _, reqs in split_parts(folder) if reqs}
+    reqs = waiting_junior(folder, status, task, part)
     tests = status.setdefault("tests", {"done": {}})
-    if not part.isdigit() or int(part) not in parts or part in tests["done"]:
-        raise Fail(f"Part {part} of {task} is not a part waiting for its junior tester's report.")
-    n = int(part)
-    report = folder / "tester" / f"report-{n}.md"
+    report = folder / "tester" / f"report-{part}.md"
     if report.is_file():
-        trace.save_text(root(), task, "reports", f"tester-part{n}", report.read_text(errors="replace"), token)
+        trace.save_text(root(), task, "reports", f"tester-part{part}", report.read_text(errors="replace"), token)
     try:
         if not report.is_file():
             raise Fail(f"no report at {report}: save the junior's final answer there first")
         fields = read_report(report)
         if fields["token"] != token:
-            raise Fail("the report does not carry this run's session token")
+            raise Hard("the report does not carry this run's session token")
         if fields["status"] not in roles.statuses("tester"):
             raise Fail(f"'{fields['status']}' is not a status the tester can report")
         failed = []
         if fields["status"] in ("done", "fail"):
-            failed = check_test_part(folder, n, parts[n], fields["status"])
+            failed = (check_test_zone(folder, status, part, fields["status"]) if part in roles.TEST_ZONES
+                      else check_test_part(folder, part, reqs, fields["status"]))
     except Fail as err:
-        inbox.add("rejected-report", f"tester part {n}: {err}", project=root().name, task=task, role="tester")
-        trace.add(root(), "report", task=task, role="tester", part=n, result="rejected", reason=str(err)[:300])
-        status["history"].append({"role": "tester", "round": 0, "at": now(), "part": n, "status": "rejected",
+        inbox.add("rejected-report", f"tester part {part}: {err}", project=root().name, task=task, role="tester")
+        trace.add(root(), "report", task=task, role="tester", part=part, result="rejected", reason=str(err)[:300])
+        status["history"].append({"role": "tester", "round": 0, "at": now(), "part": part, "status": "rejected",
                                   "reason": str(err)})
-        wait_for_human(status, f"Part {n} of the junior testers' reports was rejected: {err}.")
+        times = len(junior_rejections(status, part))
+        if isinstance(err, Hard) or times > MAX_RETRIES:
+            wait_for_human(status, f"The report of the junior tester {part} was rejected"
+                                   f"{f' {times} times in a row' if times > 1 else ''}: {err}.")
         save(folder, status)
-        print(f"rejected: tester part {n}: {err}")
+        print(f"rejected: tester part {part}: {err}")
         print(next_action(task, status))
         return 1
-    trace.add(root(), "report", task=task, role="tester", part=n, result=fields["status"])
+    trace.add(root(), "report", task=task, role="tester", part=part, result=fields["status"])
     if fields["status"] not in ("done", "fail"):
-        inbox.add(fields["status"], f"tester part {n}: {fields['summary']}", project=root().name, task=task, role="tester")
-        wait_for_human(status, f"The junior tester of part {n} reported {fields['status']}: {fields['summary'][:300]}")
+        inbox.add(fields["status"], f"tester part {part}: {fields['summary']}", project=root().name, task=task, role="tester")
+        wait_for_human(status, f"The junior tester {part} reported {fields['status']}: {fields['summary'][:300]}")
         save(folder, status)
-        print(f"accepted: tester part {n} {fields['status']}")
+        print(f"accepted: tester part {part} {fields['status']}")
         print(next_action(task, status))
         return 0
-    tests["done"][str(n)] = {"verdict": "fail" if failed else "pass", "failed": failed}
+    tests["done"][part] = {"verdict": "fail" if fields["status"] == "fail" else "pass", "failed": failed}
     save(folder, status)
-    print(f"accepted: tester part {n} {'fail (' + ', '.join(failed) + ')' if failed else 'pass'}")
+    print(f"accepted: tester part {part} {'fail (' + ', '.join(failed) + ')' if failed else 'pass'}")
     print(next_action(task, status))
     return 0
 
 
-def check_test_part(folder: Path, n: int, reqs: list, status: str) -> list:
+ZONE_LINE = re.compile(r"^\s*[-*]\s*\**([UV]\d+|S-[A-Z]+-\d+)\**\s+[—–-]+\s+[*_`]*(pass|fail|not checked)[*_`]*\b(.*)$",
+                       re.MULTILINE | re.IGNORECASE)
+
+
+def check_test_zone(folder: Path, status: dict, zone: str, verdict: str) -> list:
+    """A zone's test-report-<zone>.md (module 24): one line per check. Returns the failed ids."""
+    name = f"test-report-{zone}.md"
+    if not (folder / name).is_file():
+        raise Fail(f"the {zone} tester reported {verdict} but {name} does not exist: write it first, then return the block")
+    found = check_sections(name, (folder / name).read_text(), roles.TEST_ZONE_SECTIONS)
+    body, failures = plain(found["Checks"]), plain(found["Failures"])
+    checks = ZONE_LINE.findall(body)
+    failed = list(dict.fromkeys(i.upper() for i, result, _ in checks if result.lower() == "fail"))
+    faults, expected = [], "fail" if verdict == "fail" else "pass"
+    if verdict_word(found["Verdict"]) != expected:
+        faults.append(f"{name}'s Verdict is not '{expected}', as the report says")
+    if not checks and not re.search(r"(?i)\b(none|not measured)\s*[—–:-]+\s*\w", body):
+        faults.append(f"{name} has no check: `- {'U1' if zone == 'ux' else 'S-TS-01'} — pass | fail | not checked — <how>`, "
+                      f"or `none — <why>`")
+    if verdict == "fail" and not failed:
+        faults.append(f"the {zone} tester reported fail but {name} fails no check")
+    if verdict == "done" and failed:
+        faults.append(f"the {zone} tester reported pass but {', '.join(failed)} failed")
+    unsaid = [i for i in failed if not re.search(rf"\b{re.escape(i)}\b", failures)]
+    if unsaid:
+        faults.append(f"{name}'s Failures does not say what fails in {', '.join(unsaid)}, and where")
+    on_page = measurements(folder, status) if zone == "ux" else {}
+    for i, result, rest in checks:
+        says = re.search(r"(?i)(?<!not )\bmeasured\b", rest)
+        if i[0] in "uU" and result.lower() == "pass" and says and i.upper() not in on_page:
+            faults.append(f"{i} says measured, but the page never answered for {i}: measure it, or say what you saw")
+    if zone == "ux" and "V" in "".join(i[0].upper() for i, _, _ in checks):
+        rows = task_values(folder)[1]
+        faults += values.page_faults(rows, {i.upper(): (r.lower(), rest) for i, r, rest in checks}, on_page)[0]
+    reject(faults, Fail)
+    return failed
+
+
+def check_test_part(folder: Path, n: str, reqs: list, status: str) -> list:
     """A junior tester's test-report-<n>.md: a result for each requirement of its part. Returns the failed ones."""
     path = folder / f"test-report-{n}.md"
     if not path.is_file():
-        raise Fail(f"the junior tester reported {status} but test-report-{n}.md does not exist")
+        raise Fail(f"the junior tester reported {status} but test-report-{n}.md does not exist: write it first, then "
+                   f"return the block")
     found = check_sections(f"test-report-{n}.md", path.read_text(), roles.TEST_PART_SECTIONS)
     expected = "fail" if status == "fail" else "pass"
     if verdict_word(found["Verdict"]) != expected:
@@ -607,16 +751,20 @@ def check_test_part(folder: Path, n: int, reqs: list, status: str) -> list:
 
 
 def check_juniors_stand(folder: Path, status: dict) -> None:
-    """A requirement a junior tester failed is never a pass in the senior tester's report."""
+    """What a junior tester failed is never a pass in the senior tester's report."""
     done = (status.get("tests") or {}).get("done", {})
-    failed = sorted({r for part in done.values() for r in part.get("failed") or []}, key=lambda r: int(r[1:]))
+    failed = [i for key, part in sorted(done.items()) for i in part.get("failed") or []]
     if not failed:
         return
-    results = requirement_results(dict(sections((folder / "test-report.md").read_text())).get("Requirements", ""))
-    passed = [r for r in failed if results.get(r) != "fail"]
-    if passed:
-        raise Strict(f"test-report.md does not fail {', '.join(passed)}, which a junior tester failed: the senior "
-                     f"reports a junior's failure as failed")
+    report = dict(sections((folder / "test-report.md").read_text()))
+    results = requirement_results(report.get("Requirements", ""))
+    named = plain(report.get("Failures", ""))
+    passed = [i for i in dict.fromkeys(failed)
+              if (results.get(i) != "fail" if re.fullmatch(r"R\d+", i) else not re.search(rf"\b{re.escape(i)}\b", named))]
+    if passed or verdict_word(report.get("Verdict", "")) != "fail":
+        raise Strict(f"test-report.md does not fail {', '.join(passed or failed)}, which a junior tester failed: the senior "
+                     f"reports a junior's failure as failed (a requirement by its result, anything else by its id under "
+                     f"Failures)")
 
 
 def parts_action(task: str, status: dict, folder: Path) -> str:
@@ -866,17 +1014,25 @@ def check_plan_values(folder: Path, status: dict) -> None:
     check_values(folder, "plan.md")
 
 
-def check_value_results(folder: Path, body: str, status: str) -> None:
-    """The tester's result for every row of the Values table."""
+def check_value_results(folder: Path, report: dict, status: str, measured: dict) -> None:
+    """The tester's result for every row of the Values table, and what the page answered for it (module 24)."""
     name, rows = task_values(folder)
     rows = [r for r in rows if values.flat(r[4]) != values.UNCHANGED]
-    given = values.results(plain(body))
+    given = values.results(plain(report.get("Values", "")))
+    contradicted, confirmed = values.page_faults(rows, given, measured)
+    unproved = [r for r in rows if r[0] not in confirmed]
+    silent = (page_address(folder) and not measured and any(values.page_agrees(r[4], r[4]) for r in rows)
+              and not any(re.search(r"(?i)\bnot measured\s*[—–:-]+\s*\w", p.read_text())
+                          for p in folder.glob("test-report*.md")))
     missing = [r[0] for r in rows if r[0] not in given]
     failed = [r[0] for r in rows if given.get(r[0], ("",))[0] == "fail"]
     every(lambda: reject([f"test-report.md's Values gives no result (`- V1 — pass | fail | not checked — …`) for "
                           f"{', '.join(missing)} of {name}"] if missing else [], Fail),
           lambda: reject([f"the tester reported pass but {', '.join(failed)} failed"] if failed and status == "done" else [], Fail),
-          lambda: reject([f"test-report.md: {fault}" for fault in values.proof_faults(rows, given, root())]))
+          lambda: reject(["brief.md names the page and no value was measured on it: measure the Values rows, or write "
+                          "`not measured — <why>` under In the browser"] if silent else [], Fail),
+          lambda: reject([f"test-report.md: {fault}" for fault in contradicted]
+                         + [f"test-report.md: {fault}" for fault in values.proof_faults(unproved, given, root())]))
 
 
 def values_note(folder: Path, role: str) -> str:
@@ -890,8 +1046,8 @@ def values_note(folder: Path, role: str) -> str:
                 f"Deviations as `no source: <element, property>`.\n")
     return (f"- `{folder / name}`'s **Values** table: under `## Values` one line for every row but the `unchanged` ones, "
             f"`- V1 — pass — `<file>:<line>` — `<the code there>` = <the value>`; `fail` with what the code says instead, "
-            f"`not checked` with why. Compare with the table only: never correct it or add to it. A pass means the code "
-            f"says so, not that the page was measured.\n")
+            f"`not checked` with why. Compare with the table only: never correct it or add to it. A row the page confirms "
+            f"needs no code: `- V1 — pass — measured`. One it contradicts fails, whatever the code says.\n")
 
 
 # ---------- the plan's critic and arbiter (module 19)
@@ -1736,7 +1892,8 @@ def role_notes(role: str, status: dict) -> str:
     """The part of a child's brief that only its role needs."""
     notes = role_notes_of(role, status)
     guide = styleguide()
-    if role in STYLE_ROLES and guide:
+    zoned = role == "tester" and status.get("task") and "style" in junior_testers(status, tasks_dir() / status["task"])
+    if role in STYLE_ROLES and guide and not zoned:  # its own tester checked it (module 24)
         use = {"planner": "plan by it; name the rules that shape the plan in its Context",
                "coder": "write by it; a rule you break on purpose is a deviation in changes.md, with its ID",
                "tester": "run its Check lines that are a stack.md command or read-only git (`git grep` too); "
@@ -1911,14 +2068,20 @@ def role_notes_of(role: str, status: dict) -> str:
                 f"- Never commit, stash or switch branches.\n")
     if role == "tester" and status.get("task") and tester_phase(status, tasks_dir() / status["task"]) == "senior":
         folder = tasks_dir() / status["task"]
-        juniors = sorted(folder.glob("test-report-*.md"))
+        juniors = [folder / f"test-report-{key}.md" for key in junior_testers(status, folder)]
+        parts = any(key not in roles.TEST_ZONES for key in junior_testers(status, folder))
+        measured = measurements(folder, status)
+        rows = {name: at for name, at in measured.items() if name[0] == "V"}  # a junior's own U ids mean nothing here
         return (f"\n## You are the senior tester\n\n"
-                f"- Junior testers proved each part's requirements: {', '.join(f'`{p}`' for p in juniors)}. Read them.\n"
+                f"- Junior testers tested their part or zone (ux: the page, style: the styleguide): "
+                f"{', '.join(f'`{p}`' for p in juniors)}. Read them; do not repeat their checks.\n"
+                + (f"- Measured on the page: {measure.said(rows)}.\n" if rows else "") +
                 f"- Run the project's commands from `{family_dir() / 'stack.md'}` once, for every part (read-only git "
-                f"too, never in a write mode). Prove the requirements no part cites and the scenarios that cross parts "
-                f"(integration.md's Left for the tester).\n"
+                f"too, never in a write mode). Prove the requirements no part cites and the scenarios that cross parts"
+                + (" (integration.md's Left for the tester)" if parts else "") + ".\n" +
                 f"- Write `test-report.md` from the template `{TEMPLATES / 'test-report.md'}`: every requirement of the "
-                f"plan gets a result. Take each junior's result with its proof; a requirement a junior failed stays "
+                f"plan gets a result. Take each junior's result with its proof. What a junior failed stays failed: a "
+                f"requirement by its result, anything else by its id (U1, V1, S-TS-01) under Failures, and the Verdict is "
                 f"`fail`.\n" + values_note(folder, role) +
                 f"- `status: done` means the Verdict is `pass`; report `status: fail` with the failures when anything "
                 f"fails.\n")
@@ -1938,7 +2101,8 @@ def role_notes_of(role: str, status: dict) -> str:
         return (f"\n## For the tester\n\n"
                 f"- Write `test-report.md` from the template `{TEMPLATES / 'test-report.md'}`: every requirement of the plan gets a result.\n"
                 f"- `status: done` means the Verdict is `pass`; report `status: fail` with the failures when anything fails.\n"
-                + (values_note(tasks_dir() / status["task"], role) if status.get("task") else "") +
+                + (values_note(tasks_dir() / status["task"], role) + page_note(tasks_dir() / status["task"])
+                   if status.get("task") else "") +
                 f"- Run only the commands in `{family_dir() / 'stack.md'}` and read-only git, never in a write mode (`--fix`, `--write`, `-u`).\n")
     if role != "planner":
         return ""
@@ -2200,8 +2364,10 @@ def cmd_brief(args) -> int:
 
 def retry_note(status: dict, role: str) -> str:
     streak = rejected_streak(status, role)
-    if not streak:
-        return ""
+    return rejected_note(streak) if streak else ""
+
+
+def rejected_note(streak: list) -> str:
     return (f"\n## Your last report was rejected\n\n{streak[-1].get('reason')}\n\nYour files from that run are still "
             f"in place. Fix what the rejection names, change nothing else, and return the report block again.\n")
 
@@ -2403,7 +2569,7 @@ def requirement_results(body: str) -> dict:
     return results
 
 
-def check_test_report(folder: Path, status: str) -> None:
+def check_test_report(folder: Path, status: str, task_status: dict) -> None:
     parts = check_sections("test-report.md", (folder / "test-report.md").read_text(), roles.TEST_SECTIONS)
     faults = []
     expected = "fail" if status == "fail" else "pass"
@@ -2423,7 +2589,8 @@ def check_test_report(folder: Path, status: str) -> None:
             faults.append(f"the tester reported pass but {', '.join(failed)} failed")
         if lists_a_failure(parts["Failures"]):
             faults.append("the tester reported pass but lists failures")
-    every(lambda: reject(faults, Fail), lambda: check_value_results(folder, parts.get("Values", ""), status))
+    every(lambda: reject(faults, Fail),
+          lambda: check_value_results(folder, parts, status, measurements(folder, task_status)))
 
 
 # A finding: "1. <where> — <severity> — …"; the location is free text (a range, no line, a path with spaces).
@@ -2686,7 +2853,7 @@ def check_content(folder: Path, role: str, status: str, top: Path, baseline) -> 
     if role == "coder" and status == "done":
         checks.append(lambda: check_changes(folder, top, baseline))
     if role == "tester" and status in ("done", "fail"):
-        checks.append(lambda: check_test_report(folder, status))
+        checks.append(lambda: check_test_report(folder, status, json.loads((folder / "status.json").read_text())))
     if role == "reviewer" and status in ("done", "changes"):
         checks.append(lambda: check_review(folder, status))
     every(*checks)

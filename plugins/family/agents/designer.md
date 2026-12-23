@@ -53,7 +53,7 @@ From the template the brief names, sections in its order: **Source** (every link
 
 If you learned a durable fact about this project's design (its Figma file, its naming of variables), add one line to your memory file.
 
-Do not write a report file. Return the report block from the brief, and nothing else: `status: done`, `blocked` (no browser, not signed in, link missing) or `needs-human` (a value, a state or a breakpoint no source shows); the session token; `files: design/design.md, design/tokens.json` (plus memory files if changed); a summary of at most 150 words.
+When your output file is written, return the report block from the brief as your answer (Mom saves it as `report.md`; you do not), and nothing else: `status: done`, `blocked` (no browser, not signed in, link missing) or `needs-human` (a value, a state or a breakpoint no source shows); the session token; `files: design/design.md, design/tokens.json` (plus memory files if changed); a summary of at most 150 words.
 
 ## Boundaries
 

@@ -95,7 +95,7 @@ The CLI behind Mom (`plugins/family/bin/family`) is deterministic and covered by
 | `family:planner` | reads the repository first (its rules, the styleguide, the design system, the content layer), then writes the plan: context, requirements, out of scope, what to reuse or create, options weighed, decision, steps, files, risks. Asks the human before any shared change | no |
 | `family:designer` | reads a Figma frame in Dev Mode through Claude in Chrome and writes the design and W3C DTCG tokens 1:1, mapped onto the project's own tokens | no |
 | `family:coder` | implements the plan in the project's own stack and style; never commits | **yes** |
-| `family:tester` | runs the project's lint, type-check, tests and build, proves every requirement and every visual value, and writes browser steps for you | no |
+| `family:tester` | runs the project's lint, type-check, tests and build, proves every requirement, measures every visual value on your running page, and writes down the steps only you can do | no |
 | `family:reviewer` | reviews the change fresh, without knowing why it was written: verified `file:line` findings and a verdict | no |
 | `family:improver` | reads the family's own failures and traces and proposes one change to the family | no |
 
@@ -121,7 +121,7 @@ Mom picks the mode from the task's signals and says why in one line. You can cha
 
 - **Write guard.** A hook keeps every child inside the paths its role may write. The coder writes project files; every other child writes only its own files in the task folder.
 - **Command guard.** Children run only the commands listed in `.family/stack.md` and read-only git. Anything that chains, redirects or substitutes is refused, and the checking roles may not add output or config flags. It is a guard, not a sandbox: those commands run the project's own code.
-- **Browser guard.** Only the designer may use the browser, only on figma.com, and only to read.
+- **Browser guard.** The designer may only read, on figma.com. The tester may open only pages of your machine (`http://localhost…`), where it reads, hovers, presses Tab and measures with one fixed script: no clicks, no typing, no other JavaScript. No other child uses the browser.
 - **Secret guard.** A child may read `.env`, but not pass a secret on: a file, a command, a browser address or a final answer that holds a value from the project's `.env*` files, or anything shaped like a common key, is refused. Children never write `.env*` files, and traces show `[secret]`. It stops accidents, not a value that was split or encoded, and it does not watch Mom, who runs in your own session.
 - **Spawn gate.** No `family:*` child starts without a valid, signed permission ID for this machine, and, for everyone but the owner, on an unmodified copy (a signed integrity manifest). The write guard and the CLI each check the license again with their own code, so no single edit switches it off.
 - **Whose copy it is.** Every start prints `licensed to <name> (<permission ID>, <scope>)`, and every task brief carries that line. Removing it, like any other license check, breaches section 4 of the [LICENSE](LICENSE).
@@ -231,7 +231,7 @@ From a clone of this repository; the last two are the owner's:
 
 ## Install
 
-You need Claude Code, `python3` (3.9 or newer), `git` and `ssh-keygen` (it checks the signatures). The designer also needs the Claude in Chrome extension, signed in to Figma.
+You need Claude Code, `python3` (3.9 or newer), `git` and `ssh-keygen` (it checks the signatures). The designer also needs the Claude in Chrome extension, signed in to Figma; the tester uses the extension to look at your page when you run it on localhost.
 
 ```bash
 claude plugin marketplace add MagisterUnivers/Multi-agent-Family
@@ -283,7 +283,7 @@ docs/modules/                       one spec per module
 | [docs/modules/](docs/modules/) | one spec per module: goal, decisions with their reasons, files, done-when, out of scope |
 | [Permission gate](docs/modules/00b-permission-gate.md) | how permission IDs, machine binding and the integrity manifest work |
 | [Mom](docs/modules/01-mom.md) · [Planner](docs/modules/02-planner.md) · [Coder](docs/modules/03-coder.md) · [Tester](docs/modules/04-tester.md) · [Reviewer](docs/modules/05-reviewer.md) · [Improver](docs/modules/05b-improver.md) · [Designer](docs/modules/06-designer.md) | the roles |
-| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) · [Models](docs/modules/13-models.md) · [Recovery](docs/modules/14-recovery.md) · [Planner context](docs/modules/15-planner-context.md) · [Acceptance](docs/modules/16-acceptance.md) · [Flow audit](docs/modules/17-flow-audit.md) · [Seniors](docs/modules/18-seniors.md) · [Critics](docs/modules/19-critics.md) · [Auto planner](docs/modules/20-auto-planner.md) · [Part worktrees](docs/modules/21-part-worktrees.md) · [Improver forgets](docs/modules/22-improver-forgets.md) · [Learn mode](docs/modules/23-learn-mode.md) · [Version check](docs/modules/28-version-check.md) · [Accountability](docs/modules/29-accountability.md) · [Secret guard](docs/modules/30-secret-guard.md) · [Values](docs/modules/31-values.md) | the features around them |
+| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) · [Models](docs/modules/13-models.md) · [Recovery](docs/modules/14-recovery.md) · [Planner context](docs/modules/15-planner-context.md) · [Acceptance](docs/modules/16-acceptance.md) · [Flow audit](docs/modules/17-flow-audit.md) · [Seniors](docs/modules/18-seniors.md) · [Critics](docs/modules/19-critics.md) · [Auto planner](docs/modules/20-auto-planner.md) · [Part worktrees](docs/modules/21-part-worktrees.md) · [Improver forgets](docs/modules/22-improver-forgets.md) · [Learn mode](docs/modules/23-learn-mode.md) · [Tester zones](docs/modules/24-tester-zones.md) · [Version check](docs/modules/28-version-check.md) · [Accountability](docs/modules/29-accountability.md) · [Secret guard](docs/modules/30-secret-guard.md) · [Values](docs/modules/31-values.md) | the features around them |
 | [Leak response](docs/runbooks/leak-response.md) | the owner's steps when a permission or a copy leaks |
 | [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | how to propose a change, how to report a vulnerability |
 
