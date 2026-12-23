@@ -2960,6 +2960,22 @@ class FamilyCliTest(SignedPluginCase):
         self.family("resume", task, ok=None)
         self.family("brief", task, "tester", self.token, "--part", "style")
         self.assertIn("accepted: tester part style pass", self.zone_report(task, folder, "style", self.CONFLICT))
+
+    def test_a_conflicts_quote_may_stand_anywhere_in_its_sentence(self):
+        # lines real testers wrote, refused once for what follows the quote (docs/incidents/MODULE-32.md)
+        for line in ('- S-TS-01 — conflict — plan: "Add the button to the header — files: `src/Header.tsx`" and Files table "`src/a.css` | edit" — x',
+                     '- S-TS-01 — conflict — plan: "Add the button to the header" (Files table: `src/a.css`) — the coder cannot fix it',
+                     '- S-TS-01 — conflict — plan: "Add the button to the header" with the Files table — x',
+                     '- S-TS-01 — conflict — the plan\'s step 1 says “Add the button to the header”, which the rule forbids'):
+            with self.subTest(line=line):
+                task, folder, _ = self.zoned(page="none")
+                self.family("brief", task, "tester", self.token, "--part", "style")
+                self.assertIn("accepted: tester part style pass", self.zone_report(task, folder, "style", line))
+
+    def test_a_juniors_conflict_reaches_the_human(self):
+        task, folder, _ = self.zoned(page="none")
+        self.family("brief", task, "tester", self.token, "--part", "style")
+        self.zone_report(task, folder, "style", self.CONFLICT)
         self.assertIn("A junior's `conflict` is no failure", self.family("brief", task, "tester", self.token))
         self.child(task, "tester")
         (folder / "test-report.md").write_text(test_report().replace(
@@ -3032,6 +3048,17 @@ class FamilyCliTest(SignedPluginCase):
                 last = json.loads((self.root / ".family/tasks" / task / "status.json").read_text())["history"][-1]
                 self.assertIn(last["summary"], ("ran `x`", "x"))
                 self.commit()
+
+    def test_a_line_may_sum_up_measurements_of_other_ids(self):
+        task, folder, _ = self.zoned(guide=False)
+        self.family("brief", task, "tester", self.token, "--part", "ux")
+        self.page_says(U1="0px", V1="24px")
+        self.page_says(U11="0px", V1="24px", width=375)
+        self.assertIn("the page never answered for U3", self.zone_report(
+            task, folder, "ux", "- U2 — pass — 0px at 1440 (measured as U1), 375 (U11)\n- U3 — pass — measured as U9", ok=False))
+        self.family("brief", task, "tester", self.token, "--part", "ux")
+        self.assertIn("accepted: tester part ux pass", self.zone_report(
+            task, folder, "ux", "- U2 — pass — 0px at 1440 (measured as U1), 375 (U11)"))
 
     def one_tester(self, values, browser="not needed", status="done"):
         """A small change with a page: its one tester's report."""

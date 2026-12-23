@@ -598,7 +598,8 @@ def zone_notes(folder: Path, zone: str) -> str:
                 f"- One line per rule that applies to the change, by its ID: `- S-TS-01 — pass — <how you know>`. A `fail` "
                 f"has its `file:line` under Failures. Only a rule of the guide fails, never your taste.\n{CONFLICT_RULE}- {form}\n")
     return (f"\n## Your zone: the page (UX)\n\n{page_note(folder)}"
-            f"- Then test what the change touches, one line each: `- U1 — pass — <what you did and saw>`. States the design "
+            f"- Then test what the change touches, one line each: `- U1 — pass — <what you did and saw>`, by the id you measured it "
+            f"with; a line that sums up several names them all. States the design "
             f"or the brief names (hover, focus, empty, error); every link, button and field reached by Tab, in the order of "
             f"the page, with a visible focus (`focused`); text contrast (`contrast`: 4.5 or more, 3 for text of 24px, or "
             f"bold of 19px, and up), on hover too; no sideways scroll at 375, 768 and 1440 (`[\"body\", \"overflow\"]` is "
@@ -701,7 +702,8 @@ def report_test_part(folder: Path, status: dict, task: str, token: str, part: st
 
 ZONE_LINE = re.compile(r"^\s*[-*]\s*\**([UV]\d+|S-[A-Z]+-\d+)\**\s+[—–-]+\s+[*_`]*(pass|fail|not checked|conflict)[*_`]*\b(.*)$",
                        re.MULTILINE | re.IGNORECASE)
-PLAN_WORDS = re.compile(r"""\bplan(?:\.md)?\s*:\s*["\u201c\u00ab](.+?)["\u201d\u00bb](?=\s*(?:[—–.,;)-]|$))""", re.I)
+PLAN_WORDS = (re.compile(r"""["\u201c\u00ab](.+?)["\u201d\u00bb]"""),  # any quoted words of the line, whatever follows them
+              re.compile(r"""\bplan(?:\.md)?\s*:\s*["\u201c\u00ab](.+?)["\u201d\u00bb](?=\s*(?:[—–.,;)-]|$))""", re.I))  # with quotes inside
 
 
 def rule_conflicts(folder: Path, body: str) -> tuple:
@@ -712,7 +714,7 @@ def rule_conflicts(folder: Path, body: str) -> tuple:
     decided = brief_decisions(folder)
     faults = []
     for i, rest in found.items():
-        asked = any(len(values.flat(w)) >= 12 and values.stands(w, plan) for w in PLAN_WORDS.findall(rest))
+        asked = any(len(values.flat(w)) >= 12 and values.stands(w, plan) for form in PLAN_WORDS for w in form.findall(rest))
         if not i.startswith("S-"):
             faults.append(f"{i} is a conflict, but only a rule of the styleguide can be one: pass, fail or not checked")
         elif not asked and not set(re.findall(r"\bD\d+\b", rest)) & decided:
@@ -756,8 +758,11 @@ def check_test_zone(folder: Path, status: dict, zone: str, verdict: str) -> list
     on_page = measurements(folder, status) if zone == "ux" else {}
     for i, result, rest in checks:
         says = re.search(r"(?i)(?<!not )\bmeasured\b", rest)
-        if i[0] in "uU" and result.lower() == "pass" and says and i.upper() not in on_page:
-            faults.append(f"{i} says measured, but the page never answered for {i}: measure it, or say what you saw")
+        # one line may sum up several measurements: `U2 — pass — 0px at 1440 (measured as U1), 375 (U11)`
+        named = {i.upper(), *(u.upper() for u in re.findall(r"\b[UV]\d+\b", rest, re.I))}
+        if i[0] in "uU" and result.lower() == "pass" and says and not named & set(on_page):
+            faults.append(f"{i} says measured, but the page never answered for {i}: measure it, name the id you measured it "
+                          f"by, or say what you saw")
     if zone == "ux" and "V" in "".join(i[0].upper() for i, _, _ in checks):
         rows = task_values(folder)[1]
         faults += values.page_faults(rows, {i.upper(): (r.lower(), rest) for i, r, rest in checks}, on_page)[0]
@@ -1915,7 +1920,7 @@ def command_rules() -> str:
     """How the write guard's command check works, for every child with Bash, in every phase: what it refuses and
     what to use instead. Its git verbs come from roles.GIT_READ, so the brief and the guard cannot disagree."""
     return (f"\n## Commands\n\n"
-            f"- One plain command per call. No `cd` (you already run in the project), no `&&`, `;`, `|`, `>`, `2>&1`, "
+            f"- One plain command per call. No `cd` and no `git -C` (you already run in the project), no `&&`, `;`, `|`, `>`, `2>&1`, "
             f"`$(…)`, backticks or `echo $?`: the guard refuses the whole call. Read the exit status from the tool "
             f"result.\n"
             f"- Read files with Read, find them with Glob, search text with Grep. Some apps have no Glob and no Grep: then "
