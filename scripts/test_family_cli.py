@@ -420,7 +420,7 @@ class FamilyCliTest(SignedPluginCase):
         task = self.task("planner", "coder")
         self.assertIn("ask the human", self.step(task, "planner", status="blocked"))
         out = self.family("resume", task)
-        self.assertIn("next: planner", out)
+        self.assertIn("next: the same planner goes on", out)
         self.assertEqual(self.status(task)["state"], "running")
 
     # fix loops
@@ -590,7 +590,7 @@ class FamilyCliTest(SignedPluginCase):
         out = self.family("report", task, "planner", self.token)
         self.assertIn("next: ask the human. The planner has questions", out)
         self.assertIn("## Decisions (- D1 (Q1)", out)
-        self.assertIn("next: planner", self.family("resume", task))
+        self.assertIn("next: the same planner goes on", self.family("resume", task))
         self.assertIn("# Family brief: planner", self.family("brief", task, "planner", self.token))
 
     # module 15: the planner's context
@@ -1680,7 +1680,7 @@ class FamilyCliTest(SignedPluginCase):
         task, folder, _ = self.planned()
         out = self.judge(task, "critic", self.BLOCKING + "\n" + self.MINOR)
         self.assertIn("accepted: critic done (2 comment(s))", out)
-        self.assertIn("next: planner on sonnet (it answers the critic: plan-review.md)", out)
+        self.assertIn("next: the same planner goes on (it answers the critic: plan-review.md)", out)
         brief = self.family("brief", task, "planner", self.token)
         self.assertIn("Answer the plan's critic", brief)
         self.assertIn(str(folder / "plan-review.md"), brief)
@@ -1708,7 +1708,7 @@ class FamilyCliTest(SignedPluginCase):
         self.assertIn("rules on no C1", self.judge(task, "arbiter", "- none", ok=False))
         out = self.judge(task, "arbiter", "- C1 — uphold — AC1 asks for the brand red; the tokens have it")
         self.assertIn("accepted: arbiter done (upheld C1)", out)
-        self.assertIn("next: planner on sonnet (it fixes what the arbiter upheld", out)
+        self.assertIn("next: the same planner goes on (it fixes what the arbiter upheld", out)
         self.assertIn("Fix what the arbiter upheld", self.family("brief", task, "planner", self.token))
         answers = "- C1 — disputed — the ticket names this exact hex\n- C2 — accepted — added"
         self.assertIn("does not say how the plan now meets C1", self.answer(task, folder, answers, ok=False))
@@ -3255,6 +3255,315 @@ class FamilyCliTest(SignedPluginCase):
         self.judge(task, "critic", "- none")
         self.assertEqual([d for _, r, d in self.audit_notes() if r == "planner"], [])
 
+
+    # the human's change, old failures, the child that goes on (module 34)
+    def replan(self, task, cites, critic="- none"):
+        """The planner takes a change into the plan, then the critic when one is due."""
+        folder = self.root / ".family/tasks" / task
+        brief = self.family("brief", task, "planner", self.token, "--again")
+        plan = folder / "plan.md"
+        plan.write_text(re.sub(r"- R1 \(AC1\) .*login button", f"- R1 (AC1) As {cites} says: a login button", plan.read_text()))
+        self.child(task, "planner", output=False)
+        out = self.family("report", task, "planner", self.token)
+        return brief, (self.judge(task, "critic", critic) if "next: critic" in out else out)
+
+    def test_a_change_before_the_code_goes_through_the_plan_and_its_critic(self):
+        task = self.task("planner", "coder", "tester")
+        folder = self.root / ".family/tasks" / task
+        self.assertIn("No child has worked", self.family("change", task, "two guests", ok=False))
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        self.family("report", task, "planner", self.token)
+        self.judge(task, "critic", "- C1 — minor — Risks could say more — Risks")
+        (folder / "plan-answers.md").write_text("# A\n\n## Answers\n- C1 — accepted — done\n\n## Upheld\n- none\n")
+        self.step(task, "planner", output=False)
+        out = self.family("change", task, "two guests,  not one")
+        self.assertIn("D1 is in brief.md.", out)
+        self.assertIn("next: the same planner goes on (it takes the human's change D1 into the plan)", out)
+        self.assertIn("- D1 (changed by the human): two guests, not one", (folder / "brief.md").read_text())
+        self.assertFalse((folder / "plan-answers.md").exists())  # the old C1 answers no new comment
+        self.family("brief", task, "planner", self.token, "--again")
+        self.child(task, "planner", output=False)
+        self.assertIn("plan.md does not cite D1", self.family("report", task, "planner", self.token, ok=False))
+        plan = folder / "plan.md"
+        plan.write_text(plan.read_text().replace("A login button shows", "D1: two login buttons show"))
+        self.assertIn("next: critic", self.family("report", task, "planner", self.token))
+        critic = self.family("brief", task, "critic", self.token)
+        self.assertIn("**Read only the change.**", critic)
+        self.assertIn("before-d1/plan.md", critic)
+        self.assertIn("wait for a go", self.judge(task, "critic", "- none"))
+        self.assertEqual(self.status(task)["round"], 0)
+
+    def test_a_second_change_before_the_critic_is_done_keeps_the_first(self):
+        task = self.task("planner", "coder", "tester")
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        self.assertIn("The planner ends its step first", self.family("change", task, "two guests"))
+        self.assertIn("nothing to send again", self.family("brief", task, "planner", self.token, "--again", ok=False))
+        self.assertIn("into the plan", self.family("report", task, "planner", self.token))
+        self.family("change", task, "homes, not stays")
+        self.assertEqual(self.status(task)["plan_review"]["changes"], ["D1", "D2"])
+        brief, _ = self.replan(task, "D1, D2", critic="- C1 — minor — x — Risks")
+        self.assertIn("- D1: two guests\n- D2: homes, not stays", brief)
+        self.assertNotIn("**Read only the change.**", self.family("brief", task, "planner", self.token))
+        self.assertTrue(self.status(task)["plan_review"]["whole"])  # nobody had reviewed the plan before the change
+
+    def test_a_change_after_the_code_waits_for_the_check_and_is_no_failed_round(self):
+        task = self.task("planner", "coder", "tester", "reviewer")
+        self.step(task, "planner")
+        self.family("resume", task)
+        self.step(task, "coder")
+        self.family("brief", task, "tester", self.token)
+        out = self.family("change", task, "homes, not stays")
+        self.assertIn("The tester ends its step first", out)
+        self.assertIn("next: tester", out)
+        self.assertIn("## Not built yet", self.family("brief", task, "tester", self.token))
+        self.child(task, "tester")
+        self.assertIn("next: the same planner goes on", self.family("report", task, "tester", self.token))
+        brief, out = self.replan(task, "D1")
+        self.assertIn("already built by this plan", brief)
+        self.assertIn("next: coder on haiku", out)  # neither a critic nor a dearer model
+        status = self.status(task)
+        self.assertEqual((status["round"], status["round_limit"], status["state"]), (1, 3, "running"))
+        self.assertIn("## Changed by the human\n\n- D1: homes", self.family("brief", task, "coder", self.token))
+        self.child(task, "coder")
+        self.assertIn("next: tester", self.family("report", task, "coder", self.token))
+        self.assertIn("Prove it like a requirement", self.family("brief", task, "tester", self.token))
+        self.child(task, "tester")
+        self.assertIn("next: reviewer", self.family("report", task, "tester", self.token))
+        self.step(task, "reviewer")
+        self.assertIn("is finished", self.family("change", task, "one more", ok=False))
+
+    def test_a_change_and_a_failure_are_one_round(self):
+        for route, late in ((("planner", "coder", "tester"), False), (("coder", "tester"), True)):
+            with self.subTest(route=route):
+                self.commit()
+                task = self.task(*route)
+                if "planner" in route:
+                    self.step(task, "planner")
+                    self.family("resume", task)
+                self.step(task, "coder")
+                if late:  # the failure is reported, the coder has not begun
+                    self.step(task, "tester", status="fail")
+                    out = self.family("change", task, "homes")
+                else:
+                    self.family("brief", task, "tester", self.token)
+                    self.family("change", task, "homes")
+                    self.child(task, "tester", status="fail")
+                    self.assertIn("same planner", self.family("report", task, "tester", self.token))
+                    out = self.replan(task, "D1")[1]
+                self.assertIn("next: coder on", out)
+                self.assertEqual((self.status(task)["round"], self.status(task)["round_limit"]), (1, 3))
+                brief = self.family("brief", task, "coder", self.token)
+                self.assertIn("test-report.md`", brief)
+                self.assertIn("- D1: homes", brief)
+
+    def test_a_change_during_the_last_child_still_reaches_the_coder(self):
+        task = self.task("coder")
+        self.family("brief", task, "coder", self.token)
+        self.family("change", task, "homes")
+        self.child(task, "coder")
+        self.assertIn("next: coder on", self.family("report", task, "coder", self.token))
+        self.assertIn("next: finished", self.step(task, "coder"))
+
+    def test_a_change_before_the_coder_of_a_route_without_a_plan_is_in_its_brief(self):
+        task = self.task("tester", "coder", "tester")
+        self.family("brief", task, "tester", self.token)
+        self.family("change", task, "homes")
+        self.assertIn("## Not built yet", self.family("brief", task, "tester", self.token))
+        self.child(task, "tester", status="fail")
+        self.assertIn("next: coder", self.family("report", task, "tester", self.token))
+        brief = self.family("brief", task, "coder", self.token)
+        self.assertIn("names and what the human changed, and nothing else", brief)
+        self.assertIn("## Changed by the human\n\n- D1: homes", brief)
+        only = self.task("tester", title="Only a check")
+        self.family("brief", only, "tester", self.token)
+        self.assertIn("plans or builds: a change is a new task", self.family("change", only, "homes", ok=False))
+
+    def test_a_change_may_need_the_token_the_plan_ruled_out(self):
+        task, folder, _ = self.token_free_task()
+        self.judge(task, "critic", "- none")
+        self.family("resume", task)
+        self.family("brief", task, "coder", self.token)
+        self.family("change", task, "add a token --accent")
+        self.child(task, "coder")
+        self.assertIn("same planner goes on", self.family("report", task, "coder", self.token))
+        plan = folder / "plan.md"
+        plan.write_text(plan.read_text().replace("edit, no token change: a class for the button", "edit: a token").replace(
+            "| a button |", "| an accent | `src/tokens.css` | extend | yes | D1 |\n| a button |"))
+        self.replan(task, "D1")
+        self.family("brief", task, "coder", self.token)
+        self.child(task, "coder")
+        css = self.root / "src/tokens.css"
+        css.write_text(css.read_text().replace("--brand: red;", "--brand: red; --accent: blue;"))
+        (folder / "changes.md").write_text(CHANGES.replace("`src/Header.tsx`", "`src/Header.tsx`, `src/tokens.css`"))
+        self.assertIn("accepted: coder done", self.family("report", task, "coder", self.token))
+
+    def test_a_change_ends_a_streak_of_rejections(self):
+        task = self.task("planner", "coder", "tester")
+        folder = self.root / ".family/tasks" / task
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        self.family("report", task, "planner", self.token)
+        self.judge(task, "critic", "- C1 — minor — Risks could say more — Risks")
+        self.family("brief", task, "planner", self.token, "--again")
+        self.child(task, "planner", output=False)
+        self.family("report", task, "planner", self.token, ok=False)  # no plan-answers.md
+        self.assertIn("same planner goes on (it takes the human's change D1", self.family("change", task, "homes"))
+        self.assertIn("- D1: homes", self.replan(task, "D1")[0])
+        self.assertIn("before-d1", str(sorted(p.name for p in folder.iterdir())))
+
+    def test_a_rejected_planner_keeps_an_open_change_open(self):
+        task = self.task("planner", "coder", "tester")
+        self.family("brief", task, "planner", self.token)
+        self.family("change", task, "homes")
+        for _ in range(2):
+            self.child(task, "planner")
+            (self.root / ".family/tasks" / task / "plan.md").write_text(PLAN.replace("## Risks", "## Dangers"))
+            self.family("report", task, "planner", self.token, ok=False)
+        self.family("resume", task)
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        self.assertIn("human's change D1 into the plan", self.family("report", task, "planner", self.token))
+
+    def test_the_questions_that_wait_get_the_next_number(self):
+        task = self.task("planner", "coder")
+        self.family("brief", task, "planner", self.token)
+        (self.root / ".family/tasks" / task / "planner").mkdir(exist_ok=True)
+        (self.root / ".family/tasks" / task / "planner/questions.md").write_text(QUESTIONS)
+        self.child(task, "planner", status="needs-human", output=False, files="planner/questions.md")
+        self.assertIn("- D1 (Q1)", self.family("report", task, "planner", self.token))
+        self.assertIn("- D2 (Q1)", self.family("change", task, "homes"))
+
+    def test_the_juniors_hear_of_a_change_that_is_not_built(self):
+        task, folder, out = self.zoned()
+        self.assertIn("style", out)
+        self.family("change", task, "homes")
+        self.assertIn("## Not built yet\n\n- D1: homes", self.family("brief", task, "tester", self.token, "--part", "style"))
+
+    def test_a_merged_part_costs_no_dearer_model(self):
+        task, folder = self.split()
+        for n in (1, 2):
+            self.family("brief", task, "coder", self.token, "--part", str(n))
+        self.part(task, folder, 1, ["a.ts", "b.ts"], self.worktree(task, 1))
+        self.part(task, folder, 2, ["c.ts", "d.ts", "e.ts"], self.worktree(task, 2))
+        report = folder / "coder/report-1.md"
+        right = report.read_text()
+        report.write_text(right.replace(self.token, "wrong"))
+        self.family("report", task, "coder", self.token, "--part", "1", ok=False)
+        self.family("resume", task)
+        self.family("brief", task, "coder", self.token, "--part", "1")
+        report.write_text(right)
+        self.family("report", task, "coder", self.token, "--part", "1")
+        self.assertIn("coder on sonnet (the senior coder: it joins", self.family("report", task, "coder", self.token, "--part", "2"))
+
+    def test_old_failures_of_a_coder_that_asked_first_are_told(self):
+        task = self.task("coder", "tester")
+        self.family("brief", task, "coder", self.token)
+        self.child(task, "coder", status="needs-human")
+        self.family("report", task, "coder", self.token)
+        self.family("resume", task)
+        self.family("brief", task, "coder", self.token, "--again")
+        self.child(task, "coder")
+        (self.root / ".family/tasks" / task / "changes.md").write_text(CHANGES + "\n## Old failures\n- `pnpm test` — `src/a.test.ts` — red\n")
+        self.assertIn("this failed before the task", self.family("report", task, "coder", self.token))
+
+    def test_a_change_answers_a_coder_that_asked(self):
+        task = self.task("coder", "tester")
+        self.family("brief", task, "coder", self.token)
+        self.child(task, "coder", status="needs-human")
+        self.family("report", task, "coder", self.token)
+        self.family("change", task, "homes")
+        self.assertIn("next: the same coder goes on", self.family("resume", task))
+        brief = self.family("brief", task, "coder", self.token, "--again")
+        self.assertIn("## The human answered", brief)
+        self.assertIn("- D1: homes", brief)
+        self.child(task, "coder")
+        self.assertIn("next: tester", self.family("report", task, "coder", self.token))
+        self.assertNotIn("## Not built yet", self.family("brief", task, "tester", self.token))
+
+    def test_two_changes_after_the_code_are_one_round(self):
+        task = self.task("planner", "coder", "tester")
+        self.step(task, "planner")
+        self.family("resume", task)
+        self.step(task, "coder")
+        self.family("brief", task, "tester", self.token)
+        self.family("change", task, "homes")
+        self.child(task, "tester")
+        self.family("report", task, "tester", self.token)
+        self.family("brief", task, "planner", self.token, "--again")
+        self.assertIn("The planner ends its step first", self.family("change", task, "two guests"))
+        self.child(task, "planner", output=False)
+        plan = self.root / ".family/tasks" / task / "plan.md"
+        plan.write_text(plan.read_text().replace("- R1 (AC1) A login button", "- R1 (AC1) As D1 says: a login button"))
+        self.assertIn("same planner goes on", self.family("report", task, "planner", self.token))
+        self.assertIn("next: coder on haiku", self.replan(task, "D1, D2")[1])
+        self.assertEqual((self.status(task)["round"], self.status(task)["round_limit"]), (1, 3))
+
+    def test_a_change_while_a_big_plan_is_joined_still_reaches_the_coder(self):
+        self.commit()
+        task = self.task("coder")
+        folder = self.root / ".family/tasks" / task
+        (folder / "plan.md").write_text(self.big_plan())
+        self.family("brief", task, "coder", self.token)
+        self.senior(task, folder)
+        self.build_in_parallel(task, folder)
+        self.family("change", task, "homes")
+        self.assertIn("next: coder on", self.integrate(task, folder))
+        self.assertEqual(self.status(task)["state"], "running")
+
+    def test_what_failed_before_the_task_blocks_no_pass(self):
+        task = self.task("coder", "tester", "reviewer")
+        folder = self.root / ".family/tasks" / task
+        self.assertIn("**Before your first change**", self.family("brief", task, "coder", self.token))
+        self.child(task, "coder")
+        (folder / "changes.md").write_text(CHANGES + "\n## Old failures\n- `pnpm test` — `src/phone.test.ts` — wants brackets\n- none\n")
+        out = self.family("report", task, "coder", self.token)
+        self.assertIn("tell the human, this failed before the task and nobody touches it: `pnpm test` — `src/phone.test.ts` — wants brackets. ", out)
+        self.assertIn(f'family change {task} "<their words>"', out)
+        brief = self.family("brief", task, "tester", self.token)
+        self.assertIn("## Failed before the task\n\n- `pnpm test`", brief)
+        self.child(task, "tester")
+        (folder / "test-report.md").write_text(test_report(commands="| `pnpm test` | 1 | 11 passed, 1 failed before the task |"))
+        self.assertIn("next: reviewer", self.family("report", task, "tester", self.token))
+        self.assertIn("They are no findings", self.family("brief", task, "reviewer", self.token))
+
+    def test_the_senior_coder_finds_what_failed_before_a_big_plan(self):
+        task, folder = self.split_task()
+        self.assertIn("list it in `split.md` under `## Old failures`", self.family("brief", task, "coder", self.token))
+        out = self.senior(task, folder, parts=self.PARTS + "\n## Old failures\n- `pnpm test` — `src/phone.test.ts` — wants brackets\n")
+        self.assertIn("tell the human, this failed before the task", out)
+        self.assertNotIn("Before your first change", self.family("brief", task, "coder", self.token, "--part", "1"))
+
+    def test_nothing_red_before_the_task_is_nothing_to_tell(self):
+        for lines in ("- none", "none — `pnpm test` passes", "- `<command>` — `<file>` — <what>"):
+            self.commit()
+            task = self.task("coder", "tester")
+            self.family("brief", task, "coder", self.token)
+            self.child(task, "coder")
+            (self.root / ".family/tasks" / task / "changes.md").write_text(CHANGES + f"\n## Old failures\n{lines}\n")
+            self.assertNotIn("tell the human", self.family("report", task, "coder", self.token))
+        self.commit()
+        task = self.task("tester", "coder", "tester")
+        self.step(task, "tester", status="fail")
+        self.assertNotIn("Before your first change", self.family("brief", task, "coder", self.token))  # the red check is the task
+
+    def test_a_corrected_rejection_costs_no_dearer_model(self):
+        task = self.task("planner", "coder", "tester")
+        folder = self.root / ".family/tasks" / task
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        (folder / "plan.md").write_text(PLAN.replace("## Risks", "## Dangers"))
+        self.assertIn("a new planner on opus", self.family("report", task, "planner", self.token, ok=False))
+        again = self.family("brief", task, "planner", self.token, "--again")
+        self.assertIn("not what you corrected", again)
+        (folder / "planner/questions.md").write_text(QUESTIONS)
+        self.child(task, "planner", status="needs-human", output=False, files="planner/questions.md")
+        self.family("report", task, "planner", self.token)
+        self.assertIn("a new planner on sonnet", self.family("resume", task))
+        again = self.family("brief", task, "planner", self.token, "--again")
+        self.assertIn("## The human answered", again)
+        self.assertNotIn("## Read first", again)
 
 
 if __name__ == "__main__":
