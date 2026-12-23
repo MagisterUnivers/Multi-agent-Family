@@ -31,6 +31,10 @@ The owner's review of the first draft is in the "Why" column.
 | D11 | Map inputs for the other children: the designer gets `design-system.md` (it maps Figma tokens onto the project's), the coder gets `design-system.md` and `content.md` | the coder should not come back with "I do not know this token": one map read is cheaper than a lost round |
 | D12 | **A token stylesheet edited without touching a token needs no decision.** The plan says `edit, no token change: <what>` in the file's Files row. `family` keeps a hash of every token the file declares (custom properties, Sass and Less variables, imports, each with its block and value) from before the first coder, and rejects the coder's or the senior's report, Strict, when it differs | the first real run asked the human about a stylesheet of one design that only gained class rules. The CLI checks the promise, so D7 keeps its force |
 
+### What a trial changed
+
+A path in a map is looked for the way people write it: a file may follow its folder on the same line, and an import of a package in `package.json` (`next/font/local`) is no path. Only the template's own `<…>` words are placeholders, so a `<main>` tag may stand in a map. All faults of the maps come in one rejection.
+
 ## Files this module adds or changes
 
 - `plugins/family/agents/planner.md`: the Context step, the maps, the Reuse table, questions to the human.

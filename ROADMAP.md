@@ -77,6 +77,7 @@ Mom creates these files in the target project from the templates in `plugins/fam
 | 30 ✓ | **Secret guard** | a child may read a secret, never pass it on: values from `.env*` and common key shapes are refused in files, commands, addresses and final answers, and cleaned out of traces | [30-secret-guard](docs/modules/30-secret-guard.md) |
 | 31 ✓ | **Values** | every visual value has a quoted source before the code and a result with proof after it; a value no source has is a question | [31-values](docs/modules/31-values.md) |
 | 32 ✓ | **Steady tester** | the guard reads quotes, the CLI reads an answer in a code block and a shortened quote, a rule the plan breaks is a conflict for the human, tests that did not run are no pass | [32-steady-tester](docs/modules/32-steady-tester.md) |
+| 33 ✓ | **Clear rules** | a right report is not refused for its form, a rejected one goes back to the child that wrote it, the human's word settles a failure at once, Figma links are remembered | [33-clear-rules](docs/modules/33-clear-rules.md) |
 
 **v0 (2026-12-14):** every module is built and unit-tested; the live checks run on real tasks ([the list](docs/modules/08-release.md#live-checks-on-real-data)).
 

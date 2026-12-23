@@ -12,12 +12,14 @@
 ## Values
 <!-- Every visual value the coder needs (sizes, spacing, alignment, colours, type), one row each. No `|` inside a
      cell. At: the width, several with commas, or all.
-     Every element says its `space above` and `space below` (`none` when there is none), or `spacing | all | unchanged`.
+     Every element says its `space above` and `space below` (`none` when there is none), or one row for both,
+     `spacing | all | none` or `spacing | all | unchanged`; one that must not be there says only `presence | all | none`.
      Source, the first that has the value: the brief (AC1: "<its words>", brief: "<its words>"), Figma (figma <node-id>:
-     "<the Inspect text>"), the code today (`<path>:<line>`), the human's decision (D1), a row with the same value (V1).
+     "<the Inspect text>"; for a `none`, what you saw there), the code today (`<path>:<line>`), the human's decision (D1), a row with the same value (V1).
      The code today proves only what stays as it is: the space next to a new element, or to a new neighbour, is not there yet.
      The quote names what the value belongs to ("Heading 40px", never "40px"), with the value as you write it: no
-     conversion. The style table leaves something out: that is not "unchanged", read the next source. Two sources differ:
+     conversion, and CSS as it stands (`align-items: center`). Words left out of a quote are marked with …. Two sources
+     for one value go in one cell with `; ` between them. The style table leaves something out: that is not "unchanged", read the next source. Two sources differ:
      the first wins, and the source cell ends with
      `; conflict: figma <node-id>: "<the other value>"`. No source has it: report needs-human and ask, never guess. -->
 | # | Element | Property | At | Value | Source |

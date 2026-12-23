@@ -108,7 +108,10 @@ class PageTest(unittest.TestCase):
 
     def faults(self, line, measured, at="all"):
         rows = [["V1", "heading", "space below", at, "24px", "D1"]]
-        return values.page_faults(rows, values.results(line), {"V1": {w: {"value": v} for w, v in measured.items()}} if measured else {})
+        given = values.results(line)
+        wrong, confirmed, claimed = values.page_faults(rows, given, {"V1": {w: {"value": v} for w, v in measured.items()}} if measured else {})
+        # `measured` that the page did not confirm is refused with the rows without proof (module 33)
+        return wrong + (values.proof_faults(rows, given, Path("/nowhere"), claimed) if claimed else []), confirmed
 
     def test_the_page_has_the_last_word(self):
         self.assertIn("the page has 16px at 1440 and the table says 24px",
@@ -117,12 +120,12 @@ class PageTest(unittest.TestCase):
         self.assertEqual(self.faults("- V1 — pass — measured", {1440: "24px"}), ([], {"V1"}))
 
     def test_measured_needs_a_measurement(self):
-        self.assertIn("no measurement of it", self.faults("- V1 — pass — measured 24px at 1440", {})[0][0])
+        self.assertIn("This is missing for V1", self.faults("- V1 — pass — measured 24px at 1440", {})[0][0])
         self.assertEqual(self.faults("- V1 — pass — not measured, `a.css:2` says 24px", {})[0], [])
 
     def test_every_width_of_the_row_counts(self):
         self.assertEqual(self.faults("- V1 — pass — measured", {375: "24px", 1440: "24px"}, "375, 1440px"), ([], {"V1"}))
-        self.assertIn("no measurement of it at 375, 1440", self.faults("- V1 — pass — measured", {1440: "24px"}, "375, 1440")[0][0])
+        self.assertIn("at every width the row names", self.faults("- V1 — pass — measured", {1440: "24px"}, "375, 1440")[0][0])
         self.assertEqual(self.faults("- V1 — pass — x", {768: "8px"}, "375"), ([], set()))  # another width says nothing
 
 

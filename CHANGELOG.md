@@ -4,6 +4,14 @@
 
 ## Unreleased
 
+- **Clear rules** (module 33). A right report passes the first time, and a rejection costs a correction instead of a new run.
+  - The planner's maps and the designer's Values table are no longer rejected for how a right row is written, and the planner hears every fault of its maps at once. A row may cite several sources, a decision with its words, or say in words what the CSS says. Two sources with different numbers still need `; conflict: …` ([MODULE-15](docs/incidents/MODULE-15.md), [MODULE-31](docs/incidents/MODULE-31.md)).
+  - The page and the Values table are compared by meaning: `rgb(17, 136, 204)` is `#1188CC`, `align-self: stretch` is `stretch`. A distance with a border or a padding in it is no contradiction any more; it has to be proved by the property itself or by the code. One cause is one fault ([MODULE-24](docs/incidents/MODULE-24.md)).
+  - The first rejection goes back to the same child, which still knows what it read: `family brief … --again`. A new child on a stronger model takes over the second time.
+  - A failure you do not want fixed can be accepted right after the report: `family resume <task> --accept "<why>"`. It used to take two more fix rounds.
+  - A check that misfires can be waived when rejections alternate between checks, too.
+  - The family keeps the Figma links you gave in `.family/figma-links.md`. The designer does not ask for them twice and finds out by itself which frame is the desktop and which the phone.
+  - A conflict may quote three words of the plan, however short ([MODULE-32](docs/incidents/MODULE-32.md)), and one you decided is no finding for the reviewer.
 - **Steady tester** (module 32). The family no longer refuses its tester's right work.
   - The command guard reads quotes in git commands: `git grep -E "a|b"` runs ([MODULE-32](docs/incidents/MODULE-32.md)). It also refuses every spelling of the git options that start another program, such as `-nO` and `--open`.
   - A final answer wrapped in a code block is read, and a quote shortened with `…` is proof when its pieces stand in the file.

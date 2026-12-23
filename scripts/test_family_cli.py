@@ -768,6 +768,46 @@ class FamilyCliTest(SignedPluginCase):
         self.write_maps(Tokens="`src/tokens.css`: `color.brand.500`, `theme.extend.colors`, imported as `@/styles`")
         self.assertIn("design-system.md`: current", self.family("brief", self.task("planner"), "planner", self.token))
 
+    def test_a_map_may_name_a_folder_once_a_package_and_a_tag(self):
+        for name in ("Section.tsx", "Cta.tsx"):
+            (self.root / "src/ui").mkdir(parents=True, exist_ok=True)
+            (self.root / "src/ui" / name).write_text("")
+        (self.root / "package.json").write_text(json.dumps({"dependencies": {"next": "16"}}))
+        parts = {"Shared components": "`src/ui/`: `Section.tsx`, `Cta.tsx` (links)", "Icons and fonts": "`next/font/local`"}
+        task = self.task("planner")
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        self.write_maps(**parts)
+        content = self.root / ".family/project/content.md"
+        content.write_text(map_text("content.md", Composition="none. The page renders its sections in `<main>`."))
+        self.assertIn("accepted: planner done", self.family("report", task, "planner", self.token))
+        self.assertIn("design-system.md`: current", self.family("brief", self.task("planner"), "planner", self.token))
+
+    def test_every_fault_of_the_maps_comes_at_once(self):
+        (self.root / "src/ui").mkdir(parents=True)
+        (self.root / "src/ui/Cta.tsx").write_text("")
+        task = self.task("planner")
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        # a folder counts on its own line only; a package the project does not have is no package
+        self.write_maps(**{"Shared components": "`src/ui/`: `Gone.tsx`\n- `Cta.tsx`", "Icons and fonts": "`next/font/local`"})
+        (self.root / ".family/project/content.md").write_text(map_text("content.md", Schema=""))
+        out = self.family("report", task, "planner", self.token, ok=False)
+        self.assertIn("names paths that do not exist: Gone.tsx, Cta.tsx, next/font/local", out)
+        self.assertIn("content.md's Schema is empty", out)
+
+    def test_a_token_file_named_after_its_folder_is_still_a_token_file(self):
+        (self.root / "src/styles").mkdir(parents=True)
+        (self.root / "src/styles/tokens.css").write_text(":root{}\n")
+        task = self.task("planner")
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        (self.root / "src/styles/other.css").write_text("")
+        self.write_maps(Tokens="`src/styles/tokens.css` and beside it `src/styles/`: `other.css`")
+        plan = PLAN.replace("| `src/Header.tsx` | edit | 1 |", "| `src/Header.tsx` | edit | 1 |\n| `src/styles/other.css` | edit | 1 |")
+        (self.root / ".family/tasks" / task / "plan.md").write_text(plan)
+        self.assertIn("plan.md changes src/styles/other.css (design tokens", self.family("report", task, "planner", self.token, ok=False))
+
     def test_a_template_map_or_question_copied_unchanged_is_rejected(self):
         templates = self.plugin / "skills/mom/templates"
         task = self.task("planner")
@@ -1898,7 +1938,7 @@ class FamilyCliTest(SignedPluginCase):
     def command_rules(self):
         sys.path.insert(0, str(self.plugin / "lib"))
         import roles
-        return ("## Commands\n\n- One plain command per call. No `cd`", "`git grep -nE '<a|b>' -- <path>`",
+        return ("## Commands\n\n- One plain command per call. No `cd`", "`git grep --untracked -nE '<a|b>' -- <path>`",
                 f"- Git only as `git {'|'.join(roles.GIT_READ)}`")
 
     def test_every_brief_of_a_bash_role_says_how_the_command_guard_works(self):
@@ -2215,7 +2255,8 @@ class FamilyCliTest(SignedPluginCase):
         task, folder = self.coder_task()
         self.child(task, "coder")
         out = self.bad_coder_reports(task, folder, 1)
-        self.assertIn("next: coder again on opus", out)  # sonnet without a plan, one step up
+        self.assertIn("next: the same coder again", out)
+        self.assertIn("a new coder on opus", out)  # sonnet without a plan, one step up
         self.assertEqual(self.status(task)["state"], "running")
         brief = self.family("brief", task, "coder", self.token)
         self.assertIn("## Your last report was rejected", brief)
@@ -2642,7 +2683,7 @@ class FamilyCliTest(SignedPluginCase):
         report.write_text(report.read_text() + f"the key is {secret}\n")
         out = self.family("report", task, "coder", self.token, ok=False)
         self.assertIn("the final answer holds the value of STRIPE_KEY (.env)", out)
-        self.assertIn("next: coder", out)
+        self.assertIn("next: the same coder again", out)
         self.assertIn("the key is [secret]", report.read_text())
         for path in (p for top in (self.root / ".family", self.perm_dir) for p in top.rglob("*") if p.is_file()):
             self.assertNotIn(secret, path.read_text(errors="replace"), str(path))
@@ -2910,6 +2951,10 @@ class FamilyCliTest(SignedPluginCase):
         out = self.zone_report(task, folder, "ux", write=False, ok=False)
         self.assertIn("test-report-ux.md does not exist: write it first", out)
         self.assertIn("ux on opus (the page: values, states, keyboard, contrast) again: its report was rejected", out)
+        self.assertIn("The report of ux was rejected once: send that same tester", out)
+        short = self.family("brief", task, "tester", self.token, "--part", "ux", "--again")
+        self.assertIn("test-report-ux.md does not exist", short)
+        self.assertLess(len(short), 1200)
         again = self.family("brief", task, "tester", self.token, "--part", "ux")
         self.assertIn("Your last report was rejected", again)
         self.assertNotIn("Your last report was rejected", first)
@@ -2952,6 +2997,7 @@ class FamilyCliTest(SignedPluginCase):
                               ("- S-TS-01 — conflict — the plan wants it", "without the words that ask for it"),
                               ('- S-TS-01 — conflict — plan: "the" — x', "without the words that ask for it"),
                               ("- S-TS-01 — conflict — D7 says so", "without the words that ask for it"),
+                              ('- S-TS-01 — conflict — plan: "the header" — x', "three words or more"),
                               (self.CONFLICT.replace("S-TS-01", "U1"), "only a rule of the styleguide")):
             with self.subTest(checks=checks):
                 self.family("resume", task, ok=None)
@@ -2966,6 +3012,7 @@ class FamilyCliTest(SignedPluginCase):
         for line in ('- S-TS-01 — conflict — plan: "Add the button to the header — files: `src/Header.tsx`" and Files table "`src/a.css` | edit" — x',
                      '- S-TS-01 — conflict — plan: "Add the button to the header" (Files table: `src/a.css`) — the coder cannot fix it',
                      '- S-TS-01 — conflict — plan: "Add the button to the header" with the Files table — x',
+                     '- S-TS-01 — conflict — plan: "to `the` header" — eleven letters, three words',
                      '- S-TS-01 — conflict — the plan\'s step 1 says “Add the button to the header”, which the rule forbids'):
             with self.subTest(line=line):
                 task, folder, _ = self.zoned(page="none")
@@ -3087,7 +3134,7 @@ class FamilyCliTest(SignedPluginCase):
         self.child(self.current, "coder", output=False)
         time.sleep(1.1)
         self.assertIn("accepted: coder done", self.family("report", self.current, "coder", self.token))
-        self.assertIn("says measured, but no measurement of it at 375, 1440", self.one_tester("- V1 — pass — measured"))
+        self.assertIn("This is missing for V1", self.one_tester("- V1 — pass — measured"))
         self.page_says(V1="24px", width=375)
         self.page_says(V1="24px", width=1440)
         self.assertIn("accepted: tester done", self.one_tester("- V1 — pass — measured"))
@@ -3096,6 +3143,102 @@ class FamilyCliTest(SignedPluginCase):
         self.current, _, _ = self.zoned(files=("a.css",), guide=False)
         self.assertIn("accepted: tester done", self.one_tester("- V1 — pass — `src/a.css:1` — `margin-bottom: 24px` = 24px",
                                                                "not measured — nothing answers at that address"))
+
+
+    # module 33: a right report passes the first time, and a rejection costs little
+    def test_the_same_child_hears_only_the_rejection(self):
+        task, folder = self.coder_task()
+        self.assertIn("nothing to send again", self.family("brief", task, "coder", self.token, "--again", ok=False))
+        self.child(task, "coder")
+        self.bad_coder_reports(task, folder, 1)
+        again = self.family("brief", task, "coder", self.token, "--again")
+        self.assertIn("changes.md does not name src/Header.tsx", again)
+        self.assertIn(self.token, again)
+        self.assertNotIn("## Read first", again)
+        (folder / "changes.md").write_text(CHANGES.replace("## Deviations\n- none\n\n", ""))
+        self.assertIn("next: coder again on opus", self.family("report", task, "coder", self.token, ok=False))  # a second time: a fresh one
+        self.assertIn("leave it out here", self.family("brief", task, "critic", self.token, "--again", ok=False))
+
+    def test_rejections_that_alternate_still_open_the_waiver(self):
+        self.permit(scope="owner")
+        task, folder = self.coder_task()
+        self.child(task, "coder")
+        self.bad_coder_reports(task, folder, 1)
+        (folder / "changes.md").write_text(CHANGES.replace("## Deviations\n- none\n\n", ""))
+        self.assertNotIn("--waive", self.family("report", task, "coder", self.token, ok=False))
+        self.assertIn("--waive", self.bad_coder_reports(task, folder, 1))
+
+    def test_the_human_can_accept_a_failure_at_once(self):
+        task = self.task("coder", "tester", "reviewer")
+        self.step(task, "coder")
+        self.assertIn(f'family resume {task} --accept', self.step(task, "tester", status="fail"))
+        self.assertIn("next: reviewer", self.family("resume", task, "--accept", "80px is fine"))
+        status = self.status(task)
+        self.assertEqual((status["round"], status["state"]), (0, "running"))
+        self.assertNotIn("last_fail", status)
+        self.assertIn("## Accepted by the human", self.family("brief", task, "reviewer", self.token))
+        self.commit()
+        task = self.task("coder", "tester")
+        self.step(task, "coder")
+        self.step(task, "tester", status="fail")
+        self.assertNotIn("--accept", self.step(task, "coder"))  # the coder has worked on it: too late
+        self.assertIn("nothing to accept", self.family("resume", task, "--accept", "fine", ok=False))
+
+    def test_a_decision_settles_a_row_of_the_table(self):
+        self.current, folder, _ = self.zoned(files=("a.css",), guide=False)
+        self.page_says(V1="16px", width=1440)
+        line = "- V1 — not checked — accepted (D7)"
+        self.assertIn("accepts a row by D7, which brief.md's Decisions does not list", self.one_tester(line))
+        brief = folder / "brief.md"
+        brief.write_text(brief.read_text().replace("## Links", "- D7: V1 stays 16px\n\n## Links"))
+        self.assertIn("accepted: tester done", self.one_tester(line))
+
+    def test_a_table_beside_the_values_is_a_note(self):
+        helper = "\n\n| Width | Intro | Card | Sum |\n|---|---|---|---|\n| 375 | 80px | 64px | 144px |\n"
+        task = self.task("designer")
+        self.step(task, "designer", output=True)
+        for values, words in ((VALUES + helper, "accepted: designer"), (helper + "\n" + VALUES, "accepted: designer"),
+                              (VALUES + "\n| oops | 24px |", "is not `| V1 |")):
+            with self.subTest(values=values):
+                task = self.task("designer")
+                self.family("brief", task, "designer", self.token)
+                self.child(task, "designer")
+                (self.root / ".family/tasks" / task / "design/design.md").write_text(design(values=values))
+                self.assertIn(words, self.family("report", task, "designer", self.token, ok=None))
+
+    def test_figma_links_are_remembered_for_the_next_task(self):
+        task = self.task("designer")
+        brief = self.root / ".family/tasks" / task / "brief.md"
+        url = "https://www.figma.com/design/{}/File?node-id={}&m=dev"
+        brief.write_text(brief.read_text().replace("## Links", f"## Links\n\n{url.format('AbC1', '1-2')} the card\n"
+                                                               f"{url.format('AbC1', '3-4')}"))
+        self.assertIn("never ask for one that is there", self.family("brief", task, "designer", self.token))
+        self.child(task, "designer")
+        path = self.root / ".family/tasks" / task / "design/design.md"
+        path.write_text(path.read_text().replace("## Component tree", f"- {url.format('AbC1', '3%3A4')} — card, mobile 402\n\n## Component tree"))
+        self.assertIn("accepted", self.family("report", task, "designer", self.token))
+        self.family("done", task, "--yes")
+        known = (self.root / ".family/figma-links.md").read_text()
+        self.assertIn(f"- {url.format('AbC1', '1-2')} — the card\n", known)
+        self.assertIn(f"- {url.format('AbC1', '3%3A4')} — card, mobile 402\n", known)
+        self.assertNotIn("node-id=3-4", known)  # the same node, with what it is
+        task = self.task("designer")
+        self.assertIn("figma-links.md", self.family("brief", task, "designer", self.token))
+        self.assertEqual((self.root / ".family/figma-links.md").read_text(), known)
+
+    def test_the_audit_blames_nobody_for_what_the_tracer_cannot_tell(self):
+        task = self.task("planner")
+        folder = self.root / ".family/tasks" / task
+        (self.root / "AGENTS.md").write_text("x")
+        self.family("brief", task, "planner", self.token)
+        self.traced("planner", [self.read("src/a.ts")] * 3 + [self.read("/etc/hosts")] * 5)
+        self.traced("planner", [self.read("src/a.ts")] * 3 + [self.read("/etc/hosts")] * 5 + [self.read("src/b.ts")])
+        self.child(task, "planner")
+        (folder / "plan.md").write_text(PLAN.replace("- Design system: the header's Button",
+                                                     "- Design system: `AGENTS.md`, `design/design.md`, `node_modules/next/docs/a.md`"))
+        self.family("report", task, "planner", self.token)
+        self.judge(task, "critic", "- none")
+        self.assertEqual([d for _, r, d in self.audit_notes() if r == "planner"], [])
 
 
 

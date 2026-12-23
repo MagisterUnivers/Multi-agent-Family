@@ -137,7 +137,7 @@ Each child runs on the cheapest model that can do its step, and `family` names i
 
 ## Recovery
 
-A rejected report does not stop the task. The child runs again, one model up, with every fault found in its brief. When the same check rejects it twice, the rule probably misfires: on the owner's machine Mom skips that one check for this report and says so (elsewhere the human decides). The skipped check, the waiver, is noted for the improver and makes an improvement due right after the task, so the rule is fixed by a pull request you merge. The family never changes itself while a task runs. Its boundaries are never skipped: the session token, the paths each child may write, the protected files.
+A rejected report does not stop the task. The first time it goes back to the same child, which still knows what it read, with every fault found; the second time a new child runs one model up. When every check that rejects it has rejected it before, the rule probably misfires: on the owner's machine Mom skips that one check for this report and says so (elsewhere the human decides). The skipped check, the waiver, is noted for the improver and makes an improvement due right after the task, so the rule is fixed by a pull request you merge. The family never changes itself while a task runs. Its boundaries are never skipped: the session token, the paths each child may write, the protected files.
 
 ## The tracer and self-improvement
 
@@ -199,7 +199,7 @@ These have no slash command. Mom runs them with the `family` CLI behind her when
 | whether the family is due for an improvement | `family improve due` |
 | closing inbox notes | `family inbox close <note-id>…` |
 | writing down a failure of the family | `family note "<text>" [<task-id>]` |
-| going on after two fix rounds with what still fails | `family resume <task-id> --accept "<why>"` |
+| going on with what the tester or the reviewer still fails, right after its report or after two fix rounds | `family resume <task-id> --accept "<why>"` |
 
 The rest of the CLI (`init`, `new`, `route`, `brief`, `report`) is Mom's own bookkeeping. Its full usage is at the top of [`plugins/family/bin/family`](plugins/family/bin/family).
 
@@ -283,7 +283,7 @@ docs/modules/                       one spec per module
 | [docs/modules/](docs/modules/) | one spec per module: goal, decisions with their reasons, files, done-when, out of scope |
 | [Permission gate](docs/modules/00b-permission-gate.md) | how permission IDs, machine binding and the integrity manifest work |
 | [Mom](docs/modules/01-mom.md) · [Planner](docs/modules/02-planner.md) · [Coder](docs/modules/03-coder.md) · [Tester](docs/modules/04-tester.md) · [Reviewer](docs/modules/05-reviewer.md) · [Improver](docs/modules/05b-improver.md) · [Designer](docs/modules/06-designer.md) | the roles |
-| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) · [Models](docs/modules/13-models.md) · [Recovery](docs/modules/14-recovery.md) · [Planner context](docs/modules/15-planner-context.md) · [Acceptance](docs/modules/16-acceptance.md) · [Flow audit](docs/modules/17-flow-audit.md) · [Seniors](docs/modules/18-seniors.md) · [Critics](docs/modules/19-critics.md) · [Auto planner](docs/modules/20-auto-planner.md) · [Part worktrees](docs/modules/21-part-worktrees.md) · [Improver forgets](docs/modules/22-improver-forgets.md) · [Learn mode](docs/modules/23-learn-mode.md) · [Tester zones](docs/modules/24-tester-zones.md) · [Version check](docs/modules/28-version-check.md) · [Accountability](docs/modules/29-accountability.md) · [Secret guard](docs/modules/30-secret-guard.md) · [Values](docs/modules/31-values.md) · [Steady tester](docs/modules/32-steady-tester.md) | the features around them |
+| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) · [Models](docs/modules/13-models.md) · [Recovery](docs/modules/14-recovery.md) · [Planner context](docs/modules/15-planner-context.md) · [Acceptance](docs/modules/16-acceptance.md) · [Flow audit](docs/modules/17-flow-audit.md) · [Seniors](docs/modules/18-seniors.md) · [Critics](docs/modules/19-critics.md) · [Auto planner](docs/modules/20-auto-planner.md) · [Part worktrees](docs/modules/21-part-worktrees.md) · [Improver forgets](docs/modules/22-improver-forgets.md) · [Learn mode](docs/modules/23-learn-mode.md) · [Tester zones](docs/modules/24-tester-zones.md) · [Version check](docs/modules/28-version-check.md) · [Accountability](docs/modules/29-accountability.md) · [Secret guard](docs/modules/30-secret-guard.md) · [Values](docs/modules/31-values.md) · [Steady tester](docs/modules/32-steady-tester.md) · [Clear rules](docs/modules/33-clear-rules.md) | the features around them |
 | [Leak response](docs/runbooks/leak-response.md) | the owner's steps when a permission or a copy leaks |
 | [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | how to propose a change, how to report a vulnerability |
 

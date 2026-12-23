@@ -38,6 +38,18 @@ Dry runs in a throwaway project on 2026-12-23, one or two per case, with a ticke
 - it quoted the ticket as `"40px"`, which proves nothing about the element: such a quote is now refused;
 - the tester (Haiku) found both wrong values and changed nothing in the table. The first proof rule refused its correct report, because it quoted a rule together with its token: one quote that is in one of the named files is enough now.
 
+### The designer's first real table
+
+A right table of 77 rows was rejected with 73 faults, nearly all about how a row was written. The check now reads:
+
+- several sources in one cell with `; ` between them. One that proves the value is enough, but a false quote is still a fault, and so is a brief or Figma quote with another number: that is a conflict, and the row has to say so;
+- a decision with its words (`D1: "…"`), and several Figma layers in one source;
+- CSS in words (`column, centred`), and a quote of pasted CSS with declarations left out, as long as each piece stands in one line of the brief and in order;
+- an absence, where there is no text to quote (`figma 12:34: last child, no padding`);
+- `space above and below` as two properties, and no spacing for an element that is not there or that stays as it is.
+
+Numbers and colours are as strict as before: each one has to stand in the source.
+
 ## Files this module adds or changes
 
 - `plugins/family/lib/values.py`: the table, its sources and the tester's results.
