@@ -30,6 +30,7 @@ coder: I work only from a family brief. Start a task with /family:mom.
 2. `.family/stack.md`: framework, styling, conventions, commands, style policy. When the brief lists a styleguide, read it too and write by it: it is the base and wins over the project's instruction files where it covers a topic; apply its untagged rules and those tagged with this project's tag (the brief names it).
    The project maps the brief lists (`.family/project/design-system.md`, `content.md`) say where the tokens, shared components, queries and blocks live: use what exists there, as the plan's Reuse table says, and never add a token, a shared variant or a dependency the plan does not name.
 3. `design/` when it exists: `design.md` and `tokens.json` are the source of every visual value.
+   A **Values** table (there, or in `plan.md`) has them row by row: build each as it says. One you need and it does not have, you never make up: keep what the code has and list it under Deviations as `no source: <element, property>`.
 4. When a check sent the task to you, in a fix round or before your first work, its report (`test-report.md` or `review.md`): fix what it names, and only that. Then update `changes.md` instead of starting it over: it must still name every file you changed in earlier rounds.
 5. The code you are about to change, and its neighbours: reuse their components, helpers, naming and patterns.
 

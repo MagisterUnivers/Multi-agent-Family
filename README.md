@@ -44,6 +44,7 @@ The family copies that team inside Claude Code:
 - **The project decides.** The family reads the project's stack, commands and rules and works in them, not in the agent's taste.
 - **Bounded loops.** At most two rounds back to the coder, then Mom asks you: fix on, accept what is left, or stop.
 - **Fewer agents is better.** A multi-agent run costs many times the tokens of one chat. Mom runs only the children a task needs.
+- **No invented values.** Every size, spacing and colour is written down before the code with a quote of where it comes from: the ticket, Figma, the code or your decision. One that no source has is a question to you.
 - **It improves itself only through pull requests.** Failures and traces of real runs become proposals. A small one Mom approves, a big one you approve, and the change is always a PR the owner reviews, signs and merges.
 
 ## How it works
@@ -94,7 +95,7 @@ The CLI behind Mom (`plugins/family/bin/family`) is deterministic and covered by
 | `family:planner` | reads the repository first (its rules, the styleguide, the design system, the content layer), then writes the plan: context, requirements, out of scope, what to reuse or create, options weighed, decision, steps, files, risks. Asks the human before any shared change | no |
 | `family:designer` | reads a Figma frame in Dev Mode through Claude in Chrome and writes the design and W3C DTCG tokens 1:1, mapped onto the project's own tokens | no |
 | `family:coder` | implements the plan in the project's own stack and style; never commits | **yes** |
-| `family:tester` | runs the project's lint, type-check, tests and build, proves every requirement, and writes browser steps for you | no |
+| `family:tester` | runs the project's lint, type-check, tests and build, proves every requirement and every visual value, and writes browser steps for you | no |
 | `family:reviewer` | reviews the change fresh, without knowing why it was written: verified `file:line` findings and a verdict | no |
 | `family:improver` | reads the family's own failures and traces and proposes one change to the family | no |
 
@@ -282,7 +283,7 @@ docs/modules/                       one spec per module
 | [docs/modules/](docs/modules/) | one spec per module: goal, decisions with their reasons, files, done-when, out of scope |
 | [Permission gate](docs/modules/00b-permission-gate.md) | how permission IDs, machine binding and the integrity manifest work |
 | [Mom](docs/modules/01-mom.md) · [Planner](docs/modules/02-planner.md) · [Coder](docs/modules/03-coder.md) · [Tester](docs/modules/04-tester.md) · [Reviewer](docs/modules/05-reviewer.md) · [Improver](docs/modules/05b-improver.md) · [Designer](docs/modules/06-designer.md) | the roles |
-| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) · [Models](docs/modules/13-models.md) · [Recovery](docs/modules/14-recovery.md) · [Planner context](docs/modules/15-planner-context.md) · [Acceptance](docs/modules/16-acceptance.md) · [Flow audit](docs/modules/17-flow-audit.md) · [Seniors](docs/modules/18-seniors.md) · [Critics](docs/modules/19-critics.md) · [Auto planner](docs/modules/20-auto-planner.md) · [Part worktrees](docs/modules/21-part-worktrees.md) · [Improver forgets](docs/modules/22-improver-forgets.md) · [Learn mode](docs/modules/23-learn-mode.md) · [Version check](docs/modules/28-version-check.md) · [Accountability](docs/modules/29-accountability.md) · [Secret guard](docs/modules/30-secret-guard.md) | the features around them |
+| [Pipeline](docs/modules/07-pipeline.md) · [Release](docs/modules/08-release.md) · [Styleguide](docs/modules/09-styleguide.md) · [Modes](docs/modules/10-modes.md) · [Trace](docs/modules/11-trace.md) · [Tracer](docs/modules/12-tracer.md) · [Models](docs/modules/13-models.md) · [Recovery](docs/modules/14-recovery.md) · [Planner context](docs/modules/15-planner-context.md) · [Acceptance](docs/modules/16-acceptance.md) · [Flow audit](docs/modules/17-flow-audit.md) · [Seniors](docs/modules/18-seniors.md) · [Critics](docs/modules/19-critics.md) · [Auto planner](docs/modules/20-auto-planner.md) · [Part worktrees](docs/modules/21-part-worktrees.md) · [Improver forgets](docs/modules/22-improver-forgets.md) · [Learn mode](docs/modules/23-learn-mode.md) · [Version check](docs/modules/28-version-check.md) · [Accountability](docs/modules/29-accountability.md) · [Secret guard](docs/modules/30-secret-guard.md) · [Values](docs/modules/31-values.md) | the features around them |
 | [Leak response](docs/runbooks/leak-response.md) | the owner's steps when a permission or a copy leaks |
 | [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | how to propose a change, how to report a vulnerability |
 

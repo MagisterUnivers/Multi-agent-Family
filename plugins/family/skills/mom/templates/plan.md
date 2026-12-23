@@ -27,6 +27,21 @@
 |---|---|---|---|---|
 | <a CTA button> | `<path>`: <what exists> | reuse | yes | planner |
 
+## Values
+<!-- Every visual value this task adds or changes, one row each, or `none — <why no visual value changes>`. Leave
+     the section out when a designer runs. No `|` inside a cell. At: the width, several with commas, or all.
+     Every element says its `space above` and `space below` (`none` when there is none), or `spacing | all | unchanged`.
+     Source, the first that has the value: the brief (AC1: "<its words>", brief: "<its words>"), Figma (figma <node-id>:
+     "<the Inspect text>"), the code today (`<path>:<line>`), the human's decision (D1), a row with the same value (V1).
+     The code today proves only what stays as it is: the space next to a new element, or to a new neighbour, is not there yet.
+     The quote names what the value belongs to ("Heading 40px", never "40px"), with the value as you write it: no
+     conversion. The style table leaves something out: that is not "unchanged", read the next source. Two sources differ:
+     the first wins, and the source cell ends with
+     `; conflict: figma <node-id>: "<the other value>"`. No source has it: report needs-human and ask, never guess. -->
+| # | Element | Property | At | Value | Source |
+|---|---|---|---|---|---|
+| V1 | <heading> | space below | <1440> | <16px> | figma <12:34>: "<gap: 16px>" |
+
 ## Options
 <!-- Two or three real ways to do it, two or three lines each. One option only for a trivial task, with one line on why there is no alternative. -->
 ### A. <name>

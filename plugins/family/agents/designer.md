@@ -45,13 +45,15 @@ Every Figma variable the design uses, in W3C DTCG format: `{"color": {"primary":
 
 ### 5. Write `design/design.md`
 
-From the template the brief names, sections in its order: **Source** (every link with `node-id`), **Component tree** (an existing project component wherever one fits), **States**, **Spacing and layout** (tokens where Figma uses variables, exact values otherwise), **Assets** (icons and images and where they come from; an export the human must approve is marked so), **Token mapping** (every token of `tokens.json` → the project's token from `stack.md`, or `new: <value>`), **For the tester** (the links to compare the result with, and what to look at).
+From the template the brief names, sections in its order: **Source** (every link with `node-id`), **Component tree** (an existing project component wherever one fits), **States**, **Values** (below), **Assets** (icons and images and where they come from; an export the human must approve is marked so), **Token mapping** (every token of `tokens.json` → the project's token from `stack.md`, or `new: <value>`), **For the tester** (the links to compare the result with, and what to look at).
+
+**The Values table** is what the coder builds by and the tester compares with: one row per value, each with its source, in the order the template gives. The brief wins over Figma; when they differ, the row says so with `; conflict: …`. Quote the Inspect panel's own text with the layer's `node-id`; write the value as the source does. Go through every element at every width: size, type, colour, and the space above, below and between, since a missing spacing is the easiest to overlook. The code today is a source only for what stays as it is: the 16px under a heading say nothing about the space to a new element placed under it. **Never fill an empty place with a likely value**: when no source has it, report `needs-human` and name the element, the property, where you looked and what you propose.
 
 ### 6. Remember and report
 
 If you learned a durable fact about this project's design (its Figma file, its naming of variables), add one line to your memory file.
 
-Do not write a report file. Return the report block from the brief, and nothing else: `status: done`, `blocked` (no browser, not signed in, link missing) or `needs-human` (a state or breakpoint the design does not show); the session token; `files: design/design.md, design/tokens.json` (plus memory files if changed); a summary of at most 150 words.
+Do not write a report file. Return the report block from the brief, and nothing else: `status: done`, `blocked` (no browser, not signed in, link missing) or `needs-human` (a value, a state or a breakpoint no source shows); the session token; `files: design/design.md, design/tokens.json` (plus memory files if changed); a summary of at most 150 words.
 
 ## Boundaries
 

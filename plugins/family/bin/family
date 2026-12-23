@@ -66,6 +66,7 @@ import inbox  # noqa: E402
 import leaks  # noqa: E402
 import roles  # noqa: E402
 import trace  # noqa: E402
+import values  # noqa: E402
 
 TEMPLATES = PLUGIN_ROOT / "skills" / "mom" / "templates"
 MAX_ROUNDS = 2
@@ -821,6 +822,78 @@ def check_plan(folder: Path) -> None:
     reject(faults, Fail)
 
 
+# ---------- the values and their sources (module 31)
+
+def values_table(folder: Path, name: str) -> list:
+    """The rows of the Values table in design/design.md or plan.md, without the template's."""
+    path = folder / name
+    body = dict(sections(path.read_text())).get("Values", "") if path.is_file() else ""
+    template = dict(sections((TEMPLATES / Path(name).name).read_text()))["Values"]
+    return [r for r in table_rows(body) if r not in table_rows(template)]
+
+
+def task_values(folder: Path) -> tuple:
+    """(file, rows) the coder builds by and the tester compares with: the designer's, else the planner's."""
+    return next(((name, rows) for name in ("design/design.md", "plan.md") if (rows := values_table(folder, name))), ("", []))
+
+
+def check_values(folder: Path, name: str) -> None:
+    rows = values_table(folder, name)
+    brief = uncommented((folder / "brief.md").read_text())
+    wrong = values.source_faults(rows, brief, brief_decisions(folder), root())
+    shaped = [r for r in rows if len(r) == len(values.COLUMNS)]
+    every(lambda: reject([f"{name}: {fault}" for fault in wrong]),
+          lambda: reject([f"{name}: {fault}" for fault in values.coverage_faults(shaped)], Fail))
+
+
+def check_design_values(folder: Path) -> None:
+    if not values_table(folder, "design/design.md"):
+        raise Strict("design/design.md's Values table has no row: every visual value the coder needs, with its source")
+    check_values(folder, "design/design.md")
+
+
+def check_plan_values(folder: Path, status: dict) -> None:
+    """A plan that touches styles or markup says every visual value it changes, or why there is none."""
+    if "designer" in (status.get("route") or []):
+        return  # the designer's table
+    visual = sorted(f for f in plan_files(folder) if f.lower().endswith(values.VISUAL_FILES))
+    if not values_table(folder, "plan.md"):
+        body = plain(dict(sections((folder / "plan.md").read_text())).get("Values", "")).strip()
+        if visual and not re.match(r"(?i)[-*\s]*none\s*[—–:-]+\s*\w", body):
+            raise Strict(f"plan.md touches {', '.join(visual[:3])} and has no Values table: every visual value with its "
+                         f"source, or `none — <why no visual value changes>`")
+        return
+    check_values(folder, "plan.md")
+
+
+def check_value_results(folder: Path, body: str, status: str) -> None:
+    """The tester's result for every row of the Values table."""
+    name, rows = task_values(folder)
+    rows = [r for r in rows if values.flat(r[4]) != values.UNCHANGED]
+    given = values.results(plain(body))
+    missing = [r[0] for r in rows if r[0] not in given]
+    failed = [r[0] for r in rows if given.get(r[0], ("",))[0] == "fail"]
+    every(lambda: reject([f"test-report.md's Values gives no result (`- V1 — pass | fail | not checked — …`) for "
+                          f"{', '.join(missing)} of {name}"] if missing else [], Fail),
+          lambda: reject([f"the tester reported pass but {', '.join(failed)} failed"] if failed and status == "done" else [], Fail),
+          lambda: reject([f"test-report.md: {fault}" for fault in values.proof_faults(rows, given, root())]))
+
+
+def values_note(folder: Path, role: str) -> str:
+    """What the coder's and the tester's briefs say about the table."""
+    name, rows = task_values(folder)
+    if not rows:
+        return ""
+    if role == "coder":
+        return (f"- `{folder / name}`'s **Values** table has the {len(rows)} visual values of this task: build each row as it says. "
+                f"A visual value you need and it does not have: never make one up; keep what the code has, and list it under "
+                f"Deviations as `no source: <element, property>`.\n")
+    return (f"- `{folder / name}`'s **Values** table: under `## Values` one line for every row but the `unchanged` ones, "
+            f"`- V1 — pass — `<file>:<line>` — `<the code there>` = <the value>`; `fail` with what the code says instead, "
+            f"`not checked` with why. Compare with the table only: never correct it or add to it. A pass means the code "
+            f"says so, not that the page was measured.\n")
+
+
 # ---------- the plan's critic and arbiter (module 19)
 
 # steps inside the planner's, run by the family:reviewer agent (modules 19 and 20)
@@ -831,7 +904,7 @@ COMMENT_LINE = re.compile(r"^\s*[-*]\s*(C\d+)" + DASH + r"(blocking|minor)" + DA
 ANSWER_LINE = re.compile(r"^\s*[-*]\s*(C\d+)" + DASH + r"(accepted|disputed)" + DASH + r"(.+?)\s*$", re.I)
 RULING_LINE = re.compile(r"^\s*[-*]\s*(C\d+)" + DASH + r"(uphold|drop)" + DASH + r"(.+?)\s*$", re.I)
 UPHELD_LINE = re.compile(r"^\s*[-*]\s*(C\d+)" + DASH + r"(.+?)\s*$")
-EVIDENCE = re.compile(r"`[^`]+`|\b(?:AC|R|Q|D)\d+\b|\bS-[A-Z]+-\d+\b|\b(?:" + "|".join(roles.PLAN_SECTIONS) + r")\b")
+EVIDENCE = re.compile(r"`[^`]+`|\b(?:AC|R|Q|D|V)\d+\b|\bS-[A-Z]+-\d+\b|\b(?:" + "|".join(roles.PLAN_SECTIONS + ("Values",)) + r")\b")
 
 
 def plan_phase(status: dict) -> str:
@@ -1113,7 +1186,8 @@ def judge_notes(role: str, status: dict) -> str:
                 f"acceptance criteria in brief.md (word for word), the human's decisions there, the project's maps, "
                 f"stack.md, the styleguide and the code it names. Look for: a criterion the plan misses or narrows, a "
                 f"Reuse row that creates what already exists, a step that would break the code, a Quality criterion no "
-                f"diff can show, an option that is a straw man, a file the Steps need that Files lacks.\n"
+                f"diff can show, an option that is a straw man, a file the Steps need that Files lacks, an "
+                f"element or a spacing the task changes that Values does not list.\n"
                 f"- Write `plan-review.md` from the template `{TEMPLATES / 'plan-review.md'}`: one line per comment, "
                 f"`- C1 — blocking|minor — <problem> — <evidence>`. Blocking only when the plan misses or breaks a "
                 f"criterion, a decision, a rule or the code, with evidence the arbiter can check: a plan section, a "
@@ -1845,7 +1919,7 @@ def role_notes_of(role: str, status: dict) -> str:
                 f"(integration.md's Left for the tester).\n"
                 f"- Write `test-report.md` from the template `{TEMPLATES / 'test-report.md'}`: every requirement of the "
                 f"plan gets a result. Take each junior's result with its proof; a requirement a junior failed stays "
-                f"`fail`.\n"
+                f"`fail`.\n" + values_note(folder, role) +
                 f"- `status: done` means the Verdict is `pass`; report `status: fail` with the failures when anything "
                 f"fails.\n")
     if role == "coder":
@@ -1857,12 +1931,14 @@ def role_notes_of(role: str, status: dict) -> str:
                    if no_plan else
                    "- Follow the plan's steps in order; a change outside its Files table is a deviation: say why in changes.md.\n")
                 +
+                (values_note(tasks_dir() / status["task"], role) if status.get("task") else "") +
                 f"- Write `changes.md` from the template `{TEMPLATES / 'changes.md'}`. Name every file you changed.\n"
                 f"- Run only the commands in `{family_dir() / 'stack.md'}` and read-only git; never commit, stash or switch branches.\n")
     if role == "tester":
         return (f"\n## For the tester\n\n"
                 f"- Write `test-report.md` from the template `{TEMPLATES / 'test-report.md'}`: every requirement of the plan gets a result.\n"
                 f"- `status: done` means the Verdict is `pass`; report `status: fail` with the failures when anything fails.\n"
+                + (values_note(tasks_dir() / status["task"], role) if status.get("task") else "") +
                 f"- Run only the commands in `{family_dir() / 'stack.md'}` and read-only git, never in a write mode (`--fix`, `--write`, `-u`).\n")
     if role != "planner":
         return ""
@@ -1890,6 +1966,10 @@ def role_notes_of(role: str, status: dict) -> str:
             f"- A shared change that is not reuse needs the human's decision in brief.md's Decisions. Without it, write "
             f"every question to `{tasks_dir() / status.get('task', '<task>') / 'planner' / 'questions.md'}` from "
             f"`{TEMPLATES / 'questions.md'}` and report `needs-human`. Ask as many as the task needs.\n"
+            + ("- Values: the designer writes the table in `design/design.md`; leave the plan's section out.\n"
+               if "designer" in (status.get("route") or []) else
+               f"- Values: every visual value the task adds or changes, with its source; `none — <why>` when there is none. A value "
+               f"no source has is a `[value]` question, never a guess.\n") +
             f"- Table cells are checked word for word. Reuse: Action is one of {', '.join(REUSE_ACTIONS)} and Shared is "
             f"`yes` or `no`, nothing else in the cell; what changes goes into Found. Files: the path in backticks.\n"
             f"- A stylesheet the design map names as a token file, edited without touching a token (class rules only): "
@@ -2343,7 +2423,7 @@ def check_test_report(folder: Path, status: str) -> None:
             faults.append(f"the tester reported pass but {', '.join(failed)} failed")
         if lists_a_failure(parts["Failures"]):
             faults.append("the tester reported pass but lists failures")
-    reject(faults, Fail)
+    every(lambda: reject(faults, Fail), lambda: check_value_results(folder, parts.get("Values", ""), status))
 
 
 # A finding: "1. <where> — <severity> — …"; the location is free text (a range, no line, a path with spaces).
@@ -2592,6 +2672,7 @@ def check_content(folder: Path, role: str, status: str, top: Path, baseline) -> 
     if role == "planner" and status == "done":
         now_at = json.loads((folder / "status.json").read_text())
         every(lambda: check_plan_scope(folder, now_at), lambda: check_plan(folder), lambda: check_stack(top), check_maps,
+              lambda: check_plan_values(folder, now_at),
               lambda: check_plan_phase(folder, now_at))
     if role == "planner" and status == "needs-human":
         check_questions(folder)
@@ -2612,7 +2693,7 @@ def check_content(folder: Path, role: str, status: str, top: Path, baseline) -> 
     if role == "improver" and status == "done":
         check_proposal(folder, bool(json.loads((folder / "status.json").read_text()).get("improve", {}).get("owner")))
     if role == "designer" and status == "done":
-        check_design(folder)
+        every(lambda: check_design(folder), lambda: check_design_values(folder))
 
 
 def cmd_report(args) -> int:
@@ -2718,6 +2799,9 @@ def cmd_report(args) -> int:
         finish_if_over(folder, status, task)
     save(folder, status)
     print(f"accepted: {role} {verdict}" + (f" (waived: {report['waived']})" if report.get("waived") else ""))
+    if verdict == "done" and role in ("planner", "designer"):
+        for line in values.conflicts(task_values(folder)[1]):
+            print(f"tell the human, two sources differ: {line}")
     if trace.enabled(root()):
         print(trace.step_line(root().name, task, role))
     print(next_action(task, status))

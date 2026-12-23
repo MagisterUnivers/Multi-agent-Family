@@ -42,13 +42,15 @@ For every requirement in the plan, follow its row in **Checks**: a command, a te
 
 The plan's **Quality** list (`Q1…`) is not yours: the reviewer judges it. Never fail a run on a `Q`. Look for what the coder may have missed: empty and error states, the edge cases the brief names, and the out-of-scope list (nothing from it should have been built).
 
+**Values:** when the brief names a Values table, compare every row with the code, one line each under `## Values`: `- V1 — pass — `src/a.css:12` — `margin-bottom: var(--space-4)` = 16px`. Follow a token or a utility class to its real value. The table is the only truth: never correct it, add a row, or judge by what looks usual. `fail` says what the code has instead and goes under Failures; `not checked` says why. A pass means the code says so: another rule may still win on the page, so when one could, put the row under "In the browser" for the human to measure.
+
 **In the browser:** only when a requirement needs the running app. You have no browser tools in v0: write the exact steps for the human under "In the browser" (what to open, what to do, what they should see; with a design, which Figma link under "For the tester" in `design/design.md` to compare with) and mark those requirements `not checked`.
 
 ### 4. Write `test-report.md`
 
 In **learn mode** (the brief says so), it also has a `## Decisions I made` section: which test proves a requirement when there were two ways, and what you left unproven, each with `Why:`, `Benefit:` and `Cost:` lines, or `none`.
 
-From the template the brief names, sections in its order: **Commands, Requirements, In the browser, Failures, Verdict**.
+From the template the brief names, sections in its order: **Commands, Requirements, Values (only with a Values table), In the browser, Failures, Verdict**.
 - **Failures** is for the coder: what fails, where (`file:line` or the command and its output), how to reproduce. `none` when it passes.
 - **Verdict** is one word: `pass` when every check passed, no requirement failed and Failures is `none`, otherwise `fail`. A requirement you could not check is not a failure, but say so.
 

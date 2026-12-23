@@ -86,6 +86,7 @@ echo "Unit tests"
 unit_tests "permission gate" test_gate.py
 unit_tests "write guard" test_write_guard.py
 unit_tests "secrets" test_leaks.py
+unit_tests "values" test_values.py
 unit_tests "family CLI" test_family_cli.py
 unit_tests "trace" test_trace.py
 

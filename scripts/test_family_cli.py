@@ -39,6 +39,9 @@ PLAN = """# Plan: Add a login button
 |---|---|---|---|---|
 | a button | `src/Header.tsx`: the header's Button | reuse | yes | planner |
 
+## Values
+none — the button looks as the header's Button does
+
 ## Options
 ### A. Reuse the header's Button
 - Performance: no new code paths
@@ -114,10 +117,17 @@ def review(verdict="approve", findings="- none", quality="- Q1 — pass — the 
 TOKENS = '{"color": {"$type": "color", "primary": {"$value": "#0d6efd"}}, "spacing": {"md": {"$value": "16px", "$type": "dimension"}}}'
 
 
+VALUES = """| # | Element | Property | At | Value | Source |
+|---|---|---|---|---|---|
+| V1 | login button | space above | all | 16px | figma 1:2: "gap: 16px" |
+| V2 | login button | space below | all | none | figma 1:2: "gap: 16px" |"""
+
+
 def design(mapping="- `color.primary` → `--color-primary`\n- `spacing/md` → `--space-4`",
-           source="- https://www.figma.com/design/abc/File?node-id=1-2&m=dev — the header"):
+           source="- https://www.figma.com/design/abc/File?node-id=1-2&m=dev — the header", values=None):
+    values = values or VALUES
     return (f"# Design\n\n## Source\n{source}\n\n## Component tree\n- Header\n\n## States\n- default\n\n"
-            f"## Spacing and layout\n- gap md\n\n## Assets\n- none\n\n## Token mapping\n{mapping}\n\n## For the tester\n- the link\n")
+            f"## Values\n{values}\n\n## Assets\n- none\n\n## Token mapping\n{mapping}\n\n## For the tester\n- the link\n")
 
 
 MAPS = {"rules.md": ("Rule files",),
@@ -2559,6 +2569,67 @@ class FamilyCliTest(SignedPluginCase):
         for role, status in (("tester", "fail"), ("coder", "done"), ("tester", "fail"), ("coder", "done"), ("tester", "done")):
             self.step(task, role, status=status)
         self.assertEqual(len([d for _, _, d in self.audit_notes() if "fix round after" in d]), 1)
+
+    # values (module 31)
+
+    def plan_with(self, values, files="| `src/Header.tsx` | edit | 1 |", *route):
+        """The CLI's answer to a plan with this Values section."""
+        task = self.task(*(route or ("planner", "coder", "tester")))
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        plan = PLAN.replace("| `src/Header.tsx` | edit | 1 |", files).replace(
+            "## Values\nnone — the button looks as the header's Button does\n", values)
+        (self.root / ".family/tasks" / task / "plan.md").write_text(plan)
+        return task, self.family("report", task, "planner", self.token, ok=None)
+
+    def test_a_visual_plan_says_its_values_or_why_none(self):
+        for values in ("", "## Values\nnone\n", "## Values\n<!-- later -->\n"):
+            with self.subTest(values=values):
+                self.assertIn("plan.md touches src/Header.tsx and has no Values table", self.plan_with(values)[1])
+        self.assertIn("accepted: planner", self.plan_with("", "| `src/api.ts` | edit | 1 |")[1])
+        self.assertIn("accepted: planner", self.plan_with("", "| `src/Header.tsx` | edit | 1 |", "planner", "designer", "coder")[1])
+
+    def test_an_invented_value_is_never_waived(self):
+        table = f"## Values\n{VALUES}\n"
+        self.assertIn("accepted: planner", self.plan_with(table)[1])
+        task, out = self.plan_with(table.replace('figma 1:2: "gap: 16px" |\n| V2', "looks right |\n| V2"))
+        self.assertIn("plan.md: V1 has no source the family can check", out)
+        self.family("brief", task, "planner", self.token)
+        self.assertNotIn("--waive", self.family("report", task, "planner", self.token, ok=False))
+
+    def test_two_sources_that_differ_are_told_to_the_human(self):
+        table = VALUES.replace('| 16px | figma 1:2: "gap: 16px" |', '| 16px | figma 1:2: "gap: 16px"; conflict: figma 3:4: "gap: 24px" |')
+        self.assertIn("tell the human, two sources differ: V1 (login button, space above): 16px",
+                      self.plan_with(f"## Values\n{table}\n")[1])
+
+    def test_a_design_without_values_is_rejected(self):
+        self.assert_designer_rejects("Values table has no row", design(values="- gap md"))
+        self.assert_designer_rejects("no space below for login button", design(values=VALUES.rsplit("\n", 1)[0]))
+
+    def test_the_tester_answers_every_value(self):
+        task = self.task("planner", "coder", "tester")
+        folder = self.root / ".family/tasks" / task
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        (folder / "plan.md").write_text(PLAN.replace("none — the button looks as the header's Button does", VALUES))
+        self.family("report", task, "planner", self.token)
+        self.judge(task, "critic", "- none")
+        self.family("resume", task)
+        self.assertIn("**Values** table has the 2 visual values", self.family("brief", task, "coder", self.token))
+        self.child(task, "coder")
+        self.family("report", task, "coder", self.token)
+        self.assertIn("under `## Values` one line for every row", self.family("brief", task, "tester", self.token))
+        self.child(task, "tester")
+        given = "## Values\n- V1 — pass — `src/Header.tsx:1` — `// change` = 16px\n- V2 — {} — nothing follows it\n\n## In the browser"
+        for values, words in (("## In the browser", "gives no result (`- V1 — pass | fail | not checked — …`) for V1, V2"),
+                              (given.replace("// change", "mt-4").format("fail"),
+                               "the tester reported pass but V2 failed; (2) test-report.md: V1 quotes `mt-4`, which is not in"),
+                              (given.format("not checked"), "accepted: tester done")):
+            with self.subTest(words=words):
+                (folder / "test-report.md").write_text(test_report().replace("## In the browser", values))
+                self.assertIn(words, self.family("report", task, "tester", self.token, ok=None))
+                if "accepted" not in words:
+                    self.family("brief", task, "tester", self.token)
 
     def test_a_final_answer_with_a_secret_is_refused_and_cleaned(self):
         secret = "q7Zp" + "4Lm9Xw2Rt6Vb8Nc3"  # made up

@@ -86,7 +86,7 @@ TEST_PART_SECTIONS = ("Requirements", "Failures", "Verdict")
 REVIEW_SECTIONS = ("Findings", "Quality", "Checked and clean", "Verdict")
 SEVERITIES = ("bug", "rule", "perf", "leftover", "docs", "scope", "nit")
 # Sections of the designer's design/design.md.
-DESIGN_SECTIONS = ("Source", "Component tree", "States", "Spacing and layout", "Assets", "Token mapping", "For the tester")
+DESIGN_SECTIONS = ("Source", "Component tree", "States", "Values", "Assets", "Token mapping", "For the tester")
 # Sections of the improver's proposal.md.
 PROPOSAL_SECTIONS = ("Notes", "Cause", "Change", "Files", "Test", "Task for the family")
 # Files of the family repo that only the owner changes, by hand: the license, the protection and
