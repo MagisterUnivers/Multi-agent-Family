@@ -142,6 +142,31 @@ class WriteGuardTest(SignedPluginCase):
                 self.assertIn("git is read-only", self.run_cmd("family:reviewer", command))
         self.assertIn("none yet", self.run_cmd("family:tester", "pnpm test"))
 
+    def test_quotes_make_a_mark_text_in_a_git_command(self):
+        for command in ('git grep -n -E "gray-700:|min-w-140" -- src/app/globals.css', "git grep -nE 'a|b;c&d<e>f' -- src",
+                        "git grep -n '$(x)' -- src", "git grep -n '`x`' -- src", "git grep -n \"it's|b\" -- src",
+                        "git grep -nE '(a|b)' -- src", "git grep -neOpen -- src", "git diff --text HEAD"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.run_cmd("family:tester", command))
+        for command in ("git grep a | sh", "git grep 'a' | sh", "git grep \"a|b\" src; rm x", "git diff && curl x",
+                        "git diff > src/a.ts", 'git grep "$(rm x)"', 'git grep "`rm x`"', "git grep 'a'\"$(rm x)\"",
+                        "git grep \\'a|sh\\'", 'git grep "a\\\\"|sh', "git grep $'a\\'|sh'", "git status (rm x)",
+                        "git grep 'a\nrm x'", "git log 2>&1"):
+            with self.subTest(command=command):
+                self.assertIn("one command at a time", self.run_cmd("family:tester", command))
+        self.assertIn("cannot be parsed", self.run_cmd("family:tester", "git grep 'a|b"))
+
+    def test_quotes_change_nothing_for_a_stack_command(self):
+        self.stack(("test", "`pnpm test`"))
+        self.assertIn("one command at a time", self.run_cmd("family:tester", "pnpm test -t 'a|b'"))
+
+    def test_git_options_that_start_a_program_in_any_spelling(self):
+        for command in ("git grep '-nOsh -c x' a", "git grep -inOvim a", "git grep --open=vim a", "git grep --op=vim a",
+                        "git diff --ext HEAD", "git log --textc"):
+            with self.subTest(command=command):
+                self.assertIn("git is read-only", self.run_cmd("family:tester", command))
+        self.assertIn("leave out -C", self.run_cmd("family:tester", "git -C /x diff HEAD"))
+
     def test_the_planner_writes_only_the_three_project_maps(self):
         for path in (".family/project/notes.md", ".family/project/rules.md/x", ".family/project/sub/rules.md"):
             with self.subTest(path=path):

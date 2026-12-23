@@ -23,7 +23,8 @@ BETWEEN = ("gap below", "gap right", "inset top", "inset right", "inset bottom",
 ALONE = ("width", "height", "contrast", "overflow", "focused")
 MAX_ROWS = 60
 FORM = ('measure({"V1": [".hero h1", "font-size"], "V2": [".hero h1", "gap below", ".hero h2"]}, 1440): each row is an '
-        "id, the element's CSS selector and what to measure (a CSS property, " + ", ".join(ALONE) + "; or, with a second "
+        "id (V1, V2, … for its row of the Values table, U1, U2, … for a check of your own, no other letter), the element's "
+        "CSS selector and what to measure (a CSS property, " + ", ".join(ALONE) + "; or, with a second "
         "selector, the space between the two: " + ", ".join(BETWEEN) + ", an inset for one inside the other); "
         "the number is the width, left out for the window as it is")
 

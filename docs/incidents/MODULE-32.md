@@ -1,0 +1,16 @@
+# MODULE-32 — incidents (Multi-agent-Family)
+
+> © 2026 Andrii Shaposhnikov ([MagisterUnivers](https://github.com/MagisterUnivers)). All rights reserved. The project and its concept are his. Using, copying or adapting any part of it requires his written permission and a permission ID: email andrii.shaposhnikov.dev@gmail.com or [open a permission request](https://github.com/MagisterUnivers/Multi-agent-Family/issues/new?template=permission-request.yml). See [LICENSE](https://github.com/MagisterUnivers/Multi-agent-Family/blob/main/LICENSE).
+
+## 2026-12-23 — The command guard takes a | inside quotes for a pipe and refuses git grep
+
+- **Status:** resolved
+- **Opened:** 2026-12-23 13:39 · **Resolved:** 2026-12-23 13:48
+- **Branch:** `module/32-steady-tester`
+- **Symptom:** family command guard: family:tester may not run `git grep -n -E "gray-700:|min-w-140" -- src/app/globals.css`: chaining, pipes, redirection and substitution are not allowed; run one command at a time. The command has no pipe: the | is inside a quoted pattern.
+- **Context:** Counted over the recorded runs up to 2026-12-23: 166 such refusals, 98 of them the tester's. In the desktop app the children have no Grep or Glob tool, so git grep is their only search.
+- **Cause:** roles.may_run looked for shell characters anywhere in the command text, before splitting it, so a | inside a quoted pattern counted as a pipe. The same function knew the git options that start another program only by their full names: git also takes -nO<program> and --open=<program>.
+- **Fix:** In a git command the guard now reads quotes: a character inside them is text, except a substitution in double quotes and a line break. Outside quotes parentheses and $'…' are refused too. Commands of stack.md keep the strict rule. Every spelling of the git options that start a program or write a file is refused.
+- **Files:** `plugins/family/lib/roles.py`, `scripts/test_write_guard.py`
+- **Notes:** Checked with 3000 random commands the guard lets through, run in bash and zsh against a stub git: none started anything else. Of the recorded git commands with such characters 152 now pass; the sample of the refused ones looked at were real chains, pipes or redirections.
+- **Session:** c7150ea1-a59f-402f-bc29-bd3229db4e78

@@ -22,6 +22,8 @@ Their briefs said only "run only the commands in stack.md and read-only git", wh
 | D3 | **The git verbs are built from `roles.GIT_READ`** in the f-string | the brief and the guard cannot disagree |
 | D4 | **Nothing else changes**: no `tools:` line, no guard list, no hook, no `lib/roles.py`. The planner, designer and improver have no Bash and do not get the paragraph | the paragraph only states what the guard already enforces; no child's permissions change |
 
+Since [module 32](32-steady-tester.md) such a character is allowed inside quotes in a git command, and the paragraph names `git ls-files` for an app without Glob.
+
 ## Done when
 
 - [x] every brief of the coder, the tester and the reviewer has the paragraph, in every phase
