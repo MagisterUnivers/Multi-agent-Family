@@ -111,6 +111,20 @@ class ValuesTest(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(self.proofs(line, "40px"), "")
 
+    def test_a_shortened_quote_stands_when_its_pieces_do(self):
+        (self.top / "h.css").write_text(".hero { color: red; lg: text-3xl; }\n.foot { margin: 24px; }\n--space-6: 24px;\n")
+        (self.top / "t.css").write_text(":root { --gap: 24px; }\n")
+        line = "- V1 — pass — `h.css:1` — `{}` = 24px"
+        for quote in (".hero { … lg: text-3xl }", ".hero { ... lg: text-3xl; }"):
+            self.assertEqual(self.proofs(line.format(quote)), "", quote)
+        for quote in (".hero { … margin: 24px }", "lg: text-3xl … color: red", ".hero { … lg: text-4xl }", "…", ".none { … }"):
+            self.assertNotEqual(self.proofs(line.format(quote)), "", quote)
+        # a token of another file beside the code that uses it; alone it is no proof
+        self.assertEqual(self.proofs("- V1 — pass — `h.css:1` — `text-3xl`, `--gap: 24px` = 24px"), "")
+        self.assertIn("copy the code word for word", self.proofs("- V1 — pass — `h.css:1` — `--gap: 24px` = 24px"))
+        self.assertIn("copy the code", self.proofs("- V1 — pass — `h.css:1` — `.hero`, `--gap: 24px` = 24px"))
+        self.assertEqual(self.proofs("- V1 — pass — `t.css:1` — `--gap: 24px`, = 24px"), "")
+
     def test_other_results(self):
         self.assertEqual(self.proofs("- V1 — fail — `a.css:2` has 1.5rem"), "")
         self.assertEqual(self.proofs("- V1 — not checked — the CMS sets it"), "")

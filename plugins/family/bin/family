@@ -579,6 +579,12 @@ def part_test_notes(folder: Path, part: str, reqs: list) -> str:
             f"Write `test-report-{part}.md` from the template `{TEMPLATES / 'test-report-part.md'}`.")
 
 
+CONFLICT_FORM = '`- S-TS-01 — conflict — plan: "<the plan\'s words>" — <why>`, or `D1` for a decision of brief.md'
+CONFLICT_RULE = (f"- When the plan, or a decision in brief.md, itself asks for what a rule forbids, the coder cannot fix it: "
+                 f"that is a `conflict`, not a fail, and it does not fail the Verdict. Quote the words that ask for it: "
+                 f"{CONFLICT_FORM}. The human decides.\n")
+
+
 def zone_notes(folder: Path, zone: str) -> str:
     form = (f"Write `test-report-{zone}.md` from the template `{TEMPLATES / 'test-report-zone.md'}`. Do not run lint, "
             f"type-check, tests or build, and do not prove the requirements: the senior tester does.")
@@ -590,7 +596,7 @@ def zone_notes(folder: Path, zone: str) -> str:
                 f"- Run each such rule's **Check** line that is a `stack.md` command or read-only git (`git grep` too), and "
                 f"read the changed code for the rules without one. Code the task only moved is not its change.\n"
                 f"- One line per rule that applies to the change, by its ID: `- S-TS-01 — pass — <how you know>`. A `fail` "
-                f"has its `file:line` under Failures. Only a rule of the guide fails, never your taste.\n- {form}\n")
+                f"has its `file:line` under Failures. Only a rule of the guide fails, never your taste.\n{CONFLICT_RULE}- {form}\n")
     return (f"\n## Your zone: the page (UX)\n\n{page_note(folder)}"
             f"- Then test what the change touches, one line each: `- U1 — pass — <what you did and saw>`. States the design "
             f"or the brief names (hover, focus, empty, error); every link, button and field reached by Tab, in the order of "
@@ -685,14 +691,44 @@ def report_test_part(folder: Path, status: dict, task: str, token: str, part: st
         print(next_action(task, status))
         return 0
     tests["done"][part] = {"verdict": "fail" if fields["status"] == "fail" else "pass", "failed": failed}
+    if part == "style":
+        tests["conflicts"] = rule_conflicts(folder, plain((folder / "test-report-style.md").read_text()))[0]
     save(folder, status)
     print(f"accepted: tester part {part} {'fail (' + ', '.join(failed) + ')' if failed else 'pass'}")
     print(next_action(task, status))
     return 0
 
 
-ZONE_LINE = re.compile(r"^\s*[-*]\s*\**([UV]\d+|S-[A-Z]+-\d+)\**\s+[—–-]+\s+[*_`]*(pass|fail|not checked)[*_`]*\b(.*)$",
+ZONE_LINE = re.compile(r"^\s*[-*]\s*\**([UV]\d+|S-[A-Z]+-\d+)\**\s+[—–-]+\s+[*_`]*(pass|fail|not checked|conflict)[*_`]*\b(.*)$",
                        re.MULTILINE | re.IGNORECASE)
+PLAN_WORDS = re.compile(r"""\bplan(?:\.md)?\s*:\s*["\u201c\u00ab](.+?)["\u201d\u00bb](?=\s*(?:[—–.,;)-]|$))""", re.I)
+
+
+def rule_conflicts(folder: Path, body: str) -> tuple:
+    """({rule: the rest of its line}, faults): the styleguide rules a tester found the plan, or a decision of the
+    human, to break on purpose (module 32). The words it leans on must be there: a conflict is no way around a rule."""
+    found = {i.upper(): rest.strip(" —–-*_`") for i, result, rest in ZONE_LINE.findall(body) if result.lower() == "conflict"}
+    plan = (folder / "plan.md").read_text() if (folder / "plan.md").is_file() else ""
+    decided = brief_decisions(folder)
+    faults = []
+    for i, rest in found.items():
+        asked = any(len(values.flat(w)) >= 12 and values.stands(w, plan) for w in PLAN_WORDS.findall(rest))
+        if not i.startswith("S-"):
+            faults.append(f"{i} is a conflict, but only a rule of the styleguide can be one: pass, fail or not checked")
+        elif not asked and not set(re.findall(r"\bD\d+\b", rest)) & decided:
+            faults.append(f"{i} is a conflict without the words that ask for it: {CONFLICT_FORM}. When neither asks for it, "
+                          f"it is a fail")
+    return found, faults
+
+
+def conflict_note(status: dict) -> str:
+    """What the reviewer hears of the conflicts, so it does not send back what the plan asks for."""
+    found = (status.get("tests") or {}).get("conflicts") or {}
+    if not found:
+        return ""
+    return ("- The tester found that the plan or a decision asks for what a rule forbids: "
+            + "; ".join(f"{i} ({rest[:200]})" for i, rest in found.items())
+            + ". The human knows and decides: name it as a nit at most.\n")
 
 
 def check_test_zone(folder: Path, status: dict, zone: str, verdict: str) -> list:
@@ -704,7 +740,7 @@ def check_test_zone(folder: Path, status: dict, zone: str, verdict: str) -> list
     body, failures = plain(found["Checks"]), plain(found["Failures"])
     checks = ZONE_LINE.findall(body)
     failed = list(dict.fromkeys(i.upper() for i, result, _ in checks if result.lower() == "fail"))
-    faults, expected = [], "fail" if verdict == "fail" else "pass"
+    faults, expected = rule_conflicts(folder, body)[1], "fail" if verdict == "fail" else "pass"
     if verdict_word(found["Verdict"]) != expected:
         faults.append(f"{name}'s Verdict is not '{expected}', as the report says")
     if not checks and not re.search(r"(?i)\b(none|not measured)\s*[—–:-]+\s*\w", body):
@@ -1047,7 +1083,8 @@ def values_note(folder: Path, role: str) -> str:
                 f"Deviations as `no source: <element, property>`.\n")
     return (f"- `{folder / name}`'s **Values** table: under `## Values` one line for every row but the `unchanged` ones, "
             f"`- V1 — pass — `<file>:<line>` — `<the code there>` = <the value>`; `fail` with what the code says instead, "
-            f"`not checked` with why. Compare with the table only: never correct it or add to it. A row the page confirms "
+            f"`not checked` with why. Copy the code word for word from the file you name, without `…`; the token's own line "
+            f"may follow it. Compare with the table only: never correct it or add to it. A row the page confirms "
             f"needs no code: `- V1 — pass — measured`. One it contradicts fails, whatever the code says.\n")
 
 
@@ -1881,9 +1918,10 @@ def command_rules() -> str:
             f"- One plain command per call. No `cd` (you already run in the project), no `&&`, `;`, `|`, `>`, `2>&1`, "
             f"`$(…)`, backticks or `echo $?`: the guard refuses the whole call. Read the exit status from the tool "
             f"result.\n"
-            f"- Read files with Read, find them with Glob, search text with Grep; when Grep is missing, "
-            f"`git grep <pattern> -- <path>`. Never `cat`, `ls`, `find`, `grep` or `rm`: they are not in stack.md "
-            f"and the guard refuses them.\n"
+            f"- Read files with Read, find them with Glob, search text with Grep. Some apps have no Glob and no Grep: then "
+            f"`git ls-files -- <path>` (`--others --exclude-standard` for new files) and `git grep -nE '<a|b>' -- <path>` "
+            f"(`--untracked` for new files too). In a git command such characters are fine inside single quotes. Never "
+            f"`cat`, `ls`, `find`, `grep` or `rm`: they are not in stack.md and the guard refuses them.\n"
             f"- Git only as `git {'|'.join(roles.GIT_READ)}`: a file's change is `git diff -- <path>`, what a commit "
             f"changed `git show <rev> -- <path>`.\n"
             f"- A refused command is a boundary: take the allowed form once, never retry it in variants.\n")
@@ -1898,7 +1936,8 @@ def role_notes(role: str, status: dict) -> str:
         use = {"planner": "plan by it; name the rules that shape the plan in its Context",
                "coder": "write by it; a rule you break on purpose is a deviation in changes.md, with its ID",
                "tester": "run its Check lines that are a stack.md command or read-only git (`git grep` too); "
-                         "a broken rule goes under Failures with its ID",
+                         "a broken rule goes under Failures with its ID, one the plan itself asks to break under "
+                         f"Conflicts ({CONFLICT_FORM}): it does not fail the Verdict",
                "reviewer": "a `rule` finding names its rule: the styleguide ID (`S-TS-01`) or the project's rule file"}[role]
         tag = style_tag(guide)
         notes += (f"- Styleguide: `{guide}`: {use}. It is the base: where it covers a topic it wins over the project's "
@@ -2037,7 +2076,8 @@ def role_notes_of(role: str, status: dict) -> str:
                 f"- Write `review.md` from the template `{TEMPLATES / 'review.md'}`. "
                 f"Findings are numbered: `1. path/file.ts:12 — severity — problem — evidence — fix`, severity one of {', '.join(roles.SEVERITIES)}.\n"
                 f"- `status: done` means the Verdict is `approve` (nits only); any finding above nit means `status: changes`.\n"
-                f"- Run only the commands in `{family_dir() / 'stack.md'}` and read-only git, never in a write mode.\n")
+                f"- Run only the commands in `{family_dir() / 'stack.md'}` and read-only git, never in a write mode.\n"
+                + conflict_note(status))
     phase = coder_phase(status, tasks_dir() / status["task"]) if role == "coder" and status.get("task") else ""
     if phase == "split":
         return (f"\n## You are the senior coder: cut the plan\n\n"
@@ -2081,7 +2121,8 @@ def role_notes_of(role: str, status: dict) -> str:
                 f"too, never in a write mode). Prove the requirements no part cites and the scenarios that cross parts"
                 + (" (integration.md's Left for the tester)" if parts else "") + ".\n" +
                 f"- Write `test-report.md` from the template `{TEMPLATES / 'test-report.md'}`: every requirement of the "
-                f"plan gets a result. Take each junior's result with its proof. What a junior failed stays failed: a "
+                f"plan gets a result. Take each junior's result with its proof. A junior's `conflict` is no failure: leave it "
+                f"out of Failures, the family tells the human. What a junior failed stays failed: a "
                 f"requirement by its result, anything else by its id (U1, V1, S-TS-01) under Failures, and the Verdict is "
                 f"`fail`.\n" + values_note(folder, role) +
                 f"- `status: done` means the Verdict is `pass`; report `status: fail` with the failures when anything "
@@ -2436,8 +2477,19 @@ def read_report(path: Path) -> dict:
     return parse_report(text)
 
 
+def report_block(text: str) -> str:
+    """The report block of a final answer: from its first header line on, without the code fence around it (module 32)."""
+    lines = text.strip().splitlines()
+    start = next((n for n, line in enumerate(lines) if re.match(r"(status|token|files)\s*:", line.strip())), 0)
+    block = lines[start:]
+    if start and lines[start - 1].strip().startswith("```"):
+        closing = [n for n, line in enumerate(block) if line.strip() == "```"]
+        block = block[:closing[-1]] if closing else block
+    return "\n".join(block)
+
+
 def parse_report(text: str) -> dict:
-    header, _, summary = text.partition("\n---")
+    header, _, summary = report_block(text).partition("\n---")
     fields = {}
     for line in header.strip().splitlines():
         key, sep, value = line.partition(":")
@@ -2570,6 +2622,35 @@ def requirement_results(body: str) -> dict:
     return results
 
 
+TEST_FILE = re.compile(r"[._-](test|spec|cy)s?\.\w+$|(^|/)(__tests__|tests?|spec|e2e)/|(^|/)test_[^/]+$|Tests?\.\w+$")
+
+
+def has_test_files() -> bool:
+    """Whether the project has a file that looks like a test, new ones included; True when git cannot say."""
+    try:
+        out = subprocess.run(["git", "-C", str(root()), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                             capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return out.returncode != 0 or any(TEST_FILE.search(f) for f in out.stdout.split("\0") if not f.startswith(".family/"))
+
+
+def idle_test_commands(body: str) -> list:
+    """The project's test commands that, by the report's own table, ended well without running a test (module 32). In a
+    project without tests that is no fault."""
+    stack = family_dir() / "stack.md"
+    known = [c for purpose, c in roles.stack_rows(stack.read_text()) if "test" in purpose] if stack.is_file() else []
+    idle = {}
+    for line in plain(body).splitlines():
+        cells = [cell.strip(" `*") for cell in line.strip().strip("|").split("|")]
+        command = next((c for c in known if cells[0] == c or cells[0].startswith(c + " ")), "")
+        if command:  # the last run of a command counts
+            idle[command] = re.search(r"(?i)\b(0|no|zero) tests?\b(?! (failed|skipped|failures?))|\bno output\b|\bprinted nothing\b",
+                                      " ".join(cells[1:])) is not None
+    silent = [c for c, nothing in idle.items() if nothing]
+    return silent if silent and has_test_files() else []
+
+
 def check_test_report(folder: Path, status: str, task_status: dict) -> None:
     parts = check_sections("test-report.md", (folder / "test-report.md").read_text(), roles.TEST_SECTIONS)
     faults = []
@@ -2578,6 +2659,10 @@ def check_test_report(folder: Path, status: str, task_status: dict) -> None:
     if found != expected:
         faults.append(f"the tester reported '{status}' but test-report.md's Verdict says '{found or 'nothing'}'"
                       f" (expected '{expected}')")
+    faults += rule_conflicts(folder, plain(parts.get("Conflicts", "")))[1]
+    if status == "done" and (idle := idle_test_commands(parts["Commands"])):
+        faults.append(f"{', '.join(idle)} ran no test, so it proves nothing: a pass needs the tests to run. Run it once more "
+                      f"(jest: with --no-watchman), or report fail and say so under Failures")
     results = requirement_results(parts["Requirements"])
     missing = [r for r in plan_requirements(folder) or brief_criteria(folder) if r not in results]
     if missing:
@@ -2927,6 +3012,10 @@ def cmd_report(args) -> int:
     status["history"].append(entry)
     if role == "coder" and verdict == "done":
         deliver(status)
+    if role == "tester" and verdict in ("done", "fail"):
+        own = rule_conflicts(folder, plain(dict(sections((folder / "test-report.md").read_text())).get("Conflicts", "")))[0]
+        tests = status.setdefault("tests", {"done": {}})
+        tests["conflicts"] = {**(tests.get("conflicts") or {} if senior_tester else {}), **own}
     if status.get("learn"):  # module 23: the journal, kept outside the task folder
         journal_report(folder, status, task, role, verdict)
     route = status["route"]
@@ -2967,6 +3056,8 @@ def cmd_report(args) -> int:
         finish_if_over(folder, status, task)
     save(folder, status)
     print(f"accepted: {role} {verdict}" + (f" (waived: {report['waived']})" if report.get("waived") else ""))
+    for i, rest in ((status.get("tests") or {}).get("conflicts") or {}).items() if role == "tester" else ():
+        print(f"tell the human, the plan asks for what a rule of the styleguide forbids: {i} — {rest}")
     if verdict == "done" and role in ("planner", "designer"):
         for line in values.conflicts(task_values(folder)[1]):
             print(f"tell the human, two sources differ: {line}")

@@ -109,6 +109,8 @@ PLUGIN_TOP = ("LICENSE", "security/", "hooks/", "lib/", "bin/", "agents/", "skil
 SHELL_ROLES = ("coder", "tester", "reviewer")
 CHECK_ROLES = ("tester", "reviewer")  # the roles that only check: stricter about what they add to a command
 SHELL_METACHARS = (";", "&", "|", ">", "<", "`", "$(", "\n", "\r")
+# Outside quotes also a subshell or a glob qualifier that runs code (zsh), and quotes with rules of their own.
+UNQUOTED_METACHARS = SHELL_METACHARS + ("(", ")", "$'", '$"')
 # Flags that make a check tool write (fix, format, update snapshots): refused for the roles that only check.
 # Long options checked by name (also as --name=value); among short options, any group containing "u"
 # (-u, -uw) updates snapshots in jest and vitest. Only arguments added to a stack.md command are checked.
@@ -240,6 +242,11 @@ def where(role: str) -> str:
 
 def stack_commands(stack_text: str, role: str = "") -> list:
     """The commands of the 'Commands' table in stack.md that this role may run, without 'none' and empty cells."""
+    return [command for _, command in stack_rows(stack_text, role)]
+
+
+def stack_rows(stack_text: str, role: str = "") -> list:
+    """(purpose, command) for each of them."""
     found = []
     section = re.search(r"^## Commands\s*$(.*?)(?=^## |\Z)", stack_text, re.MULTILINE | re.DOTALL)
     if not section:
@@ -249,10 +256,11 @@ def stack_commands(stack_text: str, role: str = "") -> list:
         bare = cells[1].strip("` ").lower() if len(cells) > 1 else ""
         if not bare or bare.startswith(("none", "command")) or set(bare) <= set("-: "):
             continue
-        if role in CHECK_ROLES and cells[0].strip("`* ").lower() in NOT_FOR_CHECKS:
+        purpose = cells[0].strip("`* ").lower()
+        if role in CHECK_ROLES and purpose in NOT_FOR_CHECKS:
             continue
         quoted = re.findall(r"`([^`]+)`", cells[1])  # the command, when the cell also explains it
-        found.append((quoted[0] if quoted else cells[1]).strip())
+        found.append((purpose, (quoted[0] if quoted else cells[1]).strip()))
     return found
 
 
@@ -275,6 +283,45 @@ def points_outside(word: str) -> bool:
     return value.startswith("/") or ".." in parts or any(p in NEVER for p in parts)
 
 
+def shell_acts(command: str) -> bool:
+    """Whether the shell would do more with the command than split it into words: a pipe, a chain, a redirection, a
+    substitution. Inside quotes a | is text (module 32); in double quotes the shell still substitutes."""
+    quote, n = "", 0
+    while n < len(command):
+        char = command[n]
+        if quote == "'":
+            acts = char in "\n\r"
+        else:
+            marks = ("`", "$(", "\n", "\r") if quote else UNQUOTED_METACHARS
+            # an escaped mark counts as well: refusing too much here is safe
+            acts = command.startswith(marks, n) or (char == "\\" and command.startswith(marks, n + 1))
+        if acts:
+            return True
+        if char == "\\" and quote != "'":
+            n += 1  # whatever it escapes neither opens nor closes a quote
+        elif char == quote:
+            quote = ""
+        elif not quote and char in "'\"":
+            quote = char
+        n += 1
+    return False
+
+
+def git_runs_a_program(words: list) -> bool:
+    """Whether a git command's options start another program or write a file. Git takes a long option by its first
+    letters (--open for --open-files-in-pager) and short ones in a group (-nO for -n -O)."""
+    for word in words:
+        name = word.split("=", 1)[0]
+        if name in ("--output", *GIT_RUNS_A_PROGRAM) or word.startswith(GIT_RUNS_A_PROGRAM):
+            return True
+        if len(name) > 3 and name != "--text" and any(o.startswith(name) for o in GIT_RUNS_A_PROGRAM if o.startswith("--")):
+            return True
+        # the rest of a group after one of these letters is that option's value: -eOpen looks for "Open"
+        if words[1] == "grep" and re.match(r"-[^-efABCm]*O", word):
+            return True
+    return False
+
+
 def may_run(role: str, command: str, allowed: list) -> str:
     """'' when a family child in this role may run the command; otherwise why it may not."""
     if role not in SHELL_ROLES:
@@ -282,17 +329,21 @@ def may_run(role: str, command: str, allowed: list) -> str:
     command = (command or "").strip()
     if not command:
         return "the command is empty"
-    if any(mark in command for mark in SHELL_METACHARS):
-        return "chaining, pipes, redirection and substitution are not allowed; run one command at a time"
+    is_git = re.match(r"git\s", command) is not None
+    # quotes count for git only: a package manager hands its arguments to a shell once more
+    if shell_acts(command) if is_git else any(mark in command for mark in SHELL_METACHARS):
+        return ("chaining, pipes, redirection and substitution are not allowed; run one command at a time"
+                + ("; a pattern or a path with such a character goes in single quotes" if is_git else ""))
     try:
         words = shlex.split(command)
     except ValueError:
         return "the command cannot be parsed"
     if words[0] == "git":
         words = [w for w in words if w not in ("--no-pager", "-P")]
-        if len(words) > 1 and words[1] in GIT_READ and not any(
-                w == "--output" or w.startswith("--output=") or w.startswith(GIT_RUNS_A_PROGRAM) for w in words):
+        if len(words) > 1 and words[1] in GIT_READ and not git_runs_a_program(words):
             return ""
+        if len(words) > 1 and words[1] == "-C":
+            return "leave out -C: the command already runs in the project"
         return f"git is read-only for family children ({', '.join(GIT_READ)})"
     for known in allowed:
         if command == known or command.startswith(known + " "):

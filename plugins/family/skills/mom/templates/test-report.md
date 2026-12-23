@@ -1,7 +1,8 @@
 # Test report: <task title>
 
 ## Commands
-<!-- Every command from stack.md you ran (lint, type-check, test, build), exactly as run. -->
+<!-- Every command from stack.md you ran (lint, type-check, test, build), exactly as run. For tests, Result says how many
+     ran: `12 tests passed`. `0 tests` or no output is no pass. -->
 | Command | Exit | Result |
 |---|---|---|
 
@@ -11,15 +12,21 @@
 
 ## Values
 <!-- Only when the brief names a Values table: every row but the `unchanged` ones. `measured` when the page confirmed the
-     row, otherwise the code that says so. Leave the section out without a table. -->
+     row, otherwise the code that says so, copied word for word from that file. Leave the section out without a table. -->
 - V1 — pass — measured
 - V2 — pass — `<path>:<line>` — `<the code there>` = <the value>
 
 ## In the browser
 <!-- What you checked in the running app, "not needed", `not measured — <why>`, or "for the human: <steps>". Against the links in design/design.md's "For the tester" when the task has a design. -->
 
+## Conflicts
+<!-- Only when the plan, or a decision in brief.md, itself asks for what a rule of the styleguide forbids. One line each, no
+     failure: `- S-TS-01 — conflict — plan: "<the plan's words that ask for it>" — <why the rule forbids it>`.
+     Leave the section out without one. -->
+
 ## Failures
-<!-- For the coder: what fails, where (file:line or command output), how to reproduce. "none" when it passes. -->
+<!-- For the coder: what fails, where (file:line or command output), how to reproduce. "none" when it passes. A remark
+     that fails nothing goes under In the browser or into the requirement's line. -->
 - none
 
 ## Verdict

@@ -34,7 +34,7 @@ Read in this order, all read-only. Plan nothing until you have.
 4. **The stack.** The brief says whether `.family/stack.md` is current. If it is, read it and do not rewrite it. If it is missing or stale, write it now (see **The stack**).
 5. **The design system.** Open the files `.family/project/design-system.md` names that the task touches: the tokens, the theme, the shared components and their variants. Know what exists before you plan anything new.
 6. **The content layer.** Open the files `.family/project/content.md` names: the schema types, the queries and fragments, and the block renderer that composes a page. Read the code only, never the CMS itself.
-7. **The code the task touches.** Find it with Glob and Grep. Read the existing components, styles and tests near the change, so the plan follows the project's own patterns.
+7. **The code the task touches.** Find it with Glob and Grep (when your app has neither, Read the files the maps, the imports and the ticket name). Read the existing components, styles and tests near the change, so the plan follows the project's own patterns.
 
 The brief says whether each map is current, missing or stale. Write a missing or stale one from its template, and correct a current one that you find incomplete (see **The project maps**).
 

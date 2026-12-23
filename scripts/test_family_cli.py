@@ -1898,7 +1898,7 @@ class FamilyCliTest(SignedPluginCase):
     def command_rules(self):
         sys.path.insert(0, str(self.plugin / "lib"))
         import roles
-        return ("## Commands\n\n- One plain command per call. No `cd`", "`git grep <pattern> -- <path>`",
+        return ("## Commands\n\n- One plain command per call. No `cd`", "`git grep -nE '<a|b>' -- <path>`",
                 f"- Git only as `git {'|'.join(roles.GIT_READ)}`")
 
     def test_every_brief_of_a_bash_role_says_how_the_command_guard_works(self):
@@ -2942,6 +2942,96 @@ class FamilyCliTest(SignedPluginCase):
                 self.family("brief", task, "tester", self.token, "--part", "ux")
                 self.page_says(V1="16px")
                 self.assertIn(words, self.zone_report(task, folder, "ux", checks, failures, verdict, ok=False))
+
+    CONFLICT = '- S-TS-01 — conflict — plan: "Add the button to the … header" — the rule forbids it'
+
+    def test_a_rule_the_plan_breaks_is_a_conflict(self):
+        task, folder, _ = self.zoned(page="none")
+        self.assertIn("that is a `conflict`, not a fail", self.family("brief", task, "tester", self.token, "--part", "style"))
+        for checks, words in (('- S-TS-01 — conflict — plan: "the button is an any" — x', "without the words that ask for it"),
+                              ("- S-TS-01 — conflict — the plan wants it", "without the words that ask for it"),
+                              ('- S-TS-01 — conflict — plan: "the" — x', "without the words that ask for it"),
+                              ("- S-TS-01 — conflict — D7 says so", "without the words that ask for it"),
+                              (self.CONFLICT.replace("S-TS-01", "U1"), "only a rule of the styleguide")):
+            with self.subTest(checks=checks):
+                self.family("resume", task, ok=None)
+                self.family("brief", task, "tester", self.token, "--part", "style")
+                self.assertIn(words, self.zone_report(task, folder, "style", checks, ok=False))
+        self.family("resume", task, ok=None)
+        self.family("brief", task, "tester", self.token, "--part", "style")
+        self.assertIn("accepted: tester part style pass", self.zone_report(task, folder, "style", self.CONFLICT))
+        self.assertIn("A junior's `conflict` is no failure", self.family("brief", task, "tester", self.token))
+        self.child(task, "tester")
+        (folder / "test-report.md").write_text(test_report().replace(
+            "## In the browser", "## Values\n- V1 — pass — `src/a.css:1` — `margin-bottom: 24px` = 24px\n\n## In the browser"))
+        out = self.family("report", task, "tester", self.token)
+        self.assertIn("accepted: tester done", out)
+        self.assertIn("tell the human, the plan asks for what a rule of the styleguide forbids: S-TS-01", out)
+
+    def test_one_tester_reports_a_conflict_and_the_reviewer_hears_of_it(self):
+        task = self.task("planner", "coder", "tester", "reviewer")
+        self.step(task, "planner")
+        self.family("resume", task)
+        self.step(task, "coder")
+        folder = self.root / ".family/tasks" / task
+        for conflict, ok in (("- S-TS-01 — conflict — no words", False), (self.CONFLICT, True)):
+            self.family("brief", task, "tester", self.token)
+            self.child(task, "tester")
+            (folder / "test-report.md").write_text(test_report().replace("## Failures", f"## Conflicts\n{conflict}\n\n## Failures"))
+            out = self.family("report", task, "tester", self.token, ok=ok)
+        self.assertIn("tell the human, the plan asks for", out)
+        brief = self.family("brief", task, "reviewer", self.token)
+        self.assertIn("The tester found that the plan or a decision asks for what a rule forbids: S-TS-01", brief)
+
+    def test_a_test_command_that_ran_nothing_is_no_pass(self):
+        task = self.task("planner", "coder", "tester")
+        self.step(task, "planner")
+        stack = self.root / ".family/stack.md"
+        stack.write_text(stack.read_text().replace("## Commands\nnone", "## Commands\n| Purpose | Command |\n|---|---|\n"
+                                                                         "| type-check | `pnpm tsc` |\n| test | `pnpm test` |"))
+        self.family("resume", task)
+        self.step(task, "coder")
+        folder = self.root / ".family/tasks" / task
+
+        def says(commands, ok):
+            self.family("resume", task, ok=None)
+            self.family("brief", task, "tester", self.token)
+            self.child(task, "tester")
+            (folder / "test-report.md").write_text(test_report(commands=commands))
+            return self.family("report", task, "tester", self.token, ok=ok)
+
+        (self.root / "src/Header.test.tsx").write_text("test\n")
+        for row in ("| `pnpm test` | 0 | no output |", "| `pnpm test` | 0 | 0 tests |", "| `pnpm test` | 0 | No tests found |"):
+            with self.subTest(row=row):
+                self.assertIn("pnpm test ran no test", says(row, False))
+        self.assertIn("accepted: tester done", says("| `pnpm tsc` | 0 | no output |\n| `pnpm test` | 0 | no output |\n"
+                                                    "| `pnpm test --no-watchman` | 0 | 10 tests passed, 0 tests failed |", True))
+
+    def test_a_project_without_tests_can_pass(self):
+        task = self.task("planner", "coder", "tester")
+        self.step(task, "planner")
+        stack = self.root / ".family/stack.md"
+        stack.write_text(stack.read_text().replace("## Commands\nnone", "## Commands\n| Purpose | Command |\n|---|---|\n| test | `pnpm test` |"))
+        self.family("resume", task)
+        self.step(task, "coder")
+        self.family("brief", task, "tester", self.token)
+        self.child(task, "tester")
+        (self.root / ".family/tasks" / task / "test-report.md").write_text(test_report(commands="| `pnpm test` | 0 | no tests found |"))
+        self.assertIn("accepted: tester done", self.family("report", task, "tester", self.token))
+
+    def test_a_final_answer_in_a_code_block_is_read(self):
+        plain = "status: done\ntoken: {0}\nfiles: changes.md\n---\nran `x`\n"
+        for text in ("```\n" + plain + "```\n", "The file is written.\n\n```text\n" + plain + "```\nThat is all: done.\n",
+                     "Done, here it is:\n" + plain, "token: {0}\nstatus: done\nfiles: changes.md\n---\nx\n"):
+            with self.subTest(text=text):
+                task = self.task("coder")
+                self.family("brief", task, "coder", self.token)
+                self.child(task, "coder")
+                (self.root / ".family/tasks" / task / "coder/report.md").write_text(text.format(self.token))
+                self.assertIn("accepted: coder done", self.family("report", task, "coder", self.token))
+                last = json.loads((self.root / ".family/tasks" / task / "status.json").read_text())["history"][-1]
+                self.assertIn(last["summary"], ("ran `x`", "x"))
+                self.commit()
 
     def one_tester(self, values, browser="not needed", status="done"):
         """A small change with a page: its one tester's report."""

@@ -19,7 +19,7 @@ You are the family's {{role}}. Mom hands you one step of this task. You know onl
 {{role_notes}}
 ## Finish
 
-First check that every output named above is written, with the Write tool: an answer without the file is rejected. Then return this block as your final answer, and nothing else. Only the block itself goes into no file: Mom saves it.
+First check that every output named above is written, with the Write tool: an answer without the file is rejected. Then return the block below as your final answer: its lines alone, without the ``` around them and without a word before or after. Only the block itself goes into no file: Mom saves it.
 
 ```
 status: {{statuses}}
