@@ -27,6 +27,17 @@ def code(text: str) -> str:
     return flat(re.sub(r"[{};]", " ", text))
 
 
+def stands(quote: str, text: str) -> bool:
+    """Whether the file has the quoted code. A quote shortened with … stands when its pieces do, in their order and
+    in one block (module 32)."""
+    if code(quote) in code(text):
+        return True
+    pieces = [re.escape(piece) for part in re.split(r"…|\.{3}", quote) if (piece := code(part))]
+    # code() drops the braces; here a closing one stays, so the pieces cannot come from two rules
+    kept = flat(re.sub(r"[{;]", " ", text))
+    return len(pieces) > 1 and re.search(r"[^}]{0,400}?".join(pieces), kept) is not None
+
+
 def says(value: str, text: str) -> bool:
     """Whether text states the value: every number and hex colour of it, or its words when it has none."""
     value, text = flat(re.split(r"\s\(", value)[0]), flat(text)  # `16px (--space-4)` is 16px; `var(--space-4)` is whole
@@ -184,17 +195,21 @@ def proof_faults(table: list, given: dict, top: Path) -> list:
         for mark in re.findall(r"`([^`]+)`", rest):
             name = re.sub(r":\d+(-\d+)?$", "", mark)
             if (top / name).is_file():
-                files[name] = code((top / name).read_text(errors="replace"))
+                files[name] = (top / name).read_text(errors="replace")
                 rest = rest.replace(f"`{mark}`", " ")  # a line number is no value
             else:
                 quotes.append(mark)
         # a rule and its token are often quoted together, with words of the tester's between: one quote that is
         # there is the proof, but a bare selector is none when a declaration is quoted too
-        quotes = [q for q in quotes if re.search(r"[:(]|-\[?\w*\d", q)] or quotes
+        tokens = [q for q in quotes if q.lstrip().startswith("--")]  # often declared in another file than its use
+        used = [q for q in quotes if q not in tokens]
+        quotes = [q for q in used if re.search(r"[:(]|-\[?\w*\d", q)] or (
+            [q for q in used if not re.match(r"\s*[.#<&]", q)] + tokens if tokens else used)
         if not files or not quotes:
             faults.append(f"{row[0]} passes without its proof: `<file>:<line>` — `<the code there>` = {row[4]}")
-        elif not any(code(q) in text for q in quotes for text in files.values()):
-            faults.append(f"{row[0]} quotes `{quotes[0][:60]}`, which is not in {', '.join(files)}")
+        elif not any(stands(q, text) for q in quotes for text in files.values()):
+            faults.append(f"{row[0]} quotes `{quotes[0][:60]}`, which is not in {', '.join(files)}: copy the code word for "
+                          f"word from the file you name")
         elif not says(row[4], rest):
             faults.append(f"{row[0]} passes, but its line does not say {row[4]}: write what the code comes to")
     return faults
