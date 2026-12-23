@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- **Values** (module 31). Every visual value of a task is in a table before the code, with a source that is quoted: the ticket, Figma, the code or the human's decision. A value no source has is a question, never a guess.
+  - The designer writes the table in `design.md` (instead of Spacing and layout); without a designer the planner writes it in `plan.md` when the plan touches styles or markup.
+  - The CLI rejects a quote the brief does not contain, a value its own quote does not say, and an element without the space above and below it.
+  - The tester gives every row a result with the code that proves it. It says what the code has, not what the page shows: measuring in a browser comes with module 24.
+  - When the ticket and Figma differ, Mom says so. `brief.md` has a **Style values** section for the ticket's style table.
 - **`check-fix` and `review-fix`: the check before the coder is no longer a fix round.** The first fix runs on Sonnet instead of Opus, two fix rounds follow it as in the other modes, and the flow audit no longer blames the coder for that first check.
 - **Secret guard** (module 30). A child may read `.env`, but a file, command, browser address or final answer with a secret in it is refused: the values of the project's `.env*` files and the shapes of common keys. The denial names the variable, never the value.
   - Children no longer write or delete `.env*` files; `.env.example` stays free.

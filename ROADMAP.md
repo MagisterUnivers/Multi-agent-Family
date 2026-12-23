@@ -74,6 +74,7 @@ Mom creates these files in the target project from the templates in `plugins/fam
 | 28 ✓ | **Version check** | at each start Mom compares her copy with the signed manifest on `main`, offers the update, and stops a permission revoked there | [28-version-check](docs/modules/28-version-check.md) |
 | 29 ✓ | **Accountability** | the registry ties every permission to a person, a runbook says what to do after a leak; the write guard and the CLI check the license again with their own code and watch each other's files | [29-accountability](docs/modules/29-accountability.md) |
 | 30 ✓ | **Secret guard** | a child may read a secret, never pass it on: values from `.env*` and common key shapes are refused in files, commands, addresses and final answers, and cleaned out of traces | [30-secret-guard](docs/modules/30-secret-guard.md) |
+| 31 ✓ | **Values** | every visual value has a quoted source before the code and a result with proof after it; a value no source has is a question | [31-values](docs/modules/31-values.md) |
 
 **v0 (2026-12-14):** every module is built and unit-tested; the live checks run on real tasks ([the list](docs/modules/08-release.md#live-checks-on-real-data)).
 

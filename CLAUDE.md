@@ -40,6 +40,7 @@ plugins/family/                     the plugin that gets installed
   skills/mom/templates/             files the CLI copies into .family/
   bin/family                        the CLI behind Mom: folders, task state, report checks
   lib/roles.py                      roles and the paths each may write (CLI + write guard)
+  lib/values.py                     the Values table: sources, coverage, the tester's results (module 31)
   lib/leaks.py                      the project's secrets: which values, finding them, cleaning a text (module 30)
   lib/inbox.py, lib/trace.py        the family inbox and the tracer
   hooks/hooks.json, write_guard.py  the spawn gate and the write guard; trace_hook.py, the tracer's hook
