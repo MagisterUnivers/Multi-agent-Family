@@ -71,6 +71,7 @@ Mom creates these files in the target project from the templates in `plugins/fam
 | 21 ✓ | **Part worktrees** | the CLI cuts each part's worktree from the task's state; shared files go through the senior; planned deletions | [21-part-worktrees](docs/modules/21-part-worktrees.md) |
 | 22 ✓ | **The improver forgets what is done** | proposed notes leave the inbox, merged improvements close them and leave the improver's memory, old done notes are pruned | [22-improver-forgets](docs/modules/22-improver-forgets.md) |
 | 23 ✓ | **Learn mode** | the human decides every open choice (Why, Benefit, Cost), the roles explain theirs, a 14-day journal walks a bug back to its answer | [23-learn-mode](docs/modules/23-learn-mode.md) |
+| 24 ✓ | **Tester zones** | the tester measures the page on localhost, and the family compares the page's own answers with the Values table; on a bigger change the page and the styleguide each get a tester of their own | [24-tester-zones](docs/modules/24-tester-zones.md) |
 | 28 ✓ | **Version check** | at each start Mom compares her copy with the signed manifest on `main`, offers the update, and stops a permission revoked there | [28-version-check](docs/modules/28-version-check.md) |
 | 29 ✓ | **Accountability** | the registry ties every permission to a person, a runbook says what to do after a leak; the write guard and the CLI check the license again with their own code and watch each other's files | [29-accountability](docs/modules/29-accountability.md) |
 | 30 ✓ | **Secret guard** | a child may read a secret, never pass it on: values from `.env*` and common key shapes are refused in files, commands, addresses and final answers, and cleaned out of traces | [30-secret-guard](docs/modules/30-secret-guard.md) |
@@ -134,6 +135,6 @@ We do not use the Figma MCP server: it is paid and rate-limited. The Designer re
 - **Screenshots** cost many tokens: only when the text is not enough (`zoom` into the area). The Tester gets Figma links, not saved images.
 - **Output:** `design.md` (component tree, states, spacing, assets), `tokens.json` (Figma variable names → values) and a mapping onto the project's tokens from `stack.md`.
 - **Boundaries:** read-only. It changes nothing in Figma, never signs in (the Figma session is yours) and downloads no files without your yes.
-- **One Chrome for everyone:** the Designer works alone, with no browser agents in parallel.
+- **One Chrome for everyone:** the Designer works alone, with no browser agents in parallel. Of the testers only one, the page's, uses it.
 
 Still to verify live (module 6 spec): whether a subagent can use the Claude in Chrome tools (if not, the designer reports `blocked` and the human pastes the Inspect panel); whether a `node-id` link opens Dev Mode on the right layer; how to get icons and images.

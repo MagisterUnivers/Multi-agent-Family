@@ -4,10 +4,15 @@
 
 ## Unreleased
 
+- **Tester zones** (module 24). The tester looks at the running page and measures it.
+  - `brief.md` has a **Page** section: the address on your machine where the task shows. You run the app; without an address the tester works as before.
+  - The tester writes `measure({"V1": [".hero h1", "font-size"]}, 375)`. The guard puts one fixed script in its place, a hook records what the page answered, and the CLI compares that with the Values table. A value the page contradicts cannot pass, whatever the code or the tester says.
+  - Above the size of a small plan, the page and the styleguide each get a tester of their own beside the senior tester.
+  - A junior tester's rejected report goes back to that tester with the reason, instead of stopping the task ([MODULE-18](docs/incidents/MODULE-18.md)).
 - **Values** (module 31). Every visual value of a task is in a table before the code, with a source that is quoted: the ticket, Figma, the code or the human's decision. A value no source has is a question, never a guess.
   - The designer writes the table in `design.md` (instead of Spacing and layout); without a designer the planner writes it in `plan.md` when the plan touches styles or markup.
   - The CLI rejects a quote the brief does not contain, a value its own quote does not say, and an element without the space above and below it.
-  - The tester gives every row a result with the code that proves it. It says what the code has, not what the page shows: measuring in a browser comes with module 24.
+  - The tester gives every row a result with the code that proves it.
   - When the ticket and Figma differ, Mom says so. `brief.md` has a **Style values** section for the ticket's style table.
 - **`check-fix` and `review-fix`: the check before the coder is no longer a fix round.** The first fix runs on Sonnet instead of Opus, two fix rounds follow it as in the other modes, and the flow audit no longer blames the coder for that first check.
 - **Secret guard** (module 30). A child may read `.env`, but a file, command, browser address or final answer with a secret in it is refused: the values of the project's `.env*` files and the shapes of common keys. The denial names the variable, never the value.
