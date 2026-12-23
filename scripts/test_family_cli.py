@@ -3226,6 +3226,21 @@ class FamilyCliTest(SignedPluginCase):
         self.assertIn("figma-links.md", self.family("brief", task, "designer", self.token))
         self.assertEqual((self.root / ".family/figma-links.md").read_text(), known)
 
+    def test_the_links_to_the_layers_of_one_frame_are_all_kept(self):
+        task = self.task("designer")
+        brief = self.root / ".family/tasks" / task / "brief.md"
+        url = "https://www.figma.com/design/AbC1/File?node-id={}&m=dev"
+        layer = "https://www.figma.com/design/AbC1/File?node-id={0}&sublayer-id=I{0}%3B{1}&m=dev"
+        brief.write_text(brief.read_text().replace("## Links", "\n".join((
+            "## Links", "", f"- the card: {url.format('1-2')}", "", "Desktop:", f"- title: {layer.format('1-2', '5-6')}",
+            f"- button: {layer.format('1-2', '5-7')}", "", "Mobile:", f"- title: {layer.format('3-4', '5-6')}", "", f"see {url.format('9-9')}"))))
+        for _ in range(2):  # a second brief changes nothing
+            self.family("brief", task, "designer", self.token)
+            known = [line for line in (self.root / ".family/figma-links.md").read_text().splitlines() if line.startswith("- ")]
+            self.assertEqual(known, [f"- {url.format('1-2')} — the card", f"- {layer.format('1-2', '5-6')} — Desktop, title",
+                                     f"- {layer.format('1-2', '5-7')} — Desktop, button",
+                                     f"- {layer.format('3-4', '5-6')} — Mobile, title", f"- {url.format('9-9')} — see"])
+
     def test_the_audit_blames_nobody_for_what_the_tracer_cannot_tell(self):
         task = self.task("planner")
         folder = self.root / ".family/tasks" / task

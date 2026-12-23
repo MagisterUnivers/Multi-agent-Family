@@ -10,7 +10,7 @@
   - The first rejection goes back to the same child, which still knows what it read: `family brief … --again`. A new child on a stronger model takes over the second time.
   - A failure you do not want fixed can be accepted right after the report: `family resume <task> --accept "<why>"`. It used to take two more fix rounds.
   - A check that misfires can be waived when rejections alternate between checks, too.
-  - The family keeps the Figma links you gave in `.family/figma-links.md`. The designer does not ask for them twice and finds out by itself which frame is the desktop and which the phone.
+  - The family keeps the Figma links you gave in `.family/figma-links.md`. The links to the layers of one frame are all kept ([MODULE-33](docs/incidents/MODULE-33.md)). The designer does not ask for them twice and finds out by itself which frame is the desktop and which the phone.
   - A conflict may quote three words of the plan, however short ([MODULE-32](docs/incidents/MODULE-32.md)), and one you decided is no finding for the reviewer.
 - **Steady tester** (module 32). The family no longer refuses its tester's right work.
   - The command guard reads quotes in git commands: `git grep -E "a|b"` runs ([MODULE-32](docs/incidents/MODULE-32.md)). It also refuses every spelling of the git options that start another program, such as `-nO` and `--open`.
