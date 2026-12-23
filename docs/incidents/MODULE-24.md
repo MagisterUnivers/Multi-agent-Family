@@ -14,3 +14,16 @@
 - **Files:** `plugins/family/lib/measure.py`, `plugins/family/hooks/write_guard.py`, `plugins/family/bin/family`, `scripts/test_measure.py`, `scripts/test_write_guard.py`, `docs/modules/24-tester-zones.md`, `CHANGELOG.md`
 - **Notes:** Verified by unit tests and by replaying the six real calls of the live run through the fixed code. Still to be seen in a live session in auto mode, after the merge.
 - **Session:** c7150ea1-a59f-402f-bc29-bd3229db4e78
+
+## 2026-12-23 — A page measurement of many rows is lost: the browser tool cuts a text answer at 1,000 characters
+
+- **Status:** resolved
+- **Opened:** 2026-12-23 14:23 · **Resolved:** 2026-12-23 14:23
+- **Branch:** `fix/conflict-quotes`
+- **Symptom:** test-report.md: V1 says measured, but no measurement of it at 1440 confirms 44px (nine rows). The tester had measured them; the tool's answer ended in "[TRUNCATED: a string stops at 1,000 characters]", so the hook could not read it and recorded nothing, without a word.
+- **Context:** Second round of the tester trials, 2026-12-23: three answers lost in two trials, each with about nine rows and selectors of 35 characters. The first round had shorter answers (908 characters) and lost none.
+- **Cause:** The measuring script returned its answer as one JSON text. The browser tool cuts any text at 1,000 characters, which is about nine rows with real selectors. The cut text is no JSON, so the hook skipped it.
+- **Fix:** The script returns an object. The tool prints an object in full and cuts only the single texts inside it.
+- **Files:** `plugins/family/lib/measure.py`, `scripts/test_measure.py`
+- **Notes:** Checked in Chrome with the script itself: 60 rows, the most one call may have, came back whole (6,298 characters of JSON). The hook reading such an answer in a real session is still to be seen in a trial after the merge.
+- **Session:** c7150ea1-a59f-402f-bc29-bd3229db4e78
