@@ -18,7 +18,7 @@ Usage (run inside the project):
   family brief <task> <role> <token> [--dirty-ok] [--part <n>] [--again]
                                        the brief for the next child (--dirty-ok: the human allowed the
                                        coder to start on uncommitted changes; --part: one part of a split plan;
-                                       --again: only the rejection, for the same child that wrote the report)
+                                       --again: for the same child: only its rejection, or what to go on with)
   family report <task> <role> <token> [--part <n> | --waive]
                                        checks the child's report, records it, prints the next step (and
                                        the model of the next child); after the last part it merges the parts;
@@ -41,6 +41,9 @@ Usage (run inside the project):
   family improve due                   is an improvement of the family due? the score and what is missing
   family resume [<task>]               continue a paused task, or one waiting for the human after they answered
   family resume [<task>] --accept "<why>"  the human takes what the tester or reviewer fails as it is: on to the next child
+  family change <task> "<the human's words>"
+                                       the human changes what a running task is about: a decision in brief.md, back
+                                       through the planner, and a round of the coder when the code is written
   family done <task> --yes             deletes the task folder; role memory stays
   family selftest-check                after /family:mom selftest: which writes landed; removes them
 """
@@ -246,8 +249,9 @@ def small_plan(folder: Path) -> bool:
 def model_for(role: str, status: dict, folder: Path, junior: str = "") -> str:
     """The cheapest model for this child's step: the base table, haiku for the coder of a small plan and for
     the junior coders and testers of a split one, sonnet for the seniors (module 18) and the UX tester (module 24),
-    one step up the ladder per fix round of the coder and per rejected report of the role. A junior tester's own
-    rejections (its part or zone in `junior`) raise only that junior."""
+    one step up the ladder per fix round of the coder and per rejected report of the role that no accepted one followed.
+    A round the human's change added is no failure (module 34). A junior tester's own rejections (its part or zone in
+    `junior`) raise only that junior."""
     base = BASE_MODEL.get(role, "sonnet")
     small = small_plan(folder)
     phase = coder_phase(status, folder) if role == "coder" else ""
@@ -255,10 +259,16 @@ def model_for(role: str, status: dict, folder: Path, junior: str = "") -> str:
         base = "haiku"
     if role == "tester" and (junior == "ux" or (not junior and tester_phase(status, folder) == "senior")):
         base = "sonnet"
-    bumps = sum(1 for h in status.get("history") or [] if h.get("role") == role and h.get("status") == "rejected"
-                and (role != "tester" or str(h.get("part") or "") == junior))
+    open_ones = {}  # by part: two parts of a split plan report in any order
+    for h in status.get("history") or []:
+        part = str(h.get("part") or "")
+        if h.get("role") == role and h.get("parts"):  # every part was accepted and merged
+            open_ones.clear()
+        elif h.get("role") == role and (role != "tester" or part == junior):
+            open_ones[part] = open_ones.get(part, 0) + 1 if h.get("status") == "rejected" else 0
+    bumps = sum(open_ones.values())
     if role == "coder":
-        bumps += status.get("round", 0)
+        bumps += status.get("round", 0) - status.get("change_rounds", 0)
     return MODEL_LADDER[min(MODEL_LADDER.index(base) + bumps, len(MODEL_LADDER) - 1)]
 
 
@@ -496,6 +506,7 @@ def report_senior(folder: Path, status: dict, task: str, token: str, phase: str)
         print(next_action(task, status))
         return 0
     entry["files"] = sorted(changed)
+    old = phase == "split" and take_old_failures(folder, status, "split.md")
     status["history"].append(entry)
     info = status.setdefault("parts", {"done": {}})
     if phase == "split" and solo:
@@ -509,13 +520,12 @@ def report_senior(folder: Path, status: dict, task: str, token: str, phase: str)
         if status.get("learn"):  # module 23: the merged changes.md holds every part's Decisions I made
             journal_report(folder, status, task, "coder", "done")
         status["step"] += 1
-        if status["step"] >= len(status["route"]):
-            status["state"] = "finished"
-            count_finished(task)
-            audit(folder, status, task)
+        finish_if_over(folder, status, task)
         said = f"integrated, {len(changed)} seam fix(es)"
     save(folder, status)
     print(f"accepted: coder {phase} done ({said})")
+    if old:
+        print(old_failures_told(task, status))
     if trace.enabled(root()):
         print(trace.step_line(root().name, task, "coder"))
     print(next_action(task, status))
@@ -525,8 +535,9 @@ def report_senior(folder: Path, status: dict, task: str, token: str, phase: str)
 def senior_label(status: dict, folder: Path) -> str:
     if tester_phase(status, folder) == "senior":
         return " (the senior tester: the project's commands once, the requirements no part cites, the verdict)"
-    if plan_phase(status) in ("answer", "fix"):
+    if plan_phase(status) in ("answer", "fix", "change"):
         return {"answer": " (it answers the critic: plan-review.md)",
+                "change": f" (it takes the human's change {', '.join((status.get('plan_review') or {}).get('changes') or [])} into the plan)",
                 "fix": " (it fixes what the arbiter upheld: arbitration.md)"}[plan_phase(status)]
     return {"split": " (the senior coder: it writes the contracts and cuts the plan into parts)",
             "integrate": " (the senior coder: it joins the merged parts)"}.get(coder_phase(status, folder), "")
@@ -652,6 +663,7 @@ def brief_test_part(folder: Path, status: dict, task: str, token: str, part: str
     notes = ((part_test_notes(folder, part, reqs) if part not in roles.TEST_ZONES else zone_notes(folder, part))
              + f"\nReport `status: done` when its Verdict is `pass`, `status: fail` with the failures when anything "
                f"fails.\n" + command_rules())
+    notes += change_note("tester", status) + (old_failures_note("tester", status) if part == "style" else "")
     streak = junior_rejections(status, part)
     if streak:
         notes += rejected_note(streak)
@@ -973,6 +985,11 @@ def next_action(task: str, status: dict) -> str:
         return (f"next: {role} again on {model}: its report was rejected and its new brief says what to fix "
                 f"(family brief {task} {role} <token>, spawn family:{role} with model {model}, save its answer, "
                 f"family report {task} {role} <token>).")
+    if goes_on(status, role):
+        return (f"next: the same {role} goes on{senior_label(status, folder)}: it still knows what it read. Send it what family "
+                f"brief {task} {role} <token> --again prints (SendMessage, to the agent id its spawn returned), save its answer, "
+                f"family report {task} {role} <token>. Only when it cannot be reached: a new {role} on {model} (family brief "
+                f"{task} {role} <token>, spawn family:{role} with model {model}).")
     return (f"next: {role} on {model}{senior_label(status, folder)} (family brief {task} {role} <token>, spawn family:{role} with model {model}, "
             f"family report {task} {role} <token>).{accept_line(task, status)}")
 
@@ -1072,10 +1089,12 @@ def task_values(folder: Path) -> tuple:
     return next(((name, rows) for name in ("design/design.md", "plan.md") if (rows := values_table(folder, name))), ("", []))
 
 
-def check_values(folder: Path, name: str) -> None:
+def check_values(folder: Path, name: str, settled=()) -> None:
+    """`settled`: rows accepted before the code was written; the code they cite may have changed since."""
     rows = values_table(folder, name)
     brief = uncommented((folder / "brief.md").read_text())
-    wrong = values.source_faults(rows, brief, brief_decisions(folder), root())
+    wrong = [fault for fault in values.source_faults(rows, brief, brief_decisions(folder), root())
+             if not any(fault.startswith(f"{row[0]} ") for row in rows if row in settled)]
     shaped = [r for r in rows if len(r) == len(values.COLUMNS)]
     every(lambda: reject([f"{name}: {fault}" for fault in wrong]),
           lambda: reject([f"{name}: {fault}" for fault in values.coverage_faults(shaped)], Fail))
@@ -1098,13 +1117,15 @@ def check_plan_values(folder: Path, status: dict) -> None:
             raise Strict(f"plan.md touches {', '.join(visual[:3])} and has no Values table: every visual value with its "
                          f"source, or `none — <why no visual value changes>`")
         return
-    check_values(folder, "plan.md")
+    info = status.get("plan_review") or {}
+    built = info.get("phase") == "change" and info.get("built")
+    check_values(folder, "plan.md", values_table(folder, f"{info['before']}/plan.md") if built else ())
 
 
 def check_value_results(folder: Path, report: dict, status: str, measured: dict) -> None:
     """The tester's result for every row of the Values table, and what the page answered for it (module 24)."""
     name, rows = task_values(folder)
-    rows = [r for r in rows if values.flat(r[4]) != values.UNCHANGED]
+    rows = [r for r in rows if not values.stays(r[4])]
     given = values.results(plain(report.get("Values", "")))
     contradicted, confirmed, claimed = values.page_faults(rows, given, measured)
     unproved = [r for r in rows if r[0] not in confirmed]
@@ -1141,6 +1162,8 @@ def values_note(folder: Path, role: str) -> str:
             f"`- V1 — pass — `<file>:<line>` — `<the code there>` = <the value>`; `fail` with what the code says instead, "
             f"`not checked` with why. Copy the code word for word from the file you name, without `…`; the token's own line "
             f"may follow it. Compare with the table only: never correct it or add to it.\n"
+            f"- For a row in words (`OUTLINE`, size `DEFAULT`, left) every word of it stands in your line or in the code you "
+            f"quote, in any order. `everything else | spacing`: `pass — <where you looked for other margins and padding>`.\n"
             f"- `- V1 — pass — measured` is enough when the page gave the row's whole value at every width it names: one "
             f"number, colour, border or keyword. A row with several values (a font with its size and weight), a token's name or a "
             f"layout in words needs the code too. A property the page contradicts fails, whatever the code says.\n"
@@ -1162,7 +1185,8 @@ EVIDENCE = re.compile(r"`[^`]+`|\b(?:AC|R|Q|D|V)\d+\b|\bS-[A-Z]+-\d+\b|\b(?:" + 
 
 
 def plan_phase(status: dict) -> str:
-    """Where the planner's step is: '' (the author), 'decider', 'critic', 'answer', 'arbiter', 'fix' or 'done'."""
+    """Where the planner's step is: '' (the author), 'decider', 'critic', 'answer', 'arbiter', 'fix', 'change' (the
+    human's, module 34) or 'done'."""
     if next_role(status) != "planner":
         return ""
     return (status.get("plan_review") or {}).get("phase", "")
@@ -1265,7 +1289,7 @@ def plan_review_continues(folder: Path, status: dict) -> bool:
     """After the planner reports done: the next step inside the planner's, or False when the step ends."""
     info = status.setdefault("plan_review", {})
     phase = info.get("phase", "")
-    if phase == "":
+    if phase in ("", "change"):
         info["phase"] = "critic"
         return True
     if phase == "answer":
@@ -1296,6 +1320,9 @@ def end_plan_step(folder: Path, status: dict, task: str) -> None:
 
 def finish_if_over(folder: Path, status: dict, task: str) -> bool:
     if status["step"] < len(status["route"]):
+        return False
+    if open_changes(status) and "coder" in status["route"]:
+        start_change(folder, status)
         return False
     status["state"] = "finished"
     if not is_improvement(status):
@@ -1331,9 +1358,9 @@ def start_deciding(folder: Path, status: dict) -> bool:
     questions = planner_questions(folder)
     ids = [q for q, (kind, _, _) in questions.items() if kind not in roles.CRITICAL_KINDS]
     rounds = info.get("decide_rounds", 0)
-    if not status.get("auto") or status.get("learn") or not ids or rounds >= MAX_ROUNDS or info.get("phase", "") != "":
+    if not status.get("auto") or status.get("learn") or not ids or rounds >= MAX_ROUNDS or info.get("phase", "") not in ("", "change"):
         return False
-    info.update(phase="decider", questions=ids, critical=[q for q in questions if q not in ids],
+    info.update(phase="decider", asked_in=info.get("phase", ""), questions=ids, critical=[q for q in questions if q not in ids],
                 decide_rounds=rounds + 1)
     return True
 
@@ -1412,6 +1439,9 @@ def judge_inputs(folder: Path, role: str) -> list:
     names = {"critic": ("brief.md", "plan.md"), "arbiter": ("brief.md", "plan.md", "disputes.md"),
              "decider": ("brief.md", "planner/questions.md")}[role]
     inputs = [folder / name for name in names if (folder / name).exists()]
+    info = json.loads((folder / "status.json").read_text()).get("plan_review") or {}
+    if role == "critic" and info.get("before"):
+        inputs.append(folder / info["before"] / "plan.md")
     if (family_dir() / "stack.md").exists():
         inputs.append(family_dir() / "stack.md")
     inputs += [map_file(name) for name in roles.MAPS if map_file(name).is_file()]
@@ -1435,13 +1465,19 @@ def judge_notes(role: str, status: dict) -> str:
                 f"`- Q1 — human — <why>`: the human decides it.\n"
                 f"- Never edit the questions or any plan. Run only read-only git.\n")
     if role == "critic":
-        return (f"\n## You are the plan's critic\n\n"
+        info = status.get("plan_review") or {}
+        changed = (f"- **Read only the change.** The human changed the plan after it was reviewed ({', '.join(info['changes'])} in "
+                   f"brief.md's Decisions); `{info['before']}/plan.md` is the plan as it was. Comment on what the change adds, "
+                   f"leaves half done or breaks, not on what stayed.\n" if info.get("before") and not info.get("whole") else "")
+        return (f"\n## You are the plan's critic\n\n{changed}"
                 f"- A planner wrote plan.md. You did not write it and owe it nothing. Read it against the ticket's "
                 f"acceptance criteria in brief.md (word for word), the human's decisions there, the project's maps, "
                 f"stack.md, the styleguide and the code it names. Look for: a criterion the plan misses or narrows, a "
                 f"Reuse row that creates what already exists, a step that would break the code, a Quality criterion no "
                 f"diff can show, an option that is a straw man, a file the Steps need that Files lacks, an "
-                f"element or a spacing the task changes that Values does not list.\n"
+                f"element or a spacing the task changes that Values does not list, a Check the tester cannot do (it opens, "
+                f"reads, hovers, presses Tab and measures; a click, typing, Enter or Space is `for the human: <steps>`), and "
+                f"every styleguide rule the plan's own steps break: name each by its ID, so the human hears of it before the code.\n"
                 f"- Write `plan-review.md` from the template `{TEMPLATES / 'plan-review.md'}`: one line per comment, "
                 f"`- C1 — blocking|minor — <problem> — <evidence>`. Blocking only when the plan misses or breaks a "
                 f"criterion, a decision, a rule or the code, with evidence the arbiter can check: a plan section, a "
@@ -1526,7 +1562,7 @@ def report_judge(folder: Path, status: dict, task: str, token: str, role: str) -
     elif role == "decider":
         taken, back = apply_decisions(folder, status)
         left = (info.get("critical") or []) + back
-        info["phase"] = ""
+        info["phase"] = info.pop("asked_in", "")
         if left:
             wait_for_human(status, questions_wait(folder, task, left, taken))
         said = f"done (decided {', '.join(taken) or 'nothing'}" + (f"; {', '.join(left)} wait for the human)" if left else ")")
@@ -1550,6 +1586,11 @@ def check_plan_phase(folder: Path, status: dict) -> None:
     phase = plan_phase(status)
     if phase == "answer":
         check_answers(folder)
+    elif phase == "change":
+        text = (folder / "plan.md").read_text()
+        missing = [d for d in status["plan_review"]["changes"] if not re.search(rf"\b{d}\b", text)]
+        if missing:
+            raise Fail(f"plan.md does not cite {', '.join(missing)}, the human's change: say where the plan now does it")
     elif phase == "fix":
         done = {m.group(1).upper() for m in map(UPHELD_LINE.match, section_lines(folder / "plan-answers.md", "Upheld")) if m}
         missing = [c for c in (status.get("plan_review") or {}).get("upheld") or [] if c not in done]
@@ -1559,6 +1600,17 @@ def check_plan_phase(folder: Path, status: dict) -> None:
 
 def judge_notes_for_planner(status: dict) -> str:
     phase = plan_phase(status)
+    if phase == "change":
+        info = status["plan_review"]
+        wanted = [c for c in status.get("changes") or [] if c["decision"] in info["changes"]]
+        return ("\n## Take the human's change into the plan\n\n"
+                + change_lines(wanted) + "\n"
+                f"- plan.md is accepted; `{info['before']}/plan.md` keeps it as it was. Change only what this asks for, in every "
+                f"section that still says the old (Requirements, Reuse, Values, Steps, Files, Checks), and cite "
+                f"{', '.join(info['changes'])} there. It wins over an earlier decision. Ids stay; new ones go on from the last.\n"
+                + ("- The code is already built by this plan. Leave the steps that stand, add the ones that change it after the last. "
+                   "Values rows you do not touch keep their source.\n" if info.get("built") else "")
+                + "- Something it leaves open that is the human's: `needs-human`, as always.\n")
     if phase == "answer":
         return (f"\n## Answer the plan's critic\n\n"
                 f"- A fresh critic read your plan: `plan-review.md`. For each comment, fix it in plan.md and answer "
@@ -1677,8 +1729,10 @@ def token_print(path: str) -> str:
 
 def check_token_free(folder: Path) -> None:
     """Against the tokens as they were before the first coder (status.tokens), so a file with uncommitted changes of
-    the human's is held to it too."""
-    before = json.loads((folder / "status.json").read_text()).get("tokens") or {}
+    the human's is held to it too. Only the files the plan still lists: a change of the human may need a token."""
+    listed = token_free(folder)
+    before = {f: tokens for f, tokens in (json.loads((folder / "status.json").read_text()).get("tokens") or {}).items()
+              if f in listed}
     moved = sorted(f for f, tokens in before.items() if token_print(f) != tokens)
     if moved:
         raise Strict(f"{', '.join(moved)}: tokens changed, but the plan says '{NO_TOKEN_CHANGE}'. That is the human's "
@@ -2048,7 +2102,8 @@ def role_notes(role: str, status: dict) -> str:
                   + (f"- This project's styleguide tag is `{tag}`: apply the untagged rules and those tagged `[{tag}]`, "
                      f"skip rules tagged for another project.\n" if tag else
                      "- This project has no styleguide tag: apply the untagged rules only, skip every project-tagged one.\n"))
-    return notes + (command_rules() if role in SHELL_ROLES else "") + learn_note(role, status) + accepted_note(role, status)
+    return (notes + (command_rules() if role in SHELL_ROLES else "") + learn_note(role, status) + accepted_note(role, status)
+            + old_failures_note(role, status) + change_note(role, status))
 
 
 FIGMA_LINK = re.compile(r"https://(?:www\.)?figma\.com/[\w-]+/(\w+)[^\s)>\]\"'`|]*?node-id=[\w%:;-]+[^\s)>\]\"'`|]*")
@@ -2236,7 +2291,7 @@ def role_notes_of(role: str, status: dict) -> str:
                 f"stylesheet, a barrel, an index) goes under Shared: the parts write their additions to drafts and you add "
                 f"them when you join the parts.\n"
                 f"- When the plan does not cut (its pieces wait for each other), write `none — <why>` under Parts and "
-                f"no contract: one coder then builds the plan.\n"
+                f"no contract: one coder then builds the plan.\n{old_failures_rule('split.md')}"
                 f"- Do not write changes.md. Run only the commands in `{family_dir() / 'stack.md'}` and read-only git; "
                 f"never commit, stash or switch branches.\n")
     if phase == "integrate":
@@ -2273,13 +2328,15 @@ def role_notes_of(role: str, status: dict) -> str:
     if role == "coder":
         no_plan = bool(status.get("task")) and not (tasks_dir() / status["task"] / "plan.md").is_file()
         return (f"\n## For the coder\n\n"
-                + (("- There is no plan: fix exactly what the review or test report in your brief names, and nothing else.\n"
+                + (("- There is no plan: fix exactly what the review or test report in your brief names"
+                    + (" and what the human changed" if status.get("changes") else "") + ", and nothing else.\n"
                     if any(h.get("role") in roles.VERDICTS for h in status.get("history") or []) else
                     "- There is no plan: do what brief.md asks with the smallest change, in the project's own style.\n")
                    if no_plan else
                    "- Follow the plan's steps in order; a change outside its Files table is a deviation: say why in changes.md.\n")
                 +
-                (values_note(tasks_dir() / status["task"], role) if status.get("task") else "") +
+                (values_note(tasks_dir() / status["task"], role) if status.get("task") else "")
+                + (old_failures_rule("changes.md") if status.get("old_asked") else "") +
                 f"- Write `changes.md` from the template `{TEMPLATES / 'changes.md'}`. Name every file you changed.\n"
                 f"- Run only the commands in `{family_dir() / 'stack.md'}` and read-only git; never commit, stash or switch branches.\n")
     if role == "tester":
@@ -2318,7 +2375,8 @@ def role_notes_of(role: str, status: dict) -> str:
             + ("- Values: the designer writes the table in `design/design.md`; leave the plan's section out.\n"
                if "designer" in (status.get("route") or []) else
                f"- Values: every visual value the task adds or changes, with its source; `none — <why>` when there is none. A value "
-               f"no source has is a `[value]` question, never a guess.\n") +
+               f"no source has is a `[value]` question, never a guess. Elements whose space the other rows already give (inside a "
+               f"row with its gap) take one row: `everything else | spacing | all | none beyond the rows above`.\n") +
             f"- Table cells are checked word for word. Reuse: Action is one of {', '.join(REUSE_ACTIONS)} and Shared is "
             f"`yes` or `no`, nothing else in the cell; what changes goes into Found. Files: the path in backticks.\n"
             f"- A stylesheet the design map names as a token file, edited without touching a token (class rules only): "
@@ -2471,12 +2529,30 @@ def take_option(args: list, name: str):
     return value
 
 
+def goes_on(status: dict, role: str) -> str:
+    """What the child that already worked on this step hears to go on with it (module 34): the human's answers, the critic's
+    comments, a change of the plan; '' when a new child is due."""
+    last = next((h for h in reversed(status.get("history") or []) if h.get("role") == role and not h.get("part")), {})
+    if role == "planner" and last and plan_phase(status) in ("answer", "fix", "change"):
+        note = judge_notes_for_planner(status)
+    elif last and last in status["history"][-2:] and last.get("status") in ("needs-human", "blocked"):  # a decider may follow
+        note = ""
+    else:
+        return ""
+    if last.get("status") in ("needs-human", "blocked"):
+        note += ("\n## The human answered\n\nRead brief.md again: its Decisions and Links have the answers, and what you were "
+                 "blocked by may be gone. Then go on where you stopped, and finish the step.\n" + change_note(role, status))
+    return note
+
+
 def brief_again(status: dict, task: str, role: str, token: str, streak: list, part: str = "") -> int:
-    """The rejection alone, for the child that wrote the report: it has its brief and all it read (module 33)."""
-    if not streak:
+    """The rejection alone, or what to go on with, for the child that wrote the report: it has its brief and all it read
+    (module 33)."""
+    note = rejected_note(streak) if streak else "" if part else goes_on(status, role)
+    if not note:
         raise Fail(f"No report of the {role} was rejected: there is nothing to send again. {next_action(task, status)}")
     trace.set_current(root(), task, role)
-    text = (f"# Family brief: {role}, the same step again\n\nTask `{task}`. Session token: `{token}`\n{rejected_note(streak)}"
+    text = (f"# Family brief: {role}, {'the same step again' if streak else 'go on'}\n\nTask `{task}`. Session token: `{token}`\n{note}"
             f"\nYour first brief still holds: the same files, the same paths, the same form of the answer.\n")
     trace.add(root(), "brief", task=task, role=role, part=part or None, chars=len(text), again=True)
     trace.save_text(root(), task, "briefs", f"{role}-part{part}-again" if part else f"{role}-again", text, token)
@@ -2511,8 +2587,15 @@ def cmd_brief(args) -> int:
         raise Fail(f"Task {task} is {status.get('state')}. {next_action(task, status)}")
     if role != next_role(status):
         raise Fail(f"The next child of {task} is {next_role(status)}, not {role}.")
+    if role == "planner":  # the token files as the human last saw them: a planner's map edit cannot drop one
+        status["token_files"] = sorted(design_token_files() | set(status.get("token_files") or []))
+    streak = rejected_streak(status, role)
     if again:
-        return brief_again(status, task, role, token, rejected_streak(status, role))
+        if not streak and takes_changes(role, status, folder):  # it goes on with what brief.md says now
+            see_changes(status)
+        code = brief_again(status, task, role, token, streak)
+        save(folder, status)  # not before: a refused --again settles nothing
+        return code
     if role == "coder" and "baseline" not in status:
         dirty = changed_files(root())
         if dirty and not dirty_ok:
@@ -2520,11 +2603,15 @@ def cmd_brief(args) -> int:
                        f"{', …' if len(dirty) > 5 else ''}). Ask the human to commit or stash them, "
                        f"or to allow starting on top of them: family brief {task} coder <token> --dirty-ok")
         status["baseline"] = sorted(dirty or [])
-        status["tokens"] = {f: token_print(f) for f in sorted(token_free(folder))}
+    if role == "coder":
+        known = status.get("tokens") or {}
+        status["tokens"] = {f: known.get(f) or token_print(f) for f in sorted(token_free(folder))}
+        if first_build(status) and coder_phase(status, folder) in ("", "split"):
+            status["old_asked"] = True
     status["state"] = "running"
     status.pop("last_fail", None)  # the coder fixes it now
-    if role == "planner":  # the token files as the human last saw them: a planner's map edit cannot drop one
-        status["token_files"] = sorted(design_token_files() | set(status.get("token_files") or []))
+    if not streak and takes_changes(role, status, folder):
+        see_changes(status)
     save(folder, status)
     if role == "designer":
         remember_links(folder)
@@ -2535,15 +2622,17 @@ def cmd_brief(args) -> int:
     inputs += [map_file(name) for name in MAP_INPUTS.get(role, ()) if map_file(name).is_file()]
     if role in STYLE_ROLES and styleguide():
         inputs.append(styleguide())
-    last = next((h for h in reversed(status.get("history") or []) if h.get("status") != "rejected"), {})
+    # the planner may have taken a change of the human into the plan after the check that failed
+    last = next((h for h in reversed(status.get("history") or [])
+                 if h.get("status") != "rejected" and h.get("role") in ("coder", *roles.VERDICTS)), {})
     if role == "coder" and last.get("status") in roles.VERDICTS.get(last.get("role"), ()):
         inputs.append(folder / roles.MAIN_OUTPUT[last["role"]])
     outputs = [f"`{folder / out}`" for out in roles.OUTPUTS[role]]
     if role == "coder":
         outputs = [f"`{folder / CODER_OUTPUT[coder_phase(status, folder)]}`"]
     if role == "planner":
-        outputs = [f"`{folder / 'plan.md'}`"] + ([f"`{folder / 'plan-answers.md'}`"] if plan_phase(status) else [])
-        inputs += [folder / name for name in ("plan-review.md", "arbitration.md")
+        outputs = [f"`{folder / 'plan.md'}`"] + ([f"`{folder / 'plan-answers.md'}`"] if plan_phase(status) in ("answer", "fix") else [])
+        inputs += [folder / name for name in ("plan.md", "plan-review.md", "arbitration.md")
                    if plan_phase(status) and (folder / name).exists()]
     trace.set_current(root(), task, role)
     if role == "planner":
@@ -2574,7 +2663,8 @@ def retry_note(status: dict, role: str) -> str:
 
 def rejected_note(streak: list) -> str:
     return (f"\n## Your last report was rejected\n\n{streak[-1].get('reason')}\n\nYour files from that run are still "
-            f"in place. Fix what the rejection names, change nothing else, and return the report block again.\n")
+            f"in place. Fix what the rejection names, change nothing else, and return the report block again. Its summary says "
+            f"what your files say, as the first time, not what you corrected.\n")
 
 
 def brief_part(folder: Path, status: dict, task: str, token: str, part: str) -> int:
@@ -3175,6 +3265,7 @@ def cmd_report(args) -> int:
     status["history"].append(entry)
     if role == "coder" and verdict == "done":
         deliver(status)
+        old = take_old_failures(folder, status, "changes.md")
     if role == "designer":
         remember_links(folder)
     if role == "tester" and verdict in ("done", "fail"):
@@ -3190,6 +3281,13 @@ def cmd_report(args) -> int:
     elif verdict in ("blocked", "needs-human"):
         inbox.add(verdict, report["summary"], project=root().name, task=task, role=role)
         wait_for_human(status, f"The {role} reported {verdict}: {report['summary'][:300]}")
+    elif role == "planner" and verdict == "done" and open_changes(status):
+        start_change(folder, status)  # the human changed it while the planner wrote
+    elif role == "planner" and verdict == "done" and plan_phase(status) == "change" and status["plan_review"].get("built"):
+        status["plan_review"]["phase"] = "done"  # the human's own words, the go is in them
+        status["step"] = route.index("coder")
+    elif role in roles.VERDICTS and "coder" in route and status["step"] > route.index("coder") and open_changes(status):
+        start_change(folder, status, failed=verdict != "done")
     elif role == "planner" and verdict == "done" and plan_review_continues(folder, status):
         pass  # the critic, then the arbiter of what the planner disputes (module 19)
     elif role == "planner" and verdict == "done":
@@ -3222,6 +3320,8 @@ def cmd_report(args) -> int:
         finish_if_over(folder, status, task)
     save(folder, status)
     print(f"accepted: {role} {verdict}" + (f" (waived: {report['waived']})" if report.get("waived") else ""))
+    if role == "coder" and verdict == "done" and old:
+        print(old_failures_told(task, status))
     for i, rest in ((status.get("tests") or {}).get("conflicts") or {}).items() if role == "tester" else ():
         print(f"tell the human, the plan asks for what a rule of the styleguide forbids: {i} — {rest}")
     if verdict == "done" and role in ("planner", "designer"):
@@ -4085,6 +4185,166 @@ def accepted_note(role: str, status: dict) -> str:
     return f"\n## Accepted by the human\n\n{files}\n\n{use}\n"
 
 
+# ---------- what failed before the task, and the human's change (module 34)
+
+OLD_FAILURES = "Old failures"
+
+
+def first_build(status: dict) -> bool:
+    """Whether no child has touched the code yet and no check has named what fails: the time to see what is red before."""
+    return "old_failures" not in status and not any(h.get("role") in ("coder", *roles.VERDICTS) and h.get("status") != "rejected"
+                                                    for h in status.get("history") or [])
+
+
+def old_failures_rule(name: str) -> str:
+    return (f"- **Before your first change** run stack.md's lint, type-check and test commands once (not the build). What fails now "
+            f"is older than this task: list it in `{name}` under `## {OLD_FAILURES}`, `- `<command>` — `<file or test>` — <what it "
+            f"says>`, or `none`. Do not fix it, unless the task asks for it.\n")
+
+
+def take_old_failures(folder: Path, status: dict, name: str) -> list:
+    """What the coder found red before its first change; recorded once, when its brief asked for it."""
+    asked = status.pop("old_asked", False)
+    if not asked or OLD_FAILURES not in dict(sections((folder / name).read_text())):
+        return []
+    status["old_failures"] = [line.strip(" -*") for line in section_lines(folder / name, OLD_FAILURES)
+                              if "`" in line and "<command>" not in line and not re.match(r"(?i)[\s*-]*none\b", line)]
+    return status["old_failures"]
+
+
+def old_failures_told(task: str, status: dict) -> str:
+    fix = "is a new small task" if status.get("state") == "finished" else f"here: family change {task} \"<their words>\""
+    return f"tell the human, this failed before the task and nobody touches it: {'; '.join(status['old_failures'])}. The fix {fix}."
+
+
+def old_failures_note(role: str, status: dict) -> str:
+    found = status.get("old_failures") or []
+    if not found or role not in ("coder", "tester", "reviewer"):
+        return ""
+    use = {"coder": "Leave them, unless a decision in brief.md asks to fix them.",
+           "tester": "The coder saw this before its first change. Make sure of it: `git diff HEAD -- <file>` shows that the task "
+                     "changed neither the failing file nor the code it tests, and it fails in the same way. Then it is no failure "
+                     "of this task: name it in the command's row (`28 passed, 1 failed before the task`), leave it out of "
+                     "Failures, and the Verdict may be `pass`. It is a failure when the task touched it, or when a decision in "
+                     "brief.md asks to fix it.",
+           "reviewer": "They are no findings, unless a decision in brief.md asks to fix them."}[role]
+    return "\n## Failed before the task\n\n" + "\n".join(f"- {line}" for line in found) + f"\n\n{use}\n"
+
+
+def open_changes(status: dict) -> list:
+    """The human's changes that no planner or coder has seen yet."""
+    return [c["decision"] for c in status.get("changes") or [] if c.get("open")]
+
+
+def takes_changes(role: str, status: dict, folder: Path) -> bool:
+    """Whether this child's brief settles the human's open changes; the senior coder only cuts and joins the plan."""
+    return role == "planner" or (role == "coder" and not coder_phase(status, folder))
+
+
+def see_changes(status: dict) -> None:
+    info = status.get("plan_review") or {}
+    if info.get("phase") == "change":  # the planner that takes one change hears of the next one too
+        info["changes"] = list(dict.fromkeys([*info["changes"], *open_changes(status)]))
+    for change in status.get("changes") or []:
+        change["open"] = False
+
+
+def cmd_change(args) -> int:
+    if len(args) != 2 or not args[1].strip():
+        raise Fail("Usage: family change <task> \"<the human's words>\"")
+    require_gate()
+    task, words = args[0], " ".join(args[1].split())
+    folder, status = load(task)
+    state, route = status.get("state"), status.get("route") or []
+    if is_improvement(status):
+        raise Fail("An improvement is changed by its proposal, not here.")
+    if state == "finished":
+        raise Fail(f"{task} is finished: a new wish is a new task.")
+    if state == "paused":
+        raise Fail(f"{task} is paused: family resume {task} first, then the change.")
+    if not {"planner", "coder"} & set(route) and state not in ("new", "briefed"):
+        raise Fail(f"Nobody in the route of {task} ({' -> '.join(route)}) plans or builds: a change is a new task.")
+    if state in ("new", "briefed"):
+        raise Fail(f"No child has worked on {task} yet: write the change into {folder / 'brief.md'} itself.")
+    built = "baseline" in status  # the coder had its brief
+    decision = f"D{next_decision(folder)}"
+    add_decisions(folder, [f"- {decision} (changed by the human): {words}"])
+    status.setdefault("changes", []).append({"decision": decision, "words": words, "open": True,
+                                            "late": built or "planner" not in route})
+    if status.get("waiting"):  # the planner's questions wait: their answer takes the next number
+        status["waiting"] = status["waiting"].replace(f"- {decision} (", f"- D{next_decision(folder)} (")
+    if status.get("learn"):
+        journal_add(task, status, "The human changed the task", f"- {decision}: {words}")
+    planned = any(h.get("role") == "planner" and h.get("status") == "done" for h in status.get("history") or [])
+    # a child at work ends first: its report starts the change
+    now_due = (status.get("last_fail") or status.get("rounds_used_up")) if built else planned
+    if now_due:
+        start_change(folder, status, failed=bool(built))
+    save(folder, status)
+    trace.add(root(), "change", task=task, decision=decision, reason=words[:300])
+    print(f"{decision} is in brief.md." + ("" if now_due else f" The {next_role(status)} ends its step first; the change comes right "
+                                           f"after its report.") + (
+        " An answer of a child that still works on the old plan no longer counts." if now_due and not built else ""))
+    print(next_action(task, status))
+    return 0
+
+
+def start_change(folder: Path, status: dict, failed: bool = False) -> None:
+    """The human's open changes go into the plan, and after the code is written to the coder too, in one round with what a
+    check failed (`failed`)."""
+    ids, route, built = open_changes(status), status["route"], "baseline" in status
+    info = status.get("plan_review") or {}
+    if built and info.get("phase") != "change":  # a second change while the planner takes the first: one round for both
+        if not (status.get("last_fail") and failed):  # that round is counted already
+            status["round"] = status.get("round", 0) + 1
+        status["round_limit"] = max(status.get("round_limit", MAX_ROUNDS), status["round"] - 1) + 1
+        if not failed:
+            status["change_rounds"] = status.get("change_rounds", 0) + 1
+    if "planner" in route and (folder / "plan.md").is_file():
+        unread = info.get("phase") != "done"  # the critic had not finished with the plan, or with the change before this one
+        if unread and info.get("before"):
+            ids, before = list(dict.fromkeys([*info["changes"], *ids])), folder / info["before"]
+        else:
+            before = folder / f"before-{ids[0].lower()}"
+            before.mkdir(exist_ok=True)
+            shutil.copyfile(folder / "plan.md", before / "plan.md")
+        for name in ("plan-review.md", "plan-answers.md", "arbitration.md", "disputes.md"):
+            if (folder / name).is_file():
+                (folder / name).replace(before / name)  # the new critic's C1 is another comment
+        status["plan_review"] = {"phase": "change", "changes": ids, "before": before.name, "built": built,
+                                 "whole": unread and info.get("whole", not info.get("before"))}
+        status["step"] = route.index("planner")
+    elif "coder" in route:
+        status["step"] = route.index("coder")
+    for key in ("last_fail", "at_limit", "waivable"):
+        status.pop(key, None)
+    status["history"].append({"role": "human", "status": "changed", "at": now(), "decisions": ids})  # ends a streak of rejections
+    status.update(state="running", waiting=None, rounds_used_up=False)
+
+
+def change_lines(changes: list) -> str:
+    return "\n".join(f"- {c['decision']}: {c['words']}" for c in changes)
+
+
+def change_note(role: str, status: dict) -> str:
+    """For the children after a change the plan's reader may have missed: what the human wants now."""
+    late = [c for c in status.get("changes") or [] if c.get("late")]  # the others are in the plan
+    seen = [c for c in late if not c.get("open")]
+    if role == "designer" and status.get("changes") and (tasks_dir() / status["task"] / "design" / "design.md").is_file():
+        return (f"\n## Changed by the human\n\n{change_lines(status['changes'])}\n\nYour design.md stands: take this into it, and "
+                f"change nothing else.\n")
+    if role not in ("coder", "tester", "reviewer") or not late:
+        return ""
+    use = {"coder": "Build it now, together with what a report in your inputs fails.",
+           "tester": "Prove it like a requirement. A row of the Values table it replaces is `not checked — accepted (<its id>)`.",
+           "reviewer": "Judge the code by it."}[role]
+    note = f"\n## Changed by the human\n\n{change_lines(seen)}\n\nIt wins over the plan, the design and earlier decisions. {use}\n" if seen else ""
+    if role != "coder" and len(seen) < len(late):
+        note += (f"\n## Not built yet\n\n{change_lines([c for c in late if c.get('open')])}\n\nThe human asked for this while "
+                 f"you were at work or just before. The coder builds it after your report: do not fail the code for it.\n")
+    return note
+
+
 def cmd_done(args) -> int:
     if not args or args[1:] not in ([], ["--yes"]):
         raise Fail("Usage: family done <task> --yes")
@@ -4193,7 +4453,7 @@ COMMANDS = {
     "init": cmd_init, "new": cmd_new, "route": cmd_route, "brief": cmd_brief, "report": cmd_report,
     "status": cmd_status, "tasks": cmd_status, "stop": cmd_stop, "resume": cmd_resume, "done": cmd_done,
     "note": cmd_note, "inbox": cmd_inbox, "improve": cmd_improve, "debug": cmd_debug, "trace": cmd_trace,
-    "selftest-check": cmd_selftest_check, "journal": cmd_journal,
+    "selftest-check": cmd_selftest_check, "journal": cmd_journal, "change": cmd_change,
 }
 
 

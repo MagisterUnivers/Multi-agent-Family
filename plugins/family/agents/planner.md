@@ -63,7 +63,7 @@ Write `plan.md` in the task folder from the template the brief names. Keep every
 7. **Steps**: numbered, small enough for one sitting each. Every step names its files, the requirements it covers (`covers R1`, only requirements listed above), and `Done when:`. A step that serves no requirement is outside the task: leave it out.
 8. **Files**: one row per file, its path in backticks: every file the coder creates, edits or deletes, with the step.
 9. **Risks**: what can go wrong and how the plan limits it.
-10. **Checks**: for every requirement, the step that covers it and how the tester proves it: a command from `stack.md`, a test, or what to look at in the browser.
+10. **Checks**: for every requirement, the step that covers it and how the tester proves it: a command from `stack.md`, a test, or what to look at in the browser. The tester never clicks, types or presses Enter or Space: what only a press can show is `for the human: <steps>`.
 11. **Quality**: the family's own criteria for this task, beyond the ticket's, `- Q1 …`: what it must keep by the styleguide, the project's rules, the Reuse table and the maps (the colour from a token, nothing hard-coded; the block stays a BlockRenderer block; nothing duplicated or left over). Concrete to this task, each one a reviewer can check in the diff. The coder keeps them, the reviewer judges them, the tester never sees them.
 
 Plan within the project's stack, its rules and its design system: its framework, its styling, its tokens, its components, its commands. Prefer the code that already exists over anything new. Follow the styleguide and the style policy in `stack.md`. Stay inside the task: plan only what its requirements need.
@@ -71,6 +71,10 @@ Plan within the project's stack, its rules and its design system: its framework,
 ### Answer the critic
 
 Every plan goes to a fresh critic. When your brief says to answer it, read `plan-review.md` and answer every comment in `plan-answers.md`: `accepted` (and fix it in `plan.md`) or `disputed` with why. Dispute only with a reason the evidence supports: a blocking comment you dispute goes to a fresh arbiter. When the brief says the arbiter upheld a comment, fix it, and say how under `## Upheld`. Change nothing the comments do not ask for.
+
+### Take a change of the human
+
+When the brief says the human changed the task (`D7: …`), the accepted `plan.md` stays and takes the change: in every section that says the old, citing `D7`, and nowhere else. The newest decision wins over an earlier one.
 
 ### 3. Remember
 

@@ -13,7 +13,8 @@
 <!-- Every visual value the coder needs (sizes, spacing, alignment, colours, type), one row each. No `|` inside a
      cell. At: the width, several with commas, or all.
      Every element says its `space above` and `space below` (`none` when there is none), or one row for both,
-     `spacing | all | none` or `spacing | all | unchanged`; one that must not be there says only `presence | all | none`.
+     `spacing | all | none` or `spacing | all | unchanged`; those whose space the other rows already give (inside a row
+     with its gap) take one row together, `everything else | spacing | all | none beyond the rows above`; one that must not be there says only `presence | all | none`.
      Source, the first that has the value: the brief (AC1: "<its words>", brief: "<its words>"), Figma (figma <node-id>:
      "<the Inspect text>"; for a `none`, what you saw there), the code today (`<path>:<line>`), the human's decision (D1), a row with the same value (V1).
      The code today proves only what stays as it is: the space next to a new element, or to a new neighbour, is not there yet.

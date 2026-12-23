@@ -17,3 +17,7 @@
      When the plan does not cut (its pieces wait for each other), write "none — <why>" instead and no contract. -->
 - Part 1 (R1): <what> — files: `<path>`, `<path>`, `<path>`
 - Part 2 (R2): <what> — files: `<path>`, `<path>`, `<path>`
+
+## Old failures
+<!-- Only when your brief asks for it: what lint, type-check or tests already failed before your first change, one line each:
+     - `<command>` — `<file or test>` — <what it says>. "none" when nothing did. Leave the section out otherwise. -->

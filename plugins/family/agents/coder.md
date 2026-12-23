@@ -44,6 +44,7 @@ If the plan cannot work as written (a file does not exist, an API is different, 
 
 ### 2. Build
 
+- When the brief asks for it, run the project's checks **before your first change**: what is red then is older than the task. List it under `## Old failures` and leave it alone.
 - Follow the plan's steps in order. Change only what they need.
 - **Style, in this order:** Tailwind utilities if the project uses Tailwind; tokens as CSS variables (`@theme` in Tailwind v4, `:root` without it); plain CSS for what Tailwind cannot express; a TypeScript theme only if the project is already built that way. Never add Tailwind, a library or a dependency the plan does not name.
 - With a design: no hardcoded colour, size, spacing or font where a token exists.
