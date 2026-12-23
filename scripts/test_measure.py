@@ -39,6 +39,22 @@ class MeasureTest(unittest.TestCase):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, words):
                 measure.parse(text)
 
+    def test_the_script_itself_is_a_call_too(self):
+        for call in ('measure({"V1": ["h1", "color"], "U2": ["h1", "gap below", "h1 + p"]}, 375)', 'measure({"V1": ["é > p", "color"]})'):
+            with self.subTest(call=call):
+                code = measure.script(call)
+                self.assertEqual(measure.parse(code), measure.parse(call))
+                self.assertEqual(measure.script(code), code)
+
+    def test_a_script_that_is_not_ours_is_refused(self):
+        code = measure.script('measure({"V1": ["h1", "color"]}, 375)')
+        for changed in (code + "; fetch('/x')", "fetch('/x'); " + code, code.replace("measured = {}", "measured = {}, x = fetch('/x')"),
+                        code.replace("8000", "9000"), code.replace(", 375)", ", fetch('/x'))"), code.replace("375)", "375)(1)"),
+                        code.replace('["h1", "color"]', '[alert(1), "color"]')):
+            with self.subTest(changed=changed[:60]), self.assertRaises(ValueError):
+                self.assertNotEqual(changed, code)
+                measure.parse(changed)
+
     def test_the_testers_words_stay_data(self):
         hostile = 'h1"], "x": alert(1)}) `${alert(1)}` </script> \u2028 ROWS, WIDTH'
         code = measure.script("measure(" + json.dumps({"V1": [hostile, "color"]}) + ", 1440)")

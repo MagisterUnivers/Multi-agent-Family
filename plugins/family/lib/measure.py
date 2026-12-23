@@ -4,7 +4,8 @@
 """Measuring a page on this machine (module 24).
 
 The tester writes `measure({"V1": [".hero h1", "font-size"]}, 375)`. The write guard checks that form and puts the
-script below in its place; a hook records what the page answered; the CLI compares the record with the Values table.
+script below in its place, or lets that same script through when auto mode asks for it; a hook records what the page
+answered; the CLI compares the record with the Values table.
 The tester's words never become code: they reach the script as JSON.
 """
 import datetime
@@ -14,7 +15,7 @@ from pathlib import Path
 
 TOOL = "javascript_tool"
 RECORD = "measured.jsonl"  # in the task folder, where no child may write
-CALL = re.compile(r"\s*measure\(\s*(\{.*\})\s*(?:,\s*(\d{3,4})\s*)?\)\s*;?\s*", re.DOTALL)
+CALL = re.compile(r"\s*measure\(\s*(\{.*\})\s*(?:,\s*(\d{3,4}|0)\s*)?\)\s*;?\s*", re.DOTALL)
 ROW_ID = re.compile(r"[UV]\d+")
 CSS_NAME = re.compile(r"-{0,2}[a-z][\w-]*")
 # What takes a second element, and what is measured on one.
@@ -87,8 +88,11 @@ SCRIPT = r"""await (async (rows, width) => {
 
 
 def parse(text: str) -> tuple:
-    """(rows, width or 0) of a measure(…) call; ValueError says what is wrong with it."""
-    call = CALL.fullmatch(text or "")
+    """(rows, width or 0) of a measure(…) call, or of the script it became; ValueError says what is wrong with it."""
+    before, after = SCRIPT.rsplit("ROWS, WIDTH", 1)
+    if text.startswith(before) and text.endswith(after):
+        text = f"measure({text[len(before):-len(after)]})"
+    call = CALL.fullmatch(text)
     if not call:
         raise ValueError(f"the only JavaScript is {FORM}")
     try:
@@ -110,7 +114,7 @@ def parse(text: str) -> tuple:
 
 
 def script(text: str) -> str:
-    """The script that a measure(…) call stands for."""
+    """The script that a measure(…) call stands for; the script itself comes back as it is."""
     rows, width = parse(text)
     before, after = SCRIPT.rsplit("ROWS, WIDTH", 1)
     return f"{before}{json.dumps(rows)}, {width}{after}"

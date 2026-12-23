@@ -16,7 +16,7 @@ The owner asked for a tester per zone (code, UX, styleguide) and for the check t
 |---|---|---|
 | D1 | **The tester gets the human's Chrome, for pages on this machine only** (the owner's yes, 2026-12-23): `http(s)://localhost`, `127.0.0.1`, `[::1]`, `*.localhost`. It may open tabs, read, zoom, scroll, hover and press Tab. No click, no typing, no other key | hover and focus are states to test; anything more could change data |
 | D2 | **The page's address is in `brief.md` under Page**, and the human runs the page. The family starts no server. Without an address, or when the page does not answer, the browser rows stay `not checked`, as before | a dev server never ends, and only the human knows which copy it serves |
-| D3 | **The tester measures with one fixed script.** It writes `measure({"V1": [".hero h1", "font-size"]}, 375)`; the write guard accepts only that form and puts the script of `lib/measure.py` in its place. The selectors and names travel as JSON, never as code. Any other JavaScript is refused | free JavaScript in the human's browser is a way to do anything |
+| D3 | **The tester measures with one fixed script.** It writes `measure({"V1": [".hero h1", "font-size"]}, 375)`; the write guard accepts only that form and puts the script of `lib/measure.py` in its place. The selectors and names travel as JSON, never as code. Any other JavaScript is refused. The script itself passes too, unchanged: auto mode reviews a call before the hook, refuses one a hook changed, and asks for the changed input once more ([MODULE-24](../incidents/MODULE-24.md)) | free JavaScript in the human's browser is a way to do anything |
 | D4 | **A width is measured in a hidden frame** of that width, so the human's window keeps its size and widths below Chrome's smallest window work too. Hover and focus are measured in the window as it is | seen in a trial: at 375 the page gave its mobile values |
 | D5 | **A hook records what the page answered**, in `measured.jsonl` in the task folder, where no child may write. The CLI compares it with the Values table: a row the page contradicts cannot pass, "measured" without a record is rejected, and a row the page confirms needs no code quote | the model names the element; it never reports the number on its word |
 | D6 | **Measurements from before the coder's last change do not count** | a fix round changes the page |
@@ -49,7 +49,7 @@ The owner asked for a tester per zone (code, UX, styleguide) and for the check t
 - [x] a junior tester's rejected report comes back to it with the reason, and the third one in a row goes to the human
 - [x] `scripts/check.sh` passes
 - [x] three planted faults, one per zone, are each found by their own tester in one round
-- [ ] on a real task the guard's replacement of `measure(…)` runs in Claude Code and the hook records the answer
+- [ ] on a real task the guard's replacement of `measure(…)` runs in Claude Code and the hook records the answer (the first live run, 2026-12-23, showed that auto mode refuses it; the fix is to be seen live)
 
 The planted faults were tried on 2026-12-23 in a throwaway project: a heading's space overridden by a stronger rule and a link without a visible focus (UX), an `any` (styleguide), a number without its comma (the senior). Each tester found its own and only its own, and the CLI took the reports. The hooks of a branch do not run in a session, so there the page itself checked the call, ran the script of `lib/measure.py` and passed its answer to `measure_hook.py`.
 
