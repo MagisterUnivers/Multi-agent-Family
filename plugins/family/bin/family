@@ -58,6 +58,7 @@ import re  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
 from pathlib import Path, PurePosixPath  # noqa: E402
+from urllib.parse import parse_qs, urlsplit  # noqa: E402
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(PLUGIN_ROOT / "security"), str(PLUGIN_ROOT / "lib")]
@@ -2050,24 +2051,37 @@ def role_notes(role: str, status: dict) -> str:
     return notes + (command_rules() if role in SHELL_ROLES else "") + learn_note(role, status) + accepted_note(role, status)
 
 
-FIGMA_LINK = re.compile(r"https://(?:www\.)?figma\.com/[\w-]+/(\w+)[^\s)>\]\"'`|]*?node-id=([\w%:;-]+)[^\s)>\]\"'`|]*")
+FIGMA_LINK = re.compile(r"https://(?:www\.)?figma\.com/[\w-]+/(\w+)[^\s)>\]\"'`|]*?node-id=[\w%:;-]+[^\s)>\]\"'`|]*")
 
 
 def figma_links() -> Path:
     return family_dir() / "figma-links.md"
 
 
+def figma_node(url: str) -> tuple:
+    """What a link opens: the file, the frame, and the layer inside it. The layers of a component share its node-id and
+    differ only in sublayer-id."""
+    said = parse_qs(urlsplit(url).query)
+    return (FIGMA_LINK.match(url).group(1), *(said.get(key, [""])[0].replace(":", "-") for key in ("node-id", "sublayer-id")))
+
+
 def remember_links(folder: Path) -> None:
-    """Keeps every Figma link of the task for the next ones, one line each, with what the designer or the human calls
-    it: nobody is asked twice for a link (module 33)."""
-    known, path = {}, figma_links()
-    for source in (path, folder / "brief.md", folder / "design" / "design.md"):
+    """Keeps every Figma link of the task for the next ones, one line each, with what the designer calls it, or else the
+    human: nobody is asked twice for a link (module 33)."""
+    known, path, design = {}, figma_links(), folder / "design" / "design.md"
+    for source in (path, folder / "brief.md", design):
+        label = ""  # `Desktop:` above a list of links belongs to each of them
         for line in uncommented(source.read_text()).splitlines() if source.is_file() else []:
-            for link in FIGMA_LINK.finditer(line):
-                node = (link.group(1), link.group(2).replace("%3A", "-").replace(":", "-"))
-                words = " ".join(re.sub(r"[*_`<>|]|\[\s*\]|\(\s*\)", " ", FIGMA_LINK.sub(" ", line)).split()).strip(" -—–:,")
-                if words or node not in known:
-                    known[node] = (link.group(0).rstrip(".,;"), words[:160])
+            links = list(FIGMA_LINK.finditer(line))
+            if not links:
+                label = line.strip(" -*#:") if line.rstrip().endswith(":") else ""
+            for link in links:
+                url, words = link.group(0).rstrip(".,;"), re.sub(r"[*_`<>|]|\[\s*\]|\(\s*\)", " ", FIGMA_LINK.sub(" ", line))
+                words = " ".join(words.split()).strip(" -—–:,")
+                words = ", ".join(w for w in (label, words) if w)[:160]
+                node = figma_node(url)
+                if node not in known or words and (source == design or not known[node][1]):
+                    known[node] = (url, words)
     if known:
         path.write_text("# Figma links the human gave in this project\n\n"
                         + "".join(f"- {url}{f' — {words}' if words else ''}\n" for url, words in known.values()))
