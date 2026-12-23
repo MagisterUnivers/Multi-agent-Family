@@ -22,6 +22,9 @@ A tester that does what its brief says must not be refused.
 | D6 | **A test command that ran no tests is no pass.** The tester writes how many tests ran; a report that passes with a test command that ran none is rejected, unless the project has no test files. When it prints nothing, the tester runs it once more with `--no-watchman` if it is jest | in some sessions jest with watchman finds no test, prints nothing and exits 0 |
 | D7 | **The brief names what works**: `V1` and `U1` as the only row ids of `measure(…)`, `git ls-files` when Glob is missing, exact quotes from the file that is named, and that a remark is no failure | each of them was a refusal or a rejection |
 
+| D8 | **The page answers `measure(…)` with an object**, not with a text | the browser tool cuts a text at 1,000 characters, about nine rows; the second round of trials lost three answers that way ([MODULE-24](../incidents/MODULE-24.md)) |
+| D9 | **A check reads what a line means, not how it is punctuated**: a quote of the plan counts wherever it stands in the line, and a line may sum up measurements by naming their ids | the first version of D5 rejected three right reports for the words after the quote |
+
 ## Files
 
 - `plugins/family/lib/roles.py`: `may_run`; `lib/measure.py`: the text about row ids; `lib/values.py`: quotes.

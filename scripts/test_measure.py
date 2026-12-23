@@ -64,12 +64,17 @@ class MeasureTest(unittest.TestCase):
 
     def test_the_answer_is_found_in_any_shape(self):
         text = json.dumps(ANSWER)
-        for response in (text, text + "\n\nTab Context:\n- tab 1", [{"type": "text", "text": text}, {"type": "text", "text": "Tab"}],
+        for response in (json.dumps(ANSWER, indent=2), text, text + "\n\nTab Context:\n- tab 1", [{"type": "text", "text": text}, {"type": "text", "text": "Tab"}],
                          {"content": [{"type": "text", "text": text}]}, json.dumps({"result": text})):
             with self.subTest(response=response):
                 self.assertEqual(measure.answer(response), ANSWER)
         for response in ("family: not a page of this machine", None, {"a": 1}, "{broken", '{"measured": 1}'):
             self.assertEqual(measure.answer(response), {})
+
+    def test_the_page_answers_with_an_object(self):
+        # the browser tool cuts a text at 1,000 characters, about nine rows, and the record was lost (MODULE-24)
+        self.assertIn("return {measured, width: at, path: location.pathname};", measure.SCRIPT)
+        self.assertNotIn("JSON.stringify", measure.SCRIPT)
 
     def test_the_hook_is_wired_to_the_browsers_javascript(self):
         plugin = Path(measure.__file__).resolve().parents[1]

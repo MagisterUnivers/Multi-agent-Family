@@ -84,7 +84,7 @@ SCRIPT = r"""await (async (rows, width) => {
   }
   const at = view.innerWidth;
   if (frame) frame.remove();
-  return JSON.stringify({measured, width: at, path: location.pathname});
+  return {measured, width: at, path: location.pathname};  // an object: the browser tool cuts a text at 1,000 characters
 })(ROWS, WIDTH)"""
 
 

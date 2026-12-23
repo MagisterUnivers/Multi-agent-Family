@@ -14,3 +14,16 @@
 - **Files:** `plugins/family/lib/roles.py`, `scripts/test_write_guard.py`
 - **Notes:** Checked with 3000 random commands the guard lets through, run in bash and zsh against a stub git: none started anything else. Of the recorded git commands with such characters 152 now pass; the sample of the refused ones looked at were real chains, pipes or redirections.
 - **Session:** c7150ea1-a59f-402f-bc29-bd3229db4e78
+
+## 2026-12-23 — A conflict with the plan's exact words is rejected when the sentence goes on after the quote
+
+- **Status:** resolved
+- **Opened:** 2026-12-23 14:20 · **Resolved:** 2026-12-23 14:23
+- **Branch:** `fix/conflict-quotes`
+- **Symptom:** rejected: S-GEN-02 is a conflict without the words that ask for it. The tester had written: conflict — plan: "formatPrice with its test — files: `src/lib/pricing.ts`, …" and Files table … ; the quoted words are in plan.md word for word.
+- **Context:** Second round of the tester trials, 2026-12-23. It rejected the first styleguide report in all three trials whose plan breaks a rule; each time the report was right and a second run on a dearer model only cut the sentence short.
+- **Cause:** PLAN_WORDS accepted a quote only when a dash, a punctuation mark or the end of the line followed it. A sentence that goes on ("…" and Files table …, "…" (Files table …)) hid the quote. The check of a "measured" line had the same flaw: it wanted the answer under the line's own id, though a line may sum up several measurements.
+- **Fix:** Any quoted words of the line count, whatever follows them; they must still be in the plan and at least 12 characters long. A "measured" line passes when it names an id that the page answered for.
+- **Files:** `plugins/family/bin/family`, `scripts/test_family_cli.py`
+- **Notes:** The five conflicts of the three rejected reports pass as first written.
+- **Session:** c7150ea1-a59f-402f-bc29-bd3229db4e78
