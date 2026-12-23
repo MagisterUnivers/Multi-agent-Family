@@ -9,6 +9,7 @@
   - A final answer wrapped in a code block is read, and a quote shortened with `…` is proof when its pieces stand in the file.
   - When the plan itself asks for what the styleguide forbids, the tester reports a `conflict` with the plan's words instead of a failure. Mom tells the human, and the task does not go back to the coder.
   - A test command that ran no tests is no pass when the project has tests.
+  - Measuring many rows at once no longer loses the answer: the browser tool cuts a text at 1,000 characters, so the page answers with an object ([MODULE-24](docs/incidents/MODULE-24.md)).
 - **Tester zones** (module 24). The tester looks at the running page and measures it.
   - `brief.md` has a **Page** section: the address on your machine where the task shows. You run the app; without an address the tester works as before.
   - The tester writes `measure({"V1": [".hero h1", "font-size"]}, 375)`. The guard puts one fixed script in its place, a hook records what the page answered, and the CLI compares that with the Values table. A value the page contradicts cannot pass, whatever the code or the tester says.
