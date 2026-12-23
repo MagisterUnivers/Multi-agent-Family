@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+- **Changing your mind** (module 34). You can change a running task in one sentence, and an old red test no longer blocks it.
+  - Tell Mom what you want instead. Before the code the plan takes it and the critic reads the change; after the code the coder builds it in one round with whatever a check failed: `family change <task> "<your words>"`. It is no failed round and costs no dearer model.
+  - The coder runs the project's checks before its first change. What was red already is told to you once, and the tester may still pass the task.
+  - The child that asked you something, or that the critic answered, goes on itself instead of a new one that reads the project again.
+  - A corrected report no longer makes the later runs of that role dearer.
+  - A value in words is proved by its words, in any order; `unchanged (why)` is `unchanged`; one row may answer for the spacing of everything the table does not name.
+  - What only a press can show is marked `for the human` in the plan, and the critic names every styleguide rule the plan's steps break before the code is written.
 - **Clear rules** (module 33). A right report passes the first time, and a rejection costs a correction instead of a new run.
   - The planner's maps and the designer's Values table are no longer rejected for how a right row is written, and the planner hears every fault of its maps at once. A row may cite several sources, a decision with its words, or say in words what the CSS says. Two sources with different numbers still need `; conflict: …` ([MODULE-15](docs/incidents/MODULE-15.md), [MODULE-31](docs/incidents/MODULE-31.md)).
   - The page and the Values table are compared by meaning: `rgb(17, 136, 204)` is `#1188CC`, `align-self: stretch` is `stretch`. A distance with a border or a padding in it is no contradiction any more; it has to be proved by the property itself or by the code. One cause is one fault ([MODULE-24](docs/incidents/MODULE-24.md)).
