@@ -119,6 +119,50 @@ def conflicts(table: list) -> list:
     return [f"{row[0]} ({row[1]}, {row[2]}): {row[4]} from {row[5]}" for row in table if CONFLICT.search(row[5])]
 
 
+def page_agrees(value: str, got: str):
+    """Whether a measured value is the table's; None when the two cannot be compared (a token's name, a keyword)."""
+    value, got = flat(re.split(r"\s\(", value)[0]), flat(got)
+    if re.fullmatch(r"#[0-9a-f]{3}|#[0-9a-f]{6}|#[0-9a-f]{8}", value) and got.startswith("#"):
+        return got == (value if len(value) > 4 else "#" + "".join(2 * c for c in value[1:]))
+    number = re.compile(r"(-?\d*\.?\d+)(px)?")
+    wanted, found = number.fullmatch("0px" if value == "none" else value), number.fullmatch(got)
+    if not wanted or not found or (wanted.group(2) != found.group(2) and float(wanted.group(1)) != 0):
+        return None
+    return abs(float(wanted.group(1)) - float(found.group(1))) <= (0.5 if found.group(2) else 0.01)
+
+
+def on_the_page(row: list, at: dict) -> tuple:
+    """(confirmed, what contradicts it): a row against its measurements {width: {"value": …}}. Confirmed: the page
+    has the value at every width the row names, or at the one measured when it names none."""
+    named = [int(w) for w in widths(row[3]) if w.isdigit()]
+    agreed, against = set(), []
+    for width, measured in sorted(at.items()):
+        if named and width not in named:
+            continue
+        agrees = page_agrees(row[4], measured.get("value") or "")
+        if agrees:
+            agreed.add(width)
+        elif agrees is False:
+            against.append(f"{measured['value']} at {width}")
+    return bool(agreed) and set(named) <= agreed and not against, ", ".join(against)
+
+
+def page_faults(table: list, given: dict, measured: dict) -> tuple:
+    """(faults, the rows the page confirms): a pass the page contradicts, or a "measured" nobody measured."""
+    faults, confirmed = [], set()
+    for row in table:
+        result, rest = given.get(row[0], ("", ""))
+        ok, against = on_the_page(row, measured.get(row[0]) or {})
+        if result == "pass" and against:
+            faults.append(f"{row[0]} passes, but the page has {against} and the table says {row[4]}")
+        elif result == "pass" and ok:
+            confirmed.add(row[0])
+        elif result == "pass" and re.search(r"\bmeasured\b", rest) and not re.search(r"\bnot measured\b", rest):
+            faults.append(f"{row[0]} says measured, but no measurement of it at {row[3]} confirms {row[4]}: measure it, or "
+                          f"prove it from the code")
+    return faults, confirmed
+
+
 def results(body: str) -> dict:
     """{V1: (result, the rest of the line)} of the test report's Values; the first line wins."""
     found = {}

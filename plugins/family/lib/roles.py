@@ -12,6 +12,8 @@ import shlex
 import subprocess
 from pathlib import Path, PurePosixPath
 
+import measure
+
 ROLES = ("planner", "designer", "coder", "tester", "reviewer", "improver")
 FAMILY = ".family"
 
@@ -82,6 +84,9 @@ QUESTION_KINDS = ("token", "component", "content", "dependency", "delete", "valu
 CRITICAL_KINDS = ("content", "dependency", "delete")
 DECISION_SECTIONS = ("Decisions",)
 TEST_PART_SECTIONS = ("Requirements", "Failures", "Verdict")
+# The testers of one zone (module 24): their test-report-<zone>.md and its sections.
+TEST_ZONES = ("ux", "style")
+TEST_ZONE_SECTIONS = ("Checks", "Failures", "Verdict")
 # Sections of the reviewer's review.md, and the severities of a finding (only nits allow an approve).
 REVIEW_SECTIONS = ("Findings", "Quality", "Checked and clean", "Verdict")
 SEVERITIES = ("bug", "rule", "perf", "leftover", "docs", "scope", "nit")
@@ -93,7 +98,7 @@ PROPOSAL_SECTIONS = ("Notes", "Cause", "Change", "Files", "Test", "Task for the 
 # the checks that enforce it. No family child writes them there, and no proposal may name them.
 PROTECTED = ("LICENSE", "plugins/family/LICENSE", "plugins/family/security/", "plugins/family/hooks/",
              "plugins/family/lib/roles.py", "plugins/family/lib/inbox.py",  # they run inside the guard
-             "plugins/family/lib/leaks.py",
+             "plugins/family/lib/leaks.py", "plugins/family/lib/measure.py",
              "plugins/family/lib/trace.py",  # and in the trace hook: what the family records about itself
              "scripts/check.sh", "scripts/sign-release.sh", "scripts/issue-permission.sh", ".github/")
 # The plugin's own folders, as a proposal may name them relative to the plugin.
@@ -180,8 +185,8 @@ def _in_task(role: str, parts: tuple) -> bool:
         return True
     if role == "coder" and len(parts) == 1 and re.fullmatch(r"changes-\d+\.md", parts[0]):
         return True  # a part's changes (module 13)
-    if role == "tester" and len(parts) == 1 and re.fullmatch(r"test-report-\d+\.md", parts[0]):
-        return True  # a junior tester's part (module 18)
+    if role == "tester" and len(parts) == 1 and re.fullmatch(rf"test-report-(\d+|{'|'.join(TEST_ZONES)})\.md", parts[0]):
+        return True  # a junior tester's part (module 18) or zone (module 24)
     for out in OUTPUTS[role]:
         if out.endswith("/"):
             if len(parts) > 1 and parts[0] == out[:-1]:
@@ -332,18 +337,44 @@ def repo_path(name: str, plugin_root: str = "") -> str:
     return name
 
 
-# Claude in Chrome: only the designer uses it, read-only, on Figma.
+# Claude in Chrome: the designer reads Figma in it, the tester looks at pages of this machine (module 24).
 BROWSER_PREFIX = "mcp__claude-in-chrome__"
 BROWSER_READ = ("tabs_context_mcp", "tabs_create_mcp", "tabs_close_mcp", "get_page_text", "read_page", "find")
 COMPUTER_READ = ("screenshot", "zoom", "scroll", "scroll_to", "hover")  # no click, no typing, no keys
+# After the host only a port, a path, a query or nothing: http://localhost@elsewhere.com is elsewhere.
+LOCAL_PAGE = re.compile(r"https?://(?:localhost|127\.0\.0\.1|\[::1\]|(?:[\w-]+\.)+localhost)(?::\d{1,5})?(?=[/?#\s]|$)[^\s`<>\\]*",
+                        re.IGNORECASE)
+FOCUS_KEYS = ("tab", "shift+tab")  # they move the focus and change nothing
+
+
+def _may_test_in_browser(tool: str, tool_input: dict) -> str:
+    if tool == "navigate":
+        url = str(tool_input.get("url") or "")
+        return "" if LOCAL_PAGE.fullmatch(url) or url in ("back", "forward") else \
+            "the tester opens only pages of this machine (http://localhost…)"
+    if tool == "computer":
+        action = str(tool_input.get("action") or "")
+        keys = str(tool_input.get("text") or "").casefold().split()
+        if action in COMPUTER_READ + ("wait",) or (action == "key" and keys and all(k in FOCUS_KEYS for k in keys)):
+            return ""
+        return f"the tester looks, hovers and presses Tab, nothing else: no {action or 'action'}"
+    if tool == measure.TOOL:
+        try:
+            measure.parse(str(tool_input.get("text") or ""))
+            return ""
+        except ValueError as err:
+            return str(err)
+    return "the tester uses tabs, navigate, page text, zoom, hover, Tab and measure(…)"
 
 
 def may_browse(role: str, tool: str, tool_input: dict) -> str:
     """'' when a family child may use this Claude in Chrome tool with this input; otherwise why not."""
-    if role != "designer":
+    if role not in ("designer", "tester"):
         return f"the {role} does not use the browser"
     if tool in BROWSER_READ:
         return ""
+    if role == "tester":
+        return _may_test_in_browser(tool, tool_input)
     if tool == "navigate":
         url = str(tool_input.get("url") or "")
         if re.match(r"^(https://)?(www\.)?figma\.com/", url) or url in ("back", "forward"):

@@ -34,6 +34,7 @@ sys.path[:0] = [str(PLUGIN_ROOT / "security"), str(PLUGIN_ROOT / "lib")]
 import gate  # noqa: E402
 import inbox  # noqa: E402
 import leaks  # noqa: E402
+import measure  # noqa: E402
 import roles  # noqa: E402
 import trace  # noqa: E402
 
@@ -125,8 +126,8 @@ def no_secret(agent: str, does: str, text: str, tops: tuple, kept: str = "") -> 
                      f"(agent_type={agent})", note=f"{agent} tried to {does} a secret's value")
 
 
-def decide(event: dict) -> None:
-    """Returns when the write may go ahead; raises Denied otherwise."""
+def decide(event: dict):
+    """Returns when the call may go ahead, with the input to use instead when it must change; raises Denied otherwise."""
     agent = str(event.get("agent_type") or "")
     if not agent.startswith("family:"):
         return
@@ -150,6 +151,8 @@ def decide(event: dict) -> None:
         if why:
             raise Denied(f"family browser guard: {agent} may not use {tool}: {why}. (agent_type={agent})",
                          note=f"{agent} used {tool}: {why}")
+        if tool == roles.BROWSER_PREFIX + measure.TOOL:
+            return {**tool_input, "text": measure.script(str(tool_input.get("text")))}
         return
     if event.get("tool_name") == "Bash":
         stack = roles.family_root(cwd) / roles.FAMILY / "stack.md"  # a worktree's commands are its project's
@@ -195,7 +198,9 @@ def decide(event: dict) -> None:
 def main() -> int:
     try:
         event = json.load(sys.stdin)
-        decide(event)
+        instead = decide(event)
+        if instead:  # no permissionDecision: the human's own permission rules still apply to the changed call
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": instead}}))
         return 0
     except Denied as err:
         reason = str(err)
