@@ -285,10 +285,18 @@ class WriteGuardTest(SignedPluginCase):
         self.assertEqual((self.updated["action"], self.updated["tabId"]), ("javascript_exec", 7))
         self.assertTrue(self.updated["text"].startswith("await (async (rows, width)"))
         self.assertTrue(self.updated["text"].endswith('})({"V1": ["h1", "font-size"]}, 375)'))
-        for text in ("document.title", 'measure({"V1": ["h1", "font-size"]}); fetch("/x")'):
+        script = self.updated["text"]
+        for text in ("document.title", 'measure({"V1": ["h1", "font-size"]}); fetch("/x")', script + "; fetch('/x')"):
             self.assertIn("the only JavaScript", self.browse("family:tester", "javascript_tool", text=text))
         for role in ("coder", "reviewer"):
             self.assertIn("does not use the browser", self.browse(f"family:{role}", "javascript_tool", text='measure({"V1": ["h1", "color"]})'))
+
+    def test_the_script_auto_mode_asks_for_passes_unchanged(self):
+        call = 'measure({"V1": ["h1", "font-size"]}, 375)'
+        self.assertIsNone(self.browse("family:tester", "javascript_tool", text=call))
+        script, self.updated = self.updated["text"], None
+        self.assertIsNone(self.browse("family:tester", "javascript_tool", text=script))
+        self.assertIsNone(self.updated)
 
     # who the guard ignores
     SECRET = "q7Zp" + "4Lm9Xw2Rt6Vb8Nc3"  # made up

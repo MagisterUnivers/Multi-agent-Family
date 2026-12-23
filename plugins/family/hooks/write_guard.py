@@ -152,7 +152,9 @@ def decide(event: dict):
             raise Denied(f"family browser guard: {agent} may not use {tool}: {why}. (agent_type={agent})",
                          note=f"{agent} used {tool}: {why}")
         if tool == roles.BROWSER_PREFIX + measure.TOOL:
-            return {**tool_input, "text": measure.script(str(tool_input.get("text")))}
+            code = measure.script(str(tool_input.get("text")))
+            # auto mode reviews a call before this hook: one changed here is refused, and it asks for the script itself
+            return None if code == tool_input.get("text") else {**tool_input, "text": code}
         return
     if event.get("tool_name") == "Bash":
         stack = roles.family_root(cwd) / roles.FAMILY / "stack.md"  # a worktree's commands are its project's
