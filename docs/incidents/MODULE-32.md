@@ -27,3 +27,15 @@
 - **Files:** `plugins/family/bin/family`, `scripts/test_family_cli.py`
 - **Notes:** The five conflicts of the three rejected reports pass as first written.
 - **Session:** c7150ea1-a59f-402f-bc29-bd3229db4e78
+
+## 2026-12-23 — A conflict with a short but exact quote of the plan is rejected, and the message does not say why
+
+- **Status:** resolved
+- **Opened:** 2026-12-23 17:02 · **Resolved:** 2026-12-23 17:03
+- **Branch:** `module/33-clear-rules`
+- **Symptom:** The styleguide tester quoted the plan word for word (three words, 11 characters without the code marks) and was rejected twice with "a conflict without the words that ask for it". The check wants at least 12 characters and its message does not mention that.
+- **Context:** Trial lab-1, 2026-12-23. The third report passed only after Mom read the family's own code and told the tester about the length.
+- **Cause:** rule_conflicts() took a quote only from 12 characters on, to refuse a single common word, and its message did not say so.
+- **Fix:** A quote of the plan counts from three words or twelve characters, and the message says "three words or more, word for word".
+- **Files:** `plugins/family/bin/family`, `scripts/test_family_cli.py`
+- **Session:** c7150ea1-a59f-402f-bc29-bd3229db4e78

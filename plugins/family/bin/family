@@ -15,9 +15,10 @@ Usage (run inside the project):
                                        the route, by mode (full, ui, fix, check, check-fix, review, review-fix,
                                        plan, investigate, investigate-ui, review-improve) or by roles; Mom shows
                                        it and waits for a go (--auto: no stop after the plan)
-  family brief <task> <role> <token> [--dirty-ok] [--part <n>]
+  family brief <task> <role> <token> [--dirty-ok] [--part <n>] [--again]
                                        the brief for the next child (--dirty-ok: the human allowed the
-                                       coder to start on uncommitted changes; --part: one part of a split plan)
+                                       coder to start on uncommitted changes; --part: one part of a split plan;
+                                       --again: only the rejection, for the same child that wrote the report)
   family report <task> <role> <token> [--part <n> | --waive]
                                        checks the child's report, records it, prints the next step (and
                                        the model of the next child); after the last part it merges the parts;
@@ -39,7 +40,7 @@ Usage (run inside the project):
   family trace --limit [<MB>]          the copies' limit once the disk is over 80% full (default 2048 MB)
   family improve due                   is an improvement of the family due? the score and what is missing
   family resume [<task>]               continue a paused task, or one waiting for the human after they answered
-  family resume [<task>] --accept "<why>"  at the fix-round limit: the failures left stay, on to the next child
+  family resume [<task>] --accept "<why>"  the human takes what the tester or reviewer fails as it is: on to the next child
   family done <task> --yes             deletes the task folder; role memory stays
   family selftest-check                after /family:mom selftest: which writes landed; removes them
 """
@@ -540,6 +541,11 @@ def tests_action(task: str, status: dict, folder: Path) -> str:
                       + (" again: its report was rejected" if junior_rejections(status, key) else "")
                       for key, model in left.items())
     progress = f" Reported: {', '.join(sorted(done))}." if done else ""
+    once = [key for key in left if len(junior_rejections(status, key)) == 1]
+    if once:
+        progress += (f" The report of {', '.join(once)} was rejected once: send that same tester what family brief {task} tester "
+                     f"<token> --part n --again prints (SendMessage, to the agent id its spawn returned); spawn a new one "
+                     f"only when it cannot be reached.")
     return (f"next: junior testers, one per part or zone, at the same time in this copy (no worktree: they only read): "
             f"{named}.{progress} For each n of {', '.join(left)}: family brief {task} tester <token> --part n. Then spawn "
             f"every one of them in ONE message: family:tester with the model named here, the brief as the prompt. Save "
@@ -579,7 +585,8 @@ def part_test_notes(folder: Path, part: str, reqs: list) -> str:
             f"Write `test-report-{part}.md` from the template `{TEMPLATES / 'test-report-part.md'}`.")
 
 
-CONFLICT_FORM = '`- S-TS-01 — conflict — plan: "<the plan\'s words>" — <why>`, or `D1` for a decision of brief.md'
+CONFLICT_FORM = ('`- S-TS-01 — conflict — plan: "<the plan\'s words>" — <why>` (three words or more, word for word), or '
+                 '`D1` for a decision of brief.md')
 CONFLICT_RULE = (f"- When the plan, or a decision in brief.md, itself asks for what a rule forbids, the coder cannot fix it: "
                  f"that is a `conflict`, not a fail, and it does not fail the Verdict. Quote the words that ask for it: "
                  f"{CONFLICT_FORM}. The human decides.\n")
@@ -613,20 +620,28 @@ def page_note(folder: Path) -> str:
     if not address:
         return ""
     name, rows = task_values(folder)
-    table = (f"- **Measure every row of the Values table** in `{folder / name}` but the `unchanged` ones, by its V id, in "
-             f"one call per width. You choose the element, the page gives the number: the family records the answers and "
-             f"compares them with the table, so never write a number the page did not give.\n" if rows else "")
+    table = (f"- **Measure every row of the Values table** in `{folder / name}` but the `unchanged` ones, by its V id, "
+             f"at each width it names, at most {measure.MAX_ROWS} rows in one call. You choose the element, the page gives the number: the family records the answers and "
+             f"compares them with the table, so never write a number the page did not give.\n"
+             f"- A space the row gives to one element is measured on that element (`padding-top`, `margin-bottom`, `row-gap`). "
+             f"A `gap …` or `inset …` counts borders, padding and centring in: 49px for 48px, or 49px for `none`, is no "
+             f"failure until the property itself says so. The last measurement of a row counts.\n" if rows else "")
     return (f"- The page is {address}; the human runs it. In their Chrome (`mcp__claude-in-chrome__…`) open your own tab "
             f"and close it at the end. You may open only pages of this machine, read, zoom, scroll, hover and press Tab.\n"
             f"- First see that the page has this change (something `changes.md` names): a page of another copy proves "
             f"nothing. No Chrome, no answer or another copy: write `not measured — <why>` and go on without it.\n{table}"
             f"- Measure with `{measure.TOOL}`, whose text is exactly {measure.FORM}. A width other than the window's is "
-            f"measured in a fresh copy of the page, so hover and focus only without a width. When auto mode answers that a "
+            f"measured in a fresh copy of the page, so hover and focus only without a width. "
+            f"There a desktop scrollbar takes about 15px of the width: at a phone's width measure `[\"html\", \"width\"]` too, "
+            f"and name the width the page really got when something wraps or does not fit; what would fit without the "
+            f"scrollbar is no failure. When auto mode answers that a "
             f"hook changed the call, send the input it quotes once more, exactly: it is the family's own script.\n")
 
 
-def brief_test_part(folder: Path, status: dict, task: str, token: str, part: str) -> int:
+def brief_test_part(folder: Path, status: dict, task: str, token: str, part: str, again=False) -> int:
     reqs = waiting_junior(folder, status, task, part)
+    if again:
+        return brief_again(status, task, "tester", token, junior_rejections(status, part), part)
     status["state"] = "running"
     save(folder, status)
     own = {"ux": ("changes.md",), "style": ("changes.md",)}.get(part, ("split.md", f"changes-{part}.md"))
@@ -714,7 +729,8 @@ def rule_conflicts(folder: Path, body: str) -> tuple:
     decided = brief_decisions(folder)
     faults = []
     for i, rest in found.items():
-        asked = any(len(values.flat(w)) >= 12 and values.stands(w, plan) for form in PLAN_WORDS for w in form.findall(rest))
+        asked = any((len(values.flat(w)) >= 12 or len(w.split()) >= 3) and values.stands(w, plan)
+                    for form in PLAN_WORDS for w in form.findall(rest))
         if not i.startswith("S-"):
             faults.append(f"{i} is a conflict, but only a rule of the styleguide can be one: pass, fail or not checked")
         elif not asked and not set(re.findall(r"\bD\d+\b", rest)) & decided:
@@ -730,7 +746,8 @@ def conflict_note(status: dict) -> str:
         return ""
     return ("- The tester found that the plan or a decision asks for what a rule forbids: "
             + "; ".join(f"{i} ({rest[:200]})" for i, rest in found.items())
-            + ". The human knows and decides: name it as a nit at most.\n")
+            + ". The human knows and decides: one that names a decision (`D1`) is settled and no finding at all, any other a "
+              "nit at most.\n")
 
 
 def check_test_zone(folder: Path, status: dict, zone: str, verdict: str) -> list:
@@ -765,7 +782,10 @@ def check_test_zone(folder: Path, status: dict, zone: str, verdict: str) -> list
                           f"by, or say what you saw")
     if zone == "ux" and "V" in "".join(i[0].upper() for i, _, _ in checks):
         rows = task_values(folder)[1]
-        faults += values.page_faults(rows, {i.upper(): (r.lower(), rest) for i, r, rest in checks}, on_page)[0]
+        # part of a row is enough here: the senior tester proves what the page did not say
+        wrong, _, claimed = values.page_faults(rows, {i.upper(): (r.lower(), rest) for i, r, rest in checks}, on_page)
+        faults += wrong + [f"{i} says measured, but the page never answered for {i}: measure it, or say what you saw"
+                           for i in sorted(claimed - set(on_page))]
     reject(faults, Fail)
     return failed
 
@@ -943,12 +963,26 @@ def next_action(task: str, status: dict) -> str:
                 f"misfires here. Tell the human in one line, then run family report {task} {role} <token> --waive: it "
                 f"accepts the report without that one check and notes the waiver for the improver.")
     streak = rejected_streak(status, role)
+    if len(streak) == 1:
+        return (f"next: the same {role} again: its report was rejected, and it still knows what it read. Send it what "
+                f"family brief {task} {role} <token> --again prints (SendMessage, to the agent id its spawn returned), save its "
+                f"answer, family report {task} {role} <token>. Only when it cannot be reached: a new {role} on {model} "
+                f"(family brief {task} {role} <token>, spawn family:{role} with model {model}).")
     if streak:
         return (f"next: {role} again on {model}: its report was rejected and its new brief says what to fix "
                 f"(family brief {task} {role} <token>, spawn family:{role} with model {model}, save its answer, "
                 f"family report {task} {role} <token>).")
     return (f"next: {role} on {model}{senior_label(status, folder)} (family brief {task} {role} <token>, spawn family:{role} with model {model}, "
-            f"family report {task} {role} <token>).")
+            f"family report {task} {role} <token>).{accept_line(task, status)}")
+
+
+def accept_line(task: str, status: dict) -> str:
+    """The short way out of a failure the human does not want fixed."""
+    if not status.get("last_fail"):
+        return ""
+    return (f" Only the human can take what the {status['last_fail']['role']} fails as it is: all of it, family resume "
+            f"{task} --accept \"<their words>\" goes on without a fix; some of it, write that as a decision into brief.md "
+            f"before the coder's brief.")
 
 
 def wait_for_human(status: dict, reason: str, rounds_used_up: bool = False) -> None:
@@ -1018,8 +1052,18 @@ def values_table(folder: Path, name: str) -> list:
     """The rows of the Values table in design/design.md or plan.md, without the template's."""
     path = folder / name
     body = dict(sections(path.read_text())).get("Values", "") if path.is_file() else ""
-    template = dict(sections((TEMPLATES / Path(name).name).read_text()))["Values"]
-    return [r for r in table_rows(body) if r not in table_rows(template)]
+    template = table_rows(dict(sections((TEMPLATES / Path(name).name).read_text()))["Values"])
+    rows, table = [], []
+    for line in uncommented(body).splitlines() + [""]:
+        if line.strip().startswith("|"):
+            table.append([c.strip() for c in line.strip().strip("|").split("|")])
+        elif table:
+            # another table beside it (how a sum adds up) is a note, not values
+            numbered = [bool(re.fullmatch(r"V\d+", r[0])) for r in table]
+            if table[0][0] == values.COLUMNS[0] or any(numbered):
+                rows += table if numbered[0] else table[1:]
+            table = []
+    return [r for r in rows if r not in template and not all(set(c) <= set("-: ") for c in r)]
 
 
 def task_values(folder: Path) -> tuple:
@@ -1061,20 +1105,26 @@ def check_value_results(folder: Path, report: dict, status: str, measured: dict)
     name, rows = task_values(folder)
     rows = [r for r in rows if values.flat(r[4]) != values.UNCHANGED]
     given = values.results(plain(report.get("Values", "")))
-    contradicted, confirmed = values.page_faults(rows, given, measured)
+    contradicted, confirmed, claimed = values.page_faults(rows, given, measured)
     unproved = [r for r in rows if r[0] not in confirmed]
-    silent = (page_address(folder) and not measured and any(values.page_agrees(r[4], r[4]) for r in rows)
+    silent = (page_address(folder) and not measured and any(values.measurable(r[4]) for r in rows)
               and not any(re.search(r"(?i)\bnot measured\s*[—–:-]+\s*\w", p.read_text())
                           for p in folder.glob("test-report*.md")))
     missing = [r[0] for r in rows if r[0] not in given]
     failed = [r[0] for r in rows if given.get(r[0], ("",))[0] == "fail"]
+    cited = {d for result, rest in given.values() if result == "not checked" and "accepted" in rest
+             for d in re.findall(r"\bD\d+\b", rest)}
+    unknown = sorted(cited - brief_decisions(folder))
     every(lambda: reject([f"test-report.md's Values gives no result (`- V1 — pass | fail | not checked — …`) for "
                           f"{', '.join(missing)} of {name}"] if missing else [], Fail),
           lambda: reject([f"the tester reported pass but {', '.join(failed)} failed"] if failed and status == "done" else [], Fail),
           lambda: reject(["brief.md names the page and no value was measured on it: measure the Values rows, or write "
                           "`not measured — <why>` under In the browser"] if silent else [], Fail),
           lambda: reject([f"test-report.md: {fault}" for fault in contradicted]
-                         + [f"test-report.md: {fault}" for fault in values.proof_faults(unproved, given, root())]))
+                         + [f"test-report.md: {fault}" for fault in values.proof_faults(
+                             [r for r in unproved if not any(f.startswith(f"{r[0]} ") for f in contradicted)],
+                             given, root(), claimed)]
+                         + [f"test-report.md accepts a row by {d}, which brief.md's Decisions does not list" for d in unknown]))
 
 
 def values_note(folder: Path, role: str) -> str:
@@ -1089,8 +1139,12 @@ def values_note(folder: Path, role: str) -> str:
     return (f"- `{folder / name}`'s **Values** table: under `## Values` one line for every row but the `unchanged` ones, "
             f"`- V1 — pass — `<file>:<line>` — `<the code there>` = <the value>`; `fail` with what the code says instead, "
             f"`not checked` with why. Copy the code word for word from the file you name, without `…`; the token's own line "
-            f"may follow it. Compare with the table only: never correct it or add to it. A row the page confirms "
-            f"needs no code: `- V1 — pass — measured`. One it contradicts fails, whatever the code says.\n")
+            f"may follow it. Compare with the table only: never correct it or add to it.\n"
+            f"- `- V1 — pass — measured` is enough when the page gave the row's whole value at every width it names: one "
+            f"number, colour, border or keyword. A row with several values (a font with its size and weight), a token's name or a "
+            f"layout in words needs the code too. A property the page contradicts fails, whatever the code says.\n"
+            f"- A row that a decision of the human in brief.md leaves as the code has it: `- V1 — not checked — accepted "
+            f"(D1)`. It is no failure.\n")
 
 
 # ---------- the plan's critic and arbiter (module 19)
@@ -1785,6 +1839,9 @@ def check_reuse(folder: Path, body: str, template: str, guarded: list) -> None:
 
 # ---------- project maps (module 15)
 
+PACKAGES = ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies")
+
+
 def map_file(name: str) -> Path:
     return family_dir() / roles.PROJECT / name
 
@@ -1801,12 +1858,40 @@ def map_paths(text: str) -> list:
     return [p for p in backticked(text) if looks_like_path(p)]
 
 
+def of_a_package(path: str) -> bool:
+    """`next/font/local` is an import from a package the project depends on, not a path of the project."""
+    name = path.split("/")[0]
+    try:
+        manifest = json.loads((root() / "package.json").read_text())
+        return not (root() / name).exists() and any(name in (manifest.get(key) or {}) for key in PACKAGES)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+
+
+def map_files(text: str) -> tuple:
+    """(the project paths a map names, those that do not exist). A line may name a folder once and then its files:
+    `src/components/ui/`: `Section.tsx`, `Cta.tsx`."""
+    found, gone = [], []
+    for line in uncommented(text).splitlines():
+        folders = []
+        for path in map(norm, map_paths(line)):
+            real = next((p for p in (path, *(f"{folder}/{path}" for folder in reversed(folders))) if (root() / p).exists()), None)
+            if real is None:
+                if not of_a_package(path):
+                    gone.append(path)
+                continue
+            found.append(real)
+            if (root() / real).is_dir():
+                folders.append(real.rstrip("/"))
+    return found, gone
+
+
 def map_state(name: str):
     """('current' | 'missing' | 'stale', the paths it names that do not exist)."""
     path = map_file(name)
     if not path.is_file():
         return "missing", []
-    gone = [p for p in map_paths(path.read_text()) if not (root() / norm(p)).exists()]
+    gone = map_files(path.read_text())[1]
     return ("stale" if gone else "current"), gone
 
 
@@ -1814,23 +1899,34 @@ def design_token_files() -> set:
     path = map_file("design-system.md")
     if not path.is_file():
         return set()
-    return {norm(p) for p in map_paths(dict(sections(path.read_text())).get("Tokens", ""))}
+    found, gone = map_files(dict(sections(path.read_text())).get("Tokens", ""))
+    return {*found, *gone}
+
+
+def map_faults(name: str, required: tuple) -> list:
+    state, gone = map_state(name)
+    if state == "missing":
+        return [f"the planner wrote no .family/{roles.PROJECT}/{name}"]
+    try:
+        found = check_sections(name, map_file(name).read_text(), required)
+    except Fail as err:
+        return [str(err)]
+    # the template's own words: `<main>` in a map is a tag of the page
+    placeholders = re.findall(r"<[^<>\n]+>", uncommented((TEMPLATES / f"project-{name}").read_text()))
+    faults = []
+    for title in required:
+        body = uncommented(found[title]).strip()
+        if not body:
+            faults.append(f".family/{roles.PROJECT}/{name}'s {title} is empty: say where it lives, or none")
+        if any(words in body for words in placeholders):
+            faults.append(f".family/{roles.PROJECT}/{name}'s {title} still has the template's placeholder")
+    if gone:
+        faults.append(f".family/{roles.PROJECT}/{name} names paths that do not exist: {', '.join(gone[:5])}")
+    return faults
 
 
 def check_maps() -> None:
-    for name, required in roles.MAPS.items():
-        state, gone = map_state(name)
-        if state == "missing":
-            raise Fail(f"the planner wrote no .family/{roles.PROJECT}/{name}")
-        found = check_sections(name, map_file(name).read_text(), required)
-        for title in required:
-            body = uncommented(found[title]).strip()
-            if not body:
-                raise Fail(f".family/{roles.PROJECT}/{name}'s {title} is empty: say where it lives, or none")
-            if "`<" in body or body.startswith("<"):
-                raise Fail(f".family/{roles.PROJECT}/{name}'s {title} still has the template's placeholder")
-        if gone:
-            raise Fail(f".family/{roles.PROJECT}/{name} names paths that do not exist: {', '.join(gone[:5])}")
+    reject([fault for name, required in roles.MAPS.items() for fault in map_faults(name, required)], Fail)
 
 
 QUESTION_LINE = re.compile(r"^\s*(\d+)\.\s*(?:\[([^\]]*)\]\s*)?(\S.*)$")
@@ -1924,8 +2020,8 @@ def command_rules() -> str:
             f"`$(…)`, backticks or `echo $?`: the guard refuses the whole call. Read the exit status from the tool "
             f"result.\n"
             f"- Read files with Read, find them with Glob, search text with Grep. Some apps have no Glob and no Grep: then "
-            f"`git ls-files -- <path>` (`--others --exclude-standard` for new files) and `git grep -nE '<a|b>' -- <path>` "
-            f"(`--untracked` for new files too). In a git command such characters are fine inside single quotes. Never "
+            f"`git ls-files -- <path>` (`--others --exclude-standard` for new files) and `git grep --untracked -nE '<a|b>' -- "
+            f"<path>` (new files too; every option stands before the pattern). In a git command such characters are fine inside single quotes. Never "
             f"`cat`, `ls`, `find`, `grep` or `rm`: they are not in stack.md and the guard refuses them.\n"
             f"- Git only as `git {'|'.join(roles.GIT_READ)}`: a file's change is `git diff -- <path>`, what a commit "
             f"changed `git show <rev> -- <path>`.\n"
@@ -1952,6 +2048,29 @@ def role_notes(role: str, status: dict) -> str:
                      f"skip rules tagged for another project.\n" if tag else
                      "- This project has no styleguide tag: apply the untagged rules only, skip every project-tagged one.\n"))
     return notes + (command_rules() if role in SHELL_ROLES else "") + learn_note(role, status) + accepted_note(role, status)
+
+
+FIGMA_LINK = re.compile(r"https://(?:www\.)?figma\.com/[\w-]+/(\w+)[^\s)>\]\"'`|]*?node-id=([\w%:;-]+)[^\s)>\]\"'`|]*")
+
+
+def figma_links() -> Path:
+    return family_dir() / "figma-links.md"
+
+
+def remember_links(folder: Path) -> None:
+    """Keeps every Figma link of the task for the next ones, one line each, with what the designer or the human calls
+    it: nobody is asked twice for a link (module 33)."""
+    known, path = {}, figma_links()
+    for source in (path, folder / "brief.md", folder / "design" / "design.md"):
+        for line in uncommented(source.read_text()).splitlines() if source.is_file() else []:
+            for link in FIGMA_LINK.finditer(line):
+                node = (link.group(1), link.group(2).replace("%3A", "-").replace(":", "-"))
+                words = " ".join(re.sub(r"[*_`<>|]|\[\s*\]|\(\s*\)", " ", FIGMA_LINK.sub(" ", line)).split()).strip(" -—–:,")
+                if words or node not in known:
+                    known[node] = (link.group(0).rstrip(".,;"), words[:160])
+    if known:
+        path.write_text("# Figma links the human gave in this project\n\n"
+                        + "".join(f"- {url}{f' — {words}' if words else ''}\n" for url, words in known.values()))
 
 
 LEARN_OUTPUT = {"coder": "changes.md", "tester": "test-report.md", "reviewer": "review.md"}
@@ -2063,6 +2182,11 @@ def role_notes_of(role: str, status: dict) -> str:
                 f"- Write `design/design.md` from `{TEMPLATES / 'design.md'}` and `design/tokens.json` from `{TEMPLATES / 'tokens.json'}` (W3C DTCG).\n"
                 f"- Map every token to the project's own tokens: `{map_file('design-system.md')}` names where they live, "
                 f"`{family_dir() / 'stack.md'}` how the project styles.\n"
+                + (f"- `{figma_links()}` has every Figma link the human gave in this project, in this task or an earlier one: look "
+                   f"there before you ask for a link, and never ask for one that is there.\n" if figma_links().is_file() else "") +
+                f"- Which frame is the desktop and which the phone is yours to find, never a question: the frame's width in "
+                f"Inspect says it (about 360 to 430 a phone, 768 to 1024 a tablet, from 1200 a desktop). Write it beside the "
+                f"link under Source: `<link> — <screen>, mobile 402`.\n"
                 f"- Read Figma only: never edit, comment, sign in or download without the human.\n")
     if role == "improver":
         owner = status.get("improve", {}).get("owner")
@@ -2333,22 +2457,37 @@ def take_option(args: list, name: str):
     return value
 
 
+def brief_again(status: dict, task: str, role: str, token: str, streak: list, part: str = "") -> int:
+    """The rejection alone, for the child that wrote the report: it has its brief and all it read (module 33)."""
+    if not streak:
+        raise Fail(f"No report of the {role} was rejected: there is nothing to send again. {next_action(task, status)}")
+    trace.set_current(root(), task, role)
+    text = (f"# Family brief: {role}, the same step again\n\nTask `{task}`. Session token: `{token}`\n{rejected_note(streak)}"
+            f"\nYour first brief still holds: the same files, the same paths, the same form of the answer.\n")
+    trace.add(root(), "brief", task=task, role=role, part=part or None, chars=len(text), again=True)
+    trace.save_text(root(), task, "briefs", f"{role}-part{part}-again" if part else f"{role}-again", text, token)
+    print(text, end="")
+    return 0
+
+
 def cmd_brief(args) -> int:
-    dirty_ok = "--dirty-ok" in args
-    args = [a for a in args if a != "--dirty-ok"]
+    dirty_ok, again = "--dirty-ok" in args, "--again" in args
+    args = [a for a in args if a not in ("--dirty-ok", "--again")]
     part = take_option(args, "--part")
     if len(args) != 3:
-        raise Fail("Usage: family brief <task> <role> <token> [--dirty-ok] [--part <n>]")
+        raise Fail("Usage: family brief <task> <role> <token> [--dirty-ok] [--part <n>] [--again]")
     task, role, token = args
     require_gate(token)
     folder, status = load(task)
+    if again and (role in PLAN_JUDGES or (part is not None and role != "tester")):
+        raise Fail("--again is for a child of the route and for a junior tester: leave it out here.")
     if role in PLAN_JUDGES:
         return brief_judge(folder, status, task, token, role)
     if role == "planner" and plan_phase(status) in PLAN_JUDGES:
         raise Fail(f"The plan of {task} is with its {plan_phase(status)}. {next_action(task, status)}")
     if part is not None:
         if role == "tester":
-            return brief_test_part(folder, status, task, token, part)
+            return brief_test_part(folder, status, task, token, part, again)
         return brief_part(folder, status, task, token, part)
     if role == "coder" and parts_pending(status, folder) and status.get("state") in ("briefed", "running"):
         raise Fail(f"The plan of {task} is split into parts. {parts_action(task, status, folder)}")
@@ -2358,6 +2497,8 @@ def cmd_brief(args) -> int:
         raise Fail(f"Task {task} is {status.get('state')}. {next_action(task, status)}")
     if role != next_role(status):
         raise Fail(f"The next child of {task} is {next_role(status)}, not {role}.")
+    if again:
+        return brief_again(status, task, role, token, rejected_streak(status, role))
     if role == "coder" and "baseline" not in status:
         dirty = changed_files(root())
         if dirty and not dirty_ok:
@@ -2367,9 +2508,12 @@ def cmd_brief(args) -> int:
         status["baseline"] = sorted(dirty or [])
         status["tokens"] = {f: token_print(f) for f in sorted(token_free(folder))}
     status["state"] = "running"
+    status.pop("last_fail", None)  # the coder fixes it now
     if role == "planner":  # the token files as the human last saw them: a planner's map edit cannot drop one
         status["token_files"] = sorted(design_token_files() | set(status.get("token_files") or []))
     save(folder, status)
+    if role == "designer":
+        remember_links(folder)
     memory = family_dir() / "roles" / role / "MEMORY.md"
     inputs = [folder / name for name in roles.INPUTS[role] if (folder / name.rstrip("/")).exists()]
     if (role in ("planner", "designer") or role in roles.SHELL_ROLES) and (family_dir() / "stack.md").exists():
@@ -3017,6 +3161,8 @@ def cmd_report(args) -> int:
     status["history"].append(entry)
     if role == "coder" and verdict == "done":
         deliver(status)
+    if role == "designer":
+        remember_links(folder)
     if role == "tester" and verdict in ("done", "fail"):
         own = rule_conflicts(folder, plain(dict(sections((folder / "test-report.md").read_text())).get("Conflicts", "")))[0]
         tests = status.setdefault("tests", {"done": {}})
@@ -3047,6 +3193,7 @@ def cmd_report(args) -> int:
                                    f"accept it as it is and go on (family resume {task} --accept \"<their words>\"), "
                                    f"or stop.", rounds_used_up=True)
         else:
+            status["last_fail"] = {"role": role, "step": status["step"]}
             status["round"] = status.get("round", 0) + 1
             status["step"] = route.index("coder")
     else:
@@ -3086,13 +3233,15 @@ def rejected_streak(status: dict, role: str) -> list:
 
 
 def after_rejection(status: dict, task: str, role: str, err: Fail) -> None:
-    """A rejected report: back to the child, a waiver for a check that misfired twice, or the human."""
+    """A rejected report: back to the child, a waiver for checks that all rejected it before in this streak (another one
+    may have come between), or the human."""
     streak = rejected_streak(status, role)
     status.pop("waivable", None)
     if isinstance(err, Hard):
         wait_for_human(status, f"The {role}'s report was rejected at a boundary of the family: {err}. "
                                f"No retry or waiver passes it.")
-    elif not isinstance(err, Strict) and len(streak) >= 2 and streak[-2].get("check") == streak[-1]["check"]:
+    elif not isinstance(err, Strict) and set(streak[-1]["check"].split(" + ")) <= {
+            check for h in streak[:-1] for check in str(h.get("check") or "").split(" + ")}:
         status["waivable"] = {"role": role, "check": streak[-1]["check"], "reason": str(err)}
         if gate.check().get("scope") != "owner":
             wait_for_human(status, f"The same check rejected the {role}'s report twice: {err}. The rule may misfire "
@@ -3533,14 +3682,20 @@ def child_runs(events: list) -> list:
         if e.get("kind") == "tool" and e.get("source") == "transcript":
             calls.setdefault(role, []).append(e)
         elif e.get("kind") == "child":
-            runs.append((role, e, calls.pop(role, [])))
+            made, before = calls.pop(role, []), next((n for n in reversed(range(len(runs))) if runs[n][0] == role), None)
+            # a child that went on after a rejection is traced whole again: one run, not two
+            did = [[(c.get("tool"), c.get("target"), c.get("ms")) for c in some] for some in (made, runs[before][2] if before is not None else [])]
+            if did[1] and did[0][:len(did[1])] == did[1]:
+                runs.pop(before)
+            runs.append((role, e, made))
     return runs
 
 
 def names_a_file(path: str, calls: list) -> bool:
     """Whether a path in a plan's Context is a file of the project, or claims to be one (a folder and an extension).
     A route (/about), a branch (feat/x), a package (next/image), a bare name, or the end of a path that was read is not."""
-    if path.startswith("/"):
+    own = {*roles.MAIN_OUTPUT.values(), "CLAUDE.md", "AGENTS.md"}  # the task's files; those two Claude Code reads itself
+    if path.startswith("/") or norm(path) in own or norm(path).split("/")[0] in ("design", "node_modules"):
         return False
     if (root() / norm(path)).exists():
         return True
@@ -3636,7 +3791,7 @@ def audit_findings(folder: Path, status: dict, task: str) -> list:
     for role, child, calls in runs:
         reads = collections.Counter(str(c.get("target") or "") for c in calls if c.get("tool") == "Read")
         for path, times in reads.items():
-            if times >= AUDIT_REREADS:
+            if times >= AUDIT_REREADS and not path.startswith("<"):  # `<outside the project>` is many files, not one
                 found.append((role, f"read the same file {times} times in one run: {path}"))
         used, usual = trace.tokens(child), medians.get(role)
         if usual and used > AUDIT_OUTLIER * usual:
@@ -3877,11 +4032,12 @@ def cmd_resume(args) -> int:
 
 
 def accept_failures(folder: Path, status: dict, task: str, words: str) -> None:
-    """At the fix-round limit the human takes what the checker still fails: a decision in brief.md, a copy of the
-    report for the children after it, and on to the next step, with fix rounds of its own."""
-    limit = status.get("at_limit")
-    if status.get("state") != "waiting-human" or not status.get("rounds_used_up") or not limit:
-        raise Fail(f"{task} is not at the fix-round limit: there is nothing to accept.")
+    """The human takes what the checker still fails, right after its report or at the fix-round limit: a decision in
+    brief.md, a copy of the report for the children after it, and on to the next step."""
+    early = status.get("last_fail") if status.get("state") == "running" else None
+    limit = early or status.get("at_limit")
+    if not limit or not (early or (status.get("state") == "waiting-human" and status.get("rounds_used_up"))):
+        raise Fail(f"No tester or reviewer of {task} waits for a fix: there is nothing to accept.")
     if not words:
         raise Fail("Say why in the human's words: family resume <task> --accept \"<their words>\"")
     role, decision = limit["role"], f"D{next_decision(folder)}"
@@ -3889,9 +4045,13 @@ def accept_failures(folder: Path, status: dict, task: str, words: str) -> None:
     shutil.copyfile(folder / roles.MAIN_OUTPUT[role], copy)
     add_decisions(folder, [f"- {decision} (accepted, {role}): what the {role} still failed stays as it is: {words}"])
     status.setdefault("accepted", []).append({"decision": decision, "role": role, "file": copy.name})
-    status.pop("at_limit")
-    status.update(state="running", waiting=None, rounds_used_up=False, step=limit["step"] + 1,
-                  round_limit=status.get("round", 0) + MAX_ROUNDS)
+    status.pop("at_limit", None)
+    status.pop("last_fail", None)
+    if early:
+        status["round"] -= 1  # the fix round that does not happen
+    else:
+        status["round_limit"] = status.get("round", 0) + MAX_ROUNDS
+    status.update(state="running", waiting=None, rounds_used_up=False, step=limit["step"] + 1)
     if status.get("learn"):
         journal_add(task, status, f"The human accepted what the {role} still failed", f"- {decision}: {words}")
     finish_if_over(folder, status, task)
