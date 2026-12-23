@@ -17,6 +17,11 @@ Task `{{task}}`, created {{date}}. {{permission}}
 <!-- A style table or a list of sizes, colours or spacing the ticket gives, word for word, or "none". The children cannot
      open the ticket: what is not here does not exist for them. -->
 
+## Page
+
+<!-- Where the task shows in the running app, on this machine: http://localhost:3000/about. The human starts it. The tester
+     measures it there. "none" when nothing on a page changes or the human runs no app. -->
+
 ## Decisions
 
 <!-- The human's answers to the planner's questions, one per line: - D1 (Q1): <the answer in the human's words>.

@@ -67,7 +67,7 @@ From the template the brief names, sections in its order: **Findings, Quality, C
 
 If you learned a durable rule of this project that its files do not state (the human's preference shown in a fix round, for example), add one line to your memory file.
 
-Do not write a report file. Return the report block from the brief, and nothing else: `status: done` for approve, `status: changes` for changes, `blocked` when you could not review; the session token; `files: review.md` (plus memory files if changed); a summary of at most 150 words that names the most severe findings.
+When your output file is written, return the report block from the brief as your answer (Mom saves it as `report.md`; you do not), and nothing else: `status: done` for approve, `status: changes` for changes, `blocked` when you could not review; the session token; `files: review.md` (plus memory files if changed); a summary of at most 150 words that names the most severe findings.
 
 ## The plan's critic and arbiter
 

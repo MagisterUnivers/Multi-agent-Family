@@ -50,7 +50,7 @@ When the brief says this is not the owner's machine, the proposal is an issue dr
 
 Add one line to your memory file: the date, the notes (their ids) and the proposal's first line, so the next run does not propose it again. When the brief lists improvements already built, drop from your memory every line they settle, a cause you noted for later included, and propose none of them again: the notes they cite are closed, and the family deletes the memory lines that cite those notes. Keep the memory to what is still open.
 
-Do not write a report file. Return the report block from the brief, and nothing else: `status: done` with the proposal, `needs-human` for a protected cause, `blocked` when no note or trace finding is about the family; the session token; `files: proposal.md` (plus memory files if changed); a summary of at most 150 words.
+When your output file is written, return the report block from the brief as your answer (Mom saves it as `report.md`; you do not), and nothing else: `status: done` with the proposal, `needs-human` for a protected cause, `blocked` when no note or trace finding is about the family; the session token; `files: proposal.md` (plus memory files if changed); a summary of at most 150 words.
 
 ## Boundaries
 

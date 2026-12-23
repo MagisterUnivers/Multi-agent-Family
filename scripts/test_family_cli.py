@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 
 from testkit import SignedPluginCase, keygen
@@ -333,7 +334,7 @@ class FamilyCliTest(SignedPluginCase):
         self.assertIn(f"Session token: `{self.token}`", brief)
         self.assertIn(f"`{folder / 'brief.md'}`", brief)
         self.assertIn(f"`{folder / 'plan.md'}`", brief)
-        self.assertIn("Do not write a report file", brief)
+        self.assertIn("an answer without the file is rejected", brief)
         self.assertIn("## For the planner", brief)
         self.assertIn("status: done | blocked | needs-human", brief)
         self.assertEqual(self.status(task)["state"], "running")
@@ -1841,7 +1842,7 @@ class FamilyCliTest(SignedPluginCase):
         (self.root / "README.md").unlink()
         out = self.integrate(task, folder, fixed="- `src/a.ts` — the import of Side")
         self.assertIn("accepted: coder integrate done (integrated, 1 seam fix(es))", out)
-        self.assertIn("junior testers on haiku", out)
+        self.assertIn("junior testers, one per part or zone, at the same time in this copy (no worktree: they only read): 1 on haiku.", out)
         roles_seen = [(h["role"], h.get("phase")) for h in self.status(task)["history"] if h["status"] != "rejected"]
         self.assertEqual(roles_seen, [("coder", "split"), ("coder", None), ("coder", "integrate")])
 
@@ -2820,6 +2821,165 @@ class FamilyCliTest(SignedPluginCase):
         out = self.family("selftest-check", ok=False)
         self.assertIn("planner: allowed write landed; forbidden write LANDED in .family/roles/designer/notes/selftest-from-planner.md", out)
         self.assertIn("designer: allowed write MISSING", out)
+
+    # tester zones and the page (module 24)
+    def zoned(self, page="http://localhost:3000/", guide=True, files=("a.css", "b.css", "c.ts", "d.ts"), values="| V1 | hero | space below | 375, 1440 | 24px | D1 |"):
+        """A built change of a plan with these files, ready to be tested: (task, folder, the next line)."""
+        if guide:
+            (self.perm_dir / "styleguide").mkdir(exist_ok=True)
+            (self.perm_dir / "styleguide/styleguide.md").write_text("# Styleguide\n\n- S-TS-01 No any\n")
+        self.commit()
+        task = self.task("coder", "tester")
+        folder = self.root / ".family/tasks" / task
+        brief = folder / "brief.md"
+        brief.write_text(re.sub(r"## Page\n", f"## Page\n\n{page}\n", brief.read_text()))
+        rows = "\n".join(f"| `src/{f}` | edit | 1 |" for f in files)
+        table = "| # | Element | Property | At | Value | Source |\n|---|---|---|---|---|---|\n" + values
+        (folder / "plan.md").write_text(PLAN.replace("| `src/Header.tsx` | edit | 1 |", rows).replace(
+            "none — the button looks as the header's Button does", table))
+        self.family("brief", task, "coder", self.token)
+        (self.root / "src").mkdir(exist_ok=True)
+        for f in files:
+            (self.root / "src" / f).write_text(f".hero {{ margin-bottom: 24px }} /* {task} */\n")
+        self.child(task, "coder", output=False)
+        (folder / "changes.md").write_text(CHANGES.replace("`src/Header.tsx`", ", ".join(f"`src/{f}`" for f in files)))
+        return task, folder, self.family("report", task, "coder", self.token)
+
+    def page_says(self, agent="family:tester", width=1440, **rows):
+        """The page answers a measure(…) of this agent, through the plugin's own hook."""
+        answer = {"measured": {k: {"of": ["x", "y"], "value": v, "matches": 1} for k, v in rows.items()}, "width": width, "path": "/"}
+        event = {"hook_event_name": "PostToolUse", "agent_type": agent, "cwd": str(self.root),
+                 "tool_name": "mcp__claude-in-chrome__javascript_tool", "tool_response": [{"type": "text", "text": json.dumps(answer)}]}
+        out = subprocess.run(["python3", str(self.plugin / "hooks/measure_hook.py")], input=json.dumps(event), capture_output=True,
+                             text=True, env=self.env())
+        self.assertEqual((out.returncode, out.stdout), (0, ""), out.stderr)
+
+    def zone_report(self, task, folder, zone, checks="- U1 — pass — Tab reaches the link", failures="- none", verdict="pass", write=True, ok=True):
+        if write:
+            (folder / f"test-report-{zone}.md").write_text(
+                f"# Zone\n\n## Checks\n{checks}\n\n## Failures\n{failures}\n\n## Verdict\n{verdict}\n")
+        (folder / "tester").mkdir(exist_ok=True)
+        (folder / f"tester/report-{zone}.md").write_text(
+            f"status: {'done' if verdict == 'pass' else 'fail'}\ntoken: {self.token}\nfiles: test-report-{zone}.md\n---\nx\n")
+        return self.family("report", task, "tester", self.token, "--part", zone, ok=ok)
+
+    def test_a_bigger_change_has_a_tester_per_zone(self):
+        task, folder, out = self.zoned()
+        self.assertIn("ux on sonnet (the page", out)
+        self.assertIn("style on haiku (the styleguide)", out)
+        self.assertIn("junior testers first", self.family("brief", task, "tester", self.token, ok=False))
+        ux = self.family("brief", task, "tester", self.token, "--part", "ux")
+        self.assertIn("The page is http://localhost:3000/;", ux)
+        self.assertIn('measure({"V1"', ux)
+        self.assertIn("Measure every row of the Values table", ux)
+        style = self.family("brief", task, "tester", self.token, "--part", "style")
+        self.assertIn("styleguide.md", style)
+        self.assertNotIn("localhost", style)
+        self.page_says(V1="24px", width=375)
+        self.page_says(V1="24px", width=1440)
+        self.zone_report(task, folder, "ux")
+        out = self.zone_report(task, folder, "style", "- S-TS-01 — fail — an any", "- S-TS-01: `src/c.ts:1` has an any", "fail")
+        self.assertIn("accepted: tester part style fail (S-TS-01)", out)
+        self.assertIn("next: tester on sonnet (the senior tester", out)
+        brief = self.family("brief", task, "tester", self.token)
+        self.assertIn("Measured on the page: V1 24px at 375, 24px at 1440", brief)
+        self.assertNotIn("Styleguide: `", brief)  # its own tester checked it
+        report = test_report("fail", failures="- `src/a.css:1` something else").replace("## In the browser", "## Values\n- V1 — pass — measured\n\n## In the browser")
+        self.child(task, "tester", status="fail")
+        (folder / "test-report.md").write_text(report)
+        self.assertIn("does not fail S-TS-01, which a junior tester failed", self.family("report", task, "tester", self.token, ok=False))
+        self.family("brief", task, "tester", self.token)
+        (folder / "test-report.md").write_text(report.replace("something else", "S-TS-01 an any"))
+        out = self.family("report", task, "tester", self.token)
+        self.assertIn("next: coder on", out)
+        self.assertNotIn("junior", out)
+
+    def test_zones_start_only_when_they_apply(self):
+        for kw, there, gone in (({"page": "none", "guide": False}, "next: tester on haiku", "junior"),
+                                ({"files": ("a.css", "b.css"), "guide": False}, "next: tester on haiku", "junior"),
+                                ({"page": "https://staging.example.com/", "guide": False}, "next: tester on haiku", "junior"),
+                                ({"page": "none"}, "style on haiku", "ux on")):
+            with self.subTest(kw=kw):
+                out = self.zoned(**kw)[2]
+                self.assertIn(there, out)
+                self.assertNotIn(gone, out)
+
+    def test_a_junior_testers_rejection_goes_back_to_it(self):
+        task, folder, _ = self.zoned(guide=False)
+        first = self.family("brief", task, "tester", self.token, "--part", "ux")
+        out = self.zone_report(task, folder, "ux", write=False, ok=False)
+        self.assertIn("test-report-ux.md does not exist: write it first", out)
+        self.assertIn("ux on opus (the page: values, states, keyboard, contrast) again: its report was rejected", out)
+        again = self.family("brief", task, "tester", self.token, "--part", "ux")
+        self.assertIn("Your last report was rejected", again)
+        self.assertNotIn("Your last report was rejected", first)
+        self.zone_report(task, folder, "ux", write=False, ok=False)
+        self.assertIn("next: ask the human. The report of the junior tester ux was rejected 3 times",
+                      self.zone_report(task, folder, "ux", write=False, ok=False))
+        self.family("resume", task)
+        out = self.zone_report(task, folder, "ux", "- U1 — pass — not measured — no Chrome")
+        self.assertIn("next: tester on sonnet", out)  # the junior's rejections do not raise the senior's model
+
+    def test_a_junior_testers_wrong_token_waits_for_the_human(self):
+        task, folder, _ = self.zoned(guide=False)
+        self.family("brief", task, "tester", self.token, "--part", "ux")
+        self.zone_report(task, folder, "ux", write=False, ok=False)
+        report = folder / "tester/report-ux.md"
+        report.write_text(report.read_text().replace(self.token, "0" * 32))
+        self.assertIn("next: ask the human", self.family("report", task, "tester", self.token, "--part", "ux", ok=False))
+
+    def test_a_zones_report_says_what_it_checked(self):
+        task, folder, _ = self.zoned(guide=False)
+        for checks, failures, verdict, words in (
+                ("nothing", "- none", "pass", "has no check"),
+                ("- U1 — pass — x", "- none", "fail", "fails no check"),
+                ("- U1 — fail — x", "- none", "pass", "reported pass but U1 failed"),
+                ("- U1 — fail — x\n- U12 — fail — y", "- U12 `src/a.css:1` y", "fail", "does not say what fails in U1,"),
+                ("- U1 — pass — measured 4.60", "- none", "pass", "the page never answered for U1"),
+                ("- V1 — pass — measured", "- none", "pass", "the page has 16px at 1440")):
+            with self.subTest(words=words):
+                self.family("resume", task, ok=None)
+                self.family("brief", task, "tester", self.token, "--part", "ux")
+                self.page_says(V1="16px")
+                self.assertIn(words, self.zone_report(task, folder, "ux", checks, failures, verdict, ok=False))
+
+    def one_tester(self, values, browser="not needed", status="done"):
+        """A small change with a page: its one tester's report."""
+        task = self.current
+        folder = self.root / ".family/tasks" / task
+        self.family("brief", task, "tester", self.token)
+        self.child(task, "tester", status=status)
+        path = folder / "test-report.md"
+        path.write_text(path.read_text().replace("## In the browser\nnot needed", f"## Values\n{values}\n\n## In the browser\n{browser}"))
+        return self.family("report", task, "tester", self.token, ok=None)
+
+    def test_the_page_decides_a_value(self):
+        self.current, folder, out = self.zoned(files=("a.css",), guide=False)
+        self.assertIn("next: tester on haiku", out)
+        self.assertIn("The page is http://localhost:3000/;", self.family("brief", self.current, "tester", self.token))
+        code = "- V1 — pass — `src/a.css:1` — `margin-bottom: 24px` = 24px"
+        self.assertIn("no value was measured on it", self.one_tester(code))
+        self.page_says(agent="family:coder", V1="24px")
+        self.assertFalse((folder / "measured.jsonl").exists())  # only the tester's measurements count
+        self.page_says(V1="16px", width=1440)
+        self.assertIn("V1 passes, but the page has 16px at 1440 and the table says 24px", self.one_tester(code))
+        out = self.one_tester("- V1 — fail — measured 16px", status="fail")
+        self.assertIn("accepted: tester fail", out)
+        # the coder fixes it: what was measured before does not count any more
+        self.family("brief", self.current, "coder", self.token)
+        self.child(self.current, "coder", output=False)
+        time.sleep(1.1)
+        self.assertIn("accepted: coder done", self.family("report", self.current, "coder", self.token))
+        self.assertIn("says measured, but no measurement of it at 375, 1440", self.one_tester("- V1 — pass — measured"))
+        self.page_says(V1="24px", width=375)
+        self.page_says(V1="24px", width=1440)
+        self.assertIn("accepted: tester done", self.one_tester("- V1 — pass — measured"))
+
+    def test_a_page_that_does_not_answer_stops_nothing(self):
+        self.current, _, _ = self.zoned(files=("a.css",), guide=False)
+        self.assertIn("accepted: tester done", self.one_tester("- V1 — pass — `src/a.css:1` — `margin-bottom: 24px` = 24px",
+                                                               "not measured — nothing answers at that address"))
+
 
 
 if __name__ == "__main__":

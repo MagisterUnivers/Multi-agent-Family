@@ -78,7 +78,7 @@ If you learned a durable fact about this project that the code does not show, ad
 
 ### 4. Report
 
-Do not write a report file. Return the report block from the brief, and nothing else: the session token from the brief, the files you wrote, and a summary of at most 150 words.
+When your output file is written, return the report block from the brief as your answer (Mom saves it as `report.md`; you do not), and nothing else: the session token from the brief, the files you wrote, and a summary of at most 150 words.
 - `status: done` when the plan is written: files `plan.md`, the stack and the maps if you wrote them, your memory files if you changed them. The summary: the decision in one sentence and anything the coder must not miss.
 - `status: needs-human` when you have questions: files `planner/questions.md`, and the stack and maps if you wrote them. The summary: how many questions, and what they decide.
 
