@@ -7,6 +7,7 @@
 - **Tester zones** (module 24). The tester looks at the running page and measures it.
   - `brief.md` has a **Page** section: the address on your machine where the task shows. You run the app; without an address the tester works as before.
   - The tester writes `measure({"V1": [".hero h1", "font-size"]}, 375)`. The guard puts one fixed script in its place, a hook records what the page answered, and the CLI compares that with the Values table. A value the page contradicts cannot pass, whatever the code or the tester says.
+  - Measuring works in auto mode too: when it asks for the script the guard put in place, the guard lets exactly that script through ([MODULE-24](docs/incidents/MODULE-24.md)).
   - Above the size of a small plan, the page and the styleguide each get a tester of their own beside the senior tester.
   - A junior tester's rejected report goes back to that tester with the reason, instead of stopping the task ([MODULE-18](docs/incidents/MODULE-18.md)).
 - **Values** (module 31). Every visual value of a task is in a table before the code, with a source that is quoted: the ticket, Figma, the code or the human's decision. A value no source has is a question, never a guess.
