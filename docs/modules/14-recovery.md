@@ -29,6 +29,8 @@ This module reaches the same end, a task that finishes, with a narrow, recorded 
 | D7 | **A waiver is evidence.** It is noted in the inbox (kind `waiver`, the check and the task) and in the trace. An open waiver makes an improvement due after the task, without waiting for two finished tasks or a day | the improver turns the waived rule into a proper fix; the owner merges its PR; the waiver is then no longer needed |
 | D8 | Parts of a split plan (module 13) keep waiting for the human on a rejection | a retried part would need a new worktree; a later module can add it |
 
+[Module 33](33-clear-rules.md) changed D1 and D3: the first rejection goes to the very child that wrote the report, and the waiver also opens when the rejections alternate between checks.
+
 ## Files this module adds or changes
 
 - `plugins/family/bin/family`: rejections are graded (`Strict`, `Hard`); retry; `--waive`; the brief of a retried child; the waiver in the improve rule.
