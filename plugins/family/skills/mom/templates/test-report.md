@@ -2,7 +2,8 @@
 
 ## Commands
 <!-- Every command from stack.md you ran (lint, type-check, test, build), exactly as run. For tests, Result says how many
-     ran: `12 tests passed`. `0 tests` or no output is no pass. -->
+     ran: `12 tests passed`. `0 tests` or no output is no pass. What the brief lists as failed before the task is named
+     here, `28 passed, 1 failed before the task`, and not under Failures. -->
 | Command | Exit | Result |
 |---|---|---|
 

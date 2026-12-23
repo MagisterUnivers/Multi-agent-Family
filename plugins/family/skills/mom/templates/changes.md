@@ -15,5 +15,9 @@
 | Command | Result |
 |---|---|
 
+## Old failures
+<!-- Only when your brief asks for it: what lint, type-check or tests already failed before your first change, one line each:
+     - `<command>` — `<file or test>` — <what it says>. "none" when nothing did. Leave the section out otherwise. -->
+
 ## For the tester
 <!-- What to run, where to look, what is not finished. -->
