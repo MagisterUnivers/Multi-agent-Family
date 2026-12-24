@@ -7,7 +7,9 @@
 <!-- A file the plan removes: `- delete: `<path>``. You cannot delete files; the family deletes it when you report. -->
 
 ## Deviations
-<!-- Every change outside the plan's Files table, and every step done differently, with the reason. "none" if there are none. -->
+<!-- Every change outside the plan's Files table, and every step done differently, with the reason. A text the user reads
+     that neither the plan nor the brief gives: `no source: text "<the text>"`. In a fix round: this round's only.
+     "none" if there are none. -->
 - none
 
 ## Commands

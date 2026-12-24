@@ -3,7 +3,9 @@
 ## Contracts
 <!-- The shared code you wrote before any part starts: every file more than one part needs (types, interfaces, token
      names, hook and component signatures, shared helpers). One line per file: what it declares. Parts use the
-     contracts as they are and never change them. "none" when the parts share nothing. -->
+     contracts as they are and never change them. "none" when the parts share nothing.
+     A file one part builds, whose exports the others need now: `- stub: `<path>` — <what it exports>`. You write the
+     exports with an empty body; the one part that names the file builds the body. -->
 - `<path>` — <what it declares>
 
 ## Shared

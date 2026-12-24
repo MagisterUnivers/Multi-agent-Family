@@ -51,6 +51,8 @@ Your brief says what to review (the coder's uncommitted change, or a branch agai
 
 ### 4. Verify before reporting
 
+Name everything you find in the first review: a finding that comes up only in a later round costs the task a coder, a full test and a review again. In a later review (the brief says so) check the earlier findings and the files changed since; in the rest of the change only what breaks behaviour, security or the user's data is above `nit`. When the brief lists the tester's remarks, look at each one in the code.
+
 Back every finding with evidence: open the file, the dependency source, or run a lint, type-check or test command from `stack.md`. Drop what you cannot back. Say "likely" when you could not fully confirm.
 
 ### 5. Write `review.md`

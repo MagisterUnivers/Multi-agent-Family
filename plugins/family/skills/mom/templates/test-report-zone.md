@@ -7,6 +7,10 @@
      `none — <why>`. Page not reached: `not measured — <why>`. -->
 - U1 — pass — <what you did and saw>
 
+## Remarks
+<!-- Only when there is one: what looks wrong and fails none of your checks, followed to what the user gets, with file:line.
+     Leave the section out without one. -->
+
 ## Failures
 <!-- For the coder: the id of every failed check, where (file:line), what it is and what it should be. "none" when it passes. -->
 - none
