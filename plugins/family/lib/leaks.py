@@ -111,10 +111,27 @@ def pattern(value: str) -> str:
     return escaped if len(value) >= WHOLE_WORD_BELOW else rf"(?<![A-Za-z0-9]){escaped}(?![A-Za-z0-9])"
 
 
-def committed(value: str, top: Path) -> bool:
-    """Whether the value is in a committed file already. It goes in on stdin: arguments show in `ps`."""
+PART_COPY = re.compile(rf"/{re.escape(roles.FAMILY)}/worktrees/[^/]+/part-\d+", re.I)
+
+
+def history(top: Path) -> str:
+    """The commit whose files count as committed. A part's worktree starts from a commit of the family's own, which holds
+    the human's uncommitted files too (module 21): there it is the commit before it (module 35). The place tells it, and
+    so does the commit's own sign; the human's git settings may change the second."""
+    if PART_COPY.search(Path(top).as_posix() + "/"):
+        return "HEAD^"
     try:
-        return subprocess.run(["git", "-C", str(top), "grep", "-q", "-F", "-f", "-", "HEAD"], input=value + "\n",
+        last = subprocess.run(["git", "-C", str(top), "log", "-1", "--format=%ae%n%ce%n%s", "HEAD"],
+                              capture_output=True, text=True, timeout=10).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return "HEAD"
+    return "HEAD^" if "family@localhost" in last[:2] and "family: part " in " ".join(last[2:]) else "HEAD"
+
+
+def committed(value: str, top: Path) -> bool:
+    """Whether the value is in a file the project has committed. It goes in on stdin: arguments show in `ps`."""
+    try:
+        return subprocess.run(["git", "-C", str(top), "grep", "-q", "-F", "-f", "-", history(top)], input=value + "\n",
                               capture_output=True, text=True, timeout=10).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
