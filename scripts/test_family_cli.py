@@ -1047,8 +1047,11 @@ class FamilyCliTest(SignedPluginCase):
         for round_ in (1, 2):
             self.judge(task, "decider", "- Q1 — A — the primary Button")
             self.family("brief", task, "planner", self.token)
+            self.assertFalse((folder / "planner/questions.md").exists())  # the answered ones are kept aside (module 35)
+            (folder / "planner/questions.md").write_text(QUESTIONS)
             self.child(task, "planner", status="needs-human", output=False, files="planner/questions.md")
             out = self.family("report", task, "planner", self.token)
+        self.assertEqual(sorted(p.name for p in (folder / "planner").glob("questions-*.md")), ["questions-1.md", "questions-2.md"])
         self.assertIn("Ask the human every one", out)
         self.assertIn("(- D3 (Q1)", out)
 
@@ -3564,6 +3567,281 @@ class FamilyCliTest(SignedPluginCase):
         again = self.family("brief", task, "planner", self.token, "--again")
         self.assertIn("## The human answered", again)
         self.assertNotIn("## Read first", again)
+
+
+    # proof, not wording (module 35)
+    REMARK = "\n## Remarks\n- `src/Header.tsx:3` the label is cut at 320px, no requirement names that width\n"
+
+    def test_a_testers_remark_reaches_the_human_the_coder_and_the_reviewer(self):
+        task = self.task("coder", "tester", "reviewer")
+        folder = self.root / ".family/tasks" / task
+        self.step(task, "coder")
+        brief = self.family("brief", task, "tester", self.token)
+        self.assertIn("What looks wrong and fails none of your checks is no silence", brief)
+        self.child(task, "tester", status="fail")
+        (folder / "test-report.md").write_text(test_report("fail", failures="- `src/Header.tsx:3` the button is missing") + self.REMARK)
+        out = self.family("report", task, "tester", self.token)
+        self.assertIn("tell the human, the tester remarked", out)
+        self.assertIn("the label is cut at 320px", out)
+        brief = self.family("brief", task, "coder", self.token)
+        self.assertIn("## The tester remarked", brief)
+        self.assertIn("what is a fault of this task", brief)
+        self.child(task, "coder")
+        self.family("report", task, "coder", self.token)
+        self.family("brief", task, "tester", self.token)
+        self.child(task, "tester")
+        (folder / "test-report.md").write_text(test_report() + self.REMARK)
+        out = self.family("report", task, "tester", self.token)
+        self.assertNotIn("tell the human, the tester remarked", out)  # told once
+        brief = self.family("brief", task, "reviewer", self.token)
+        self.assertIn("## The tester remarked", brief)
+        self.assertIn("a real fault is a finding", brief)
+
+    def test_a_junior_fails_what_no_requirement_names_and_the_senior_carries_it(self):
+        task, folder = self.split()
+        self.build_in_parallel(task, folder)
+        self.integrate(task, folder)
+        self.family("brief", task, "tester", self.token, "--part", "1")
+        self.junior_test(folder, 1, verdict="fail")  # every requirement passes: the fault is in a doc
+        self.assertIn("accepted: tester part 1 fail (Part 1)", self.family("report", task, "tester", self.token, "--part", "1"))
+        self.family("brief", task, "tester", self.token)
+        self.child(task, "tester")
+        self.assertIn("does not fail Part 1, which a junior tester failed", self.family("report", task, "tester", self.token, ok=False))
+        self.child(task, "tester", status="fail")
+        (folder / "test-report.md").write_text(test_report("fail", failures="- Part 1: `src/a.ts:1` the doc beside it lies"))
+        self.assertIn("accepted: tester fail", self.family("report", task, "tester", self.token))
+
+    def test_a_junior_that_passes_lists_no_failure(self):
+        task, folder = self.split()
+        self.build_in_parallel(task, folder)
+        self.integrate(task, folder)
+        self.family("brief", task, "tester", self.token, "--part", "1")
+        self.junior_test(folder, 1, verdict="fail")
+        for path, was, now in ((folder / "tester/report-1.md", "status: fail", "status: done"),
+                               (folder / "test-report-1.md", "## Verdict\nfail", "## Verdict\npass")):
+            path.write_text(path.read_text().replace(was, now))
+        self.assertIn("reported pass but test-report-1.md lists failures",
+                      self.family("report", task, "tester", self.token, "--part", "1", ok=False))
+
+    def test_the_senior_tester_settles_what_the_juniors_remarked(self):
+        task, folder = self.split()
+        self.build_in_parallel(task, folder)
+        self.integrate(task, folder)
+        self.family("brief", task, "tester", self.token, "--part", "1")
+        self.junior_test(folder, 1)
+        junior = folder / "test-report-1.md"
+        junior.write_text(junior.read_text().replace("## Failures", "## Remarks\n- `src/a.ts:1` the keys can leave the list\n\n## Failures"))
+        self.family("report", task, "tester", self.token, "--part", "1")
+        brief = self.family("brief", task, "tester", self.token)
+        self.assertIn("The juniors remarked", brief)
+        self.assertIn("the keys can leave the list (`test-report-1.md`)", brief)
+        self.child(task, "tester")
+        self.assertIn("the junior testers remarked 1 thing(s)", self.family("report", task, "tester", self.token, ok=False))
+        self.child(task, "tester")
+        (folder / "test-report.md").write_text(test_report() + "\n## Remarks\n- `src/a.ts:1` the keys leave the list: Escape brings them back, no criterion asks more\n")
+        self.assertIn("accepted: tester done", self.family("report", task, "tester", self.token))
+
+    STUB = "- stub: `src/a.ts` — the `a` both parts import from `src/types.ts`\n"  # only its first path is the stub
+
+    def test_a_stub_is_the_seniors_start_of_a_file_one_part_builds(self):
+        task, folder = self.split_task()
+        brief = self.family("brief", task, "coder", self.token)
+        self.assertIn("is a **stub**", brief)
+        out = self.senior(task, folder, writes=("types.ts", "a.ts"), ok=False)
+        self.assertIn("is a stub: list it under Contracts as `- stub:", out)
+        out = self.senior(task, folder, writes=("types.ts", "a.ts"), contracts=self.CONTRACTS + self.STUB)
+        self.assertIn("accepted: coder split done (2 parts, 1 contract(s), 1 stub(s))", out)
+        status = self.status(task)["parts"]
+        self.assertEqual((status["contracts"], status["stubs"]), (["src/types.ts"], ["src/a.ts"]))
+        self.assertIn("The senior left a stub of `src/a.ts`", self.family("brief", task, "coder", self.token, "--part", "1"))
+        self.assertIn("src/a.ts` are stubs another part fills", self.family("brief", task, "coder", self.token, "--part", "2"))
+        self.part(task, folder, 1, ["a.ts", "b.ts"], self.worktree(task, 1))
+        self.part(task, folder, 2, ["c.ts", "d.ts", "e.ts"], self.worktree(task, 2))
+        self.family("report", task, "coder", self.token, "--part", "1")
+        self.assertIn("accepted", self.family("report", task, "coder", self.token, "--part", "2"))
+        self.assertEqual((self.root / "src/a.ts").read_text(), "export const a = 1\n")  # the part's body, not the stub
+
+    def test_a_stub_is_in_the_plan_exists_and_has_its_one_part(self):
+        task, folder = self.split_task()
+        self.family("brief", task, "coder", self.token)
+        cases = {"stub src/z.ts is not in the plan's Files": dict(contracts=self.CONTRACTS + "- stub: `src/z.ts` — z\n"),
+                 "stub src/b.ts does not exist": dict(contracts=self.CONTRACTS + "- stub: `src/b.ts` — b\n"),
+                 "a stub is built by the part that names it: src/a.ts":
+                     dict(writes=("types.ts", "a.ts"), contracts=self.CONTRACTS + self.STUB, parts=self.PARTS.replace("`src/a.ts`, ", ""))}
+        for words, kw in cases.items():
+            with self.subTest(words=words):
+                self.assertIn(words, self.senior(task, folder, ok=False, **kw))
+                if self.status(task)["state"] == "waiting-human":
+                    self.family("resume", task)
+
+    def test_after_three_rejected_cuts_the_human_may_give_the_plan_to_one_coder(self):
+        task, folder = self.split_task()
+        self.assertIn("not at a cut", self.family("resume", self.task("coder", title="another"), "--solo", ok=False))
+        self.assertIn("not at a cut of a big plan that was rejected", self.family("resume", task, "--solo", ok=False))
+        self.family("brief", task, "coder", self.token)
+        for _ in range(3):
+            out = self.senior(task, folder, writes=("types.ts", "a.ts"), ok=False)
+        self.assertIn(f"family resume {task} --solo", out)
+        self.assertEqual(self.status(task)["state"], "waiting-human")
+        out = self.family("resume", task, "--solo")
+        self.assertIn("next: coder on", out)
+        self.assertNotIn("senior", out)
+        brief = self.family("brief", task, "coder", self.token)
+        self.assertIn("A senior coder began to cut this plan into parts and stopped", brief)
+        self.assertIn("`src/a.ts`, `src/types.ts`", brief)
+        self.assertIn("Write `changes.md`", brief)
+        for name in self.FILES:
+            (self.root / "src" / f"{name}.ts").write_text(f"export const {name} = 1\n")
+        (folder / "changes.md").write_text(CHANGES.replace("`src/Header.tsx`", ", ".join(f"`src/{n}.ts`" for n in self.FILES)))
+        (folder / "coder/report.md").write_text(f"status: done\ntoken: {self.token}\nfiles: changes.md\n---\nall of it\n")
+        out = self.family("report", task, "coder", self.token)
+        self.assertIn("accepted: coder done", out)
+        self.assertIn("next: tester", out)
+
+    def test_a_fix_round_names_only_what_it_changed(self):
+        self.commit()
+        task = self.task("coder", "tester", "reviewer")
+        folder = self.root / ".family/tasks" / task
+        self.family("brief", task, "coder", self.token)
+        self.child(task, "coder")
+        (self.root / "src/Other.tsx").write_text("// new\n")
+        (folder / "changes.md").write_text(CHANGES.replace("`src/Header.tsx`", "`src/Header.tsx`, `src/Other.tsx`")
+                                           .replace("- none", "- `src/Other.tsx` is outside the plan: the header needs it"))
+        self.family("report", task, "coder", self.token)
+        self.assertNotIn("This is round", self.family("brief", task, "tester", self.token))
+        self.child(task, "tester", status="fail")
+        self.family("report", task, "tester", self.token)
+        brief = self.family("brief", task, "coder", self.token)
+        self.assertIn("anew, for this round", brief)
+        self.assertIn("`src/Other.tsx`", (folder / "changes-round-0.md").read_text())
+        self.child(task, "coder")  # touches src/Header.tsx only, and names only it
+        self.assertIn("accepted: coder done", self.family("report", task, "coder", self.token))
+        brief = self.family("brief", task, "tester", self.token)
+        self.assertIn("This is round 1: since your check before it the coder changed `src/Header.tsx`.", brief)
+
+    def test_a_later_review_starts_from_the_review_before(self):
+        self.commit()
+        task = self.task("coder", "reviewer")
+        folder = self.root / ".family/tasks" / task
+        self.step(task, "coder")
+        brief = self.family("brief", task, "reviewer", self.token)
+        self.assertIn("Name everything you find in this review", brief)
+        self.assertNotIn("This is a later review", brief)
+        self.child(task, "reviewer", status="changes")
+        self.family("report", task, "reviewer", self.token)
+        self.assertIn("the button has no label", (folder / "review-round-0.md").read_text())
+        self.step(task, "coder")
+        brief = self.family("brief", task, "reviewer", self.token)
+        self.assertIn(f"This is a later review: `{folder / 'review-round-0.md'}` is the review before it", brief)
+        self.assertIn("the coder changed `src/Header.tsx`", brief)
+
+    def test_a_change_after_the_code_is_read_by_the_critic_and_needs_no_second_go(self):
+        task = self.task("planner", "coder", "tester")
+        self.step(task, "planner")
+        self.family("resume", task)
+        self.step(task, "coder")
+        self.family("brief", task, "tester", self.token)
+        out = self.family("change", task, "homes, not stays")
+        self.assertIn("What follows: the planner takes it into the plan, a critic reads the change, then the coder builds it", out)
+        self.child(task, "tester")
+        self.family("report", task, "tester", self.token)
+        self.family("brief", task, "planner", self.token, "--again")
+        folder = self.root / ".family/tasks" / task
+        plan = folder / "plan.md"
+        plan.write_text(re.sub(r"- R1 \(AC1\) .*login button", "- R1 (AC1) As D1 says: a login button", plan.read_text()))
+        self.child(task, "planner", output=False)
+        out = self.family("report", task, "planner", self.token)
+        self.assertIn("next: critic on", out)
+        brief = self.family("brief", task, "critic", self.token)
+        self.assertIn("a step of the built code the change makes wrong", brief)
+        out = self.judge(task, "critic", "- none")
+        self.assertIn("next: coder on", out)
+        self.assertEqual(self.status(task)["state"], "running")  # the go is in the human's own words
+
+    def test_a_change_names_what_it_replaces_and_may_carry_the_go(self):
+        task = self.task("planner", "coder", "tester")
+        folder = self.root / ".family/tasks" / task
+        self.family("brief", task, "planner", self.token)
+        (folder / "planner").mkdir(exist_ok=True)
+        (folder / "planner/questions.md").write_text(QUESTIONS)
+        self.child(task, "planner", status="needs-human", output=False, files="planner/questions.md")
+        self.family("report", task, "planner", self.token)
+        brief = folder / "brief.md"
+        brief.write_text(brief.read_text().replace("## Decisions\n", "## Decisions\n\n- D1 (Q1): one guest by default\n", 1))
+        self.family("resume", task)
+        self.step(task, "planner")
+        self.assertTrue((folder / "planner/questions-1.md").is_file())  # the answered questions are kept, not left open
+        self.assertFalse((folder / "planner/questions.md").exists())
+        self.assertIn("--replaces names D7", self.family("change", task, "two guests", "--replaces", "D7", ok=False))
+        out = self.family("change", task, "two guests by default", "--replaces", "D1", "--go")
+        self.assertIn("then the run goes on without a second go: it came with the change", out)
+        text = brief.read_text()
+        self.assertIn("- D1 (replaced by D2) (Q1): one guest by default", text)
+        self.assertIn("- D2 (changed by the human): two guests by default It replaces D1.", text)
+        _, out = self.replan(task, "D2")
+        self.assertIn("next: coder on", out)
+        self.assertEqual(self.status(task)["state"], "running")
+
+    def test_a_cyrillic_title_keeps_its_words_in_the_id(self):
+        self.assertEqual(self.task(title="Форма бронирования: дата и гости"), f"{TODAY}-forma-bronirovaniya-data-i-gosti")
+        self.assertEqual(self.task(title="Об'єднати щось"), f"{TODAY}-ob-ednati-shchos")
+        self.assertEqual(self.task(title="fix_the_nav"), f"{TODAY}-fix-the-nav")
+
+    def test_the_waiting_text_names_the_question_that_is_open(self):
+        task = self.task("planner", "coder")
+        folder = self.root / ".family/tasks" / task
+        self.family("brief", task, "planner", self.token)
+        (folder / "planner").mkdir(exist_ok=True)
+        (folder / "planner/questions.md").write_text(QUESTIONS.replace("1. [", "4. [", 1))
+        self.child(task, "planner", status="needs-human", output=False, files="planner/questions.md")
+        out = self.family("report", task, "planner", self.token)
+        self.assertIn("(Q4): <the answer in full", out)
+
+    def test_a_senior_tester_that_is_blocked_is_not_held_to_the_juniors(self):
+        task, folder = self.split()
+        self.build_in_parallel(task, folder)
+        self.integrate(task, folder)
+        self.family("brief", task, "tester", self.token, "--part", "1")
+        self.junior_test(folder, 1)
+        junior = folder / "test-report-1.md"
+        junior.write_text(junior.read_text().replace("## Failures\n- none", "## Remarks\n- none — nothing looked wrong\n\n"
+                                                     "## Failures\n- none — every requirement passed"))
+        self.assertIn("accepted: tester part 1 pass", self.family("report", task, "tester", self.token, "--part", "1"))
+        self.assertNotIn("The juniors remarked", self.family("brief", task, "tester", self.token))  # `none — …` is no remark
+        self.child(task, "tester", status="blocked", output=False, files="")
+        out = self.family("report", task, "tester", self.token)
+        self.assertIn("accepted: tester blocked", out)
+        self.assertEqual(self.status(task)["state"], "waiting-human")
+
+    def test_a_second_change_while_the_critic_reads_the_first_is_one_round_and_one_plan(self):
+        task = self.task("planner", "coder", "tester")
+        self.step(task, "planner")
+        self.family("resume", task)
+        self.step(task, "coder")
+        self.family("brief", task, "tester", self.token)
+        self.family("change", task, "homes, not stays")
+        self.child(task, "tester")
+        self.family("report", task, "tester", self.token)
+        plan = self.root / ".family/tasks" / task / "plan.md"
+        self.family("brief", task, "planner", self.token, "--again")
+        plan.write_text(re.sub(r"- R1 \(AC1\) .*login button", "- R1 (AC1) As D1 says: a login button", plan.read_text()))
+        self.child(task, "planner", output=False)
+        self.assertIn("next: critic on", self.family("report", task, "planner", self.token))
+        self.family("change", task, "and the button says Book")  # while the critic reads D1
+        out = self.judge(task, "critic", "- none")
+        self.assertIn("planner", out.split("next:")[1].split("(")[0])  # the plan takes D2 too, before the coder
+        status = self.status(task)
+        self.assertEqual((status["round"], status["plan_review"]["changes"]), (1, ["D1", "D2"]))
+
+    def test_a_go_given_with_one_change_is_not_the_go_for_the_next(self):
+        task = self.task("planner", "coder", "tester")
+        self.step(task, "planner")
+        self.family("change", task, "two guests by default", "--go")
+        self.assertTrue(self.status(task)["plan_review"]["go"])
+        self.family("change", task, "and a note under the form")
+        self.assertNotIn("go", self.status(task)["plan_review"])
+        _, out = self.replan(task, "D1 and D2")
+        self.assertEqual(self.status(task)["state"], "waiting-human")
 
 
 if __name__ == "__main__":
