@@ -292,17 +292,39 @@ class WriteGuardTest(SignedPluginCase):
             with self.subTest(url=url):
                 self.assertIn("only pages of this machine", self.browse("family:tester", "navigate", url=url))
 
-    def test_the_tester_looks_and_presses_tab(self):
-        for kw in ({"action": "hover", "coordinate": [1, 1]}, {"action": "zoom"}, {"action": "key", "text": "Tab shift+Tab"}):
+    def test_the_tester_uses_the_page_as_its_user_does(self):
+        """Module 35, the owner's decision: clicks, typing and the page's own keys; nothing that speaks to the browser."""
+        for kw in ({"action": "hover", "coordinate": [1, 1]}, {"action": "zoom"}, {"action": "key", "text": "Tab shift+Tab"},
+                   {"action": "left_click", "coordinate": [1, 1]}, {"action": "double_click"}, {"action": "triple_click"},
+                   {"action": "left_click", "modifiers": "shift"}, {"action": "type", "text": "Test Guest"},
+                   {"action": "key", "text": "Tab Enter"}, {"action": "key", "text": "Return"},
+                   {"action": "key", "text": "ArrowDown ArrowDown space Escape"}):
             with self.subTest(kw=kw):
                 self.assertIsNone(self.browse("family:tester", "computer", **kw))
-        for kw in ({"action": "left_click"}, {"action": "type", "text": "x"}, {"action": "key", "text": "Tab Enter"},
-                   {"action": "key", "text": "Return"}, {"action": "key"}, {"action": "left_click_drag"}):
+        self.assertIsNone(self.browse("family:tester", "form_input", ref="ref_1", value="2"))
+        for kw in ({"action": "key"}, {"action": "left_click_drag"}, {"action": "right_click"}):
             with self.subTest(kw=kw):
                 self.assertIn("nothing else", self.browse("family:tester", "computer", **kw))
-        for tool in ("form_input", "browser_batch", "file_upload", "read_network_requests"):
+        for kw in ({"action": "key", "text": "cmd+w"}, {"action": "key", "text": "Tab ctrl+shift+Delete"},
+                   {"action": "key", "text": "Alt+Left"}, {"action": "left_click", "modifiers": "cmd"},
+                   {"action": "left_click", "modifiers": "ctrl+shift"},
+                   # the names the browser also takes: what may pass is listed, not what may not
+                   {"action": "left_click", "modifiers": "command"}, {"action": "left_click", "modifiers": ["cmd"]},
+                   {"action": "left_click", "modifiers": "\ufeffcmd"}, {"action": "type", "text": "x", "modifiers": "meta"},
+                   {"action": "key", "text": "command+w"}, {"action": "key", "text": "control_l+t"},
+                   {"action": "key", "text": "meta_l+l"}, {"action": "key", "text": "alt_l+left"},
+                   {"action": "key", "text": "shift+command"}, {"action": "key", "text": "\ufeffcmd+a"},
+                   {"action": "key", "text": "Tab", "modifiers": "cmd"}, {"action": "key", "text": "super_l"}):
+            with self.subTest(kw=kw):
+                self.assertIn("speaks to the browser", self.browse("family:tester", "computer", **kw))
+        for tool in ("browser_batch", "file_upload", "read_network_requests"):
             with self.subTest(tool=tool):
                 self.assertIn("the tester uses", self.browse("family:tester", tool))
+
+    def test_the_designer_still_only_reads(self):
+        for kw in ({"action": "left_click"}, {"action": "type", "text": "x"}, {"action": "key", "text": "Return"}):
+            with self.subTest(kw=kw):
+                self.assertIn("no ", self.browse("family:designer", "computer", **kw))
 
     def test_the_testers_measure_becomes_the_fixed_script(self):
         self.assertIsNone(self.browse("family:tester", "javascript_tool", action="javascript_exec", tabId=7,
