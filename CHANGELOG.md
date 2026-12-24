@@ -4,6 +4,16 @@
 
 ## Unreleased
 
+- **Proof, not wording** (module 35). The family stops rejecting right work for how it is worded, and what a tester notices is no longer lost.
+  - The tester's line is held to the row's numbers, colours and names, not to the planner's words. `globals.css:75` is a file, a selector you measured needs no quote, `V36` is that row.
+  - A tester writes what looks wrong under `## Remarks` after following it to what the user gets. The senior tester settles the juniors' remarks, the coder of a fix round and the reviewer read them, and Mom tells you each one once.
+  - A tester may fail what no requirement names (a doc that now lies), without bending a requirement to do it.
+  - The tester clicks, types and presses keys on pages of this machine, with made-up data. A press that pays, sends out for real or deletes for good stays yours.
+  - The senior coder may leave a stub one part fills: `- stub: `path` — <what it exports>`. After three rejected cuts you can give the plan to one coder: `family resume <task> --solo`.
+  - A key in a file you never committed is no longer taken for public inside a part's worktree.
+  - A coder of a fix round names only what it changed in that round. A later tester and reviewer are told which files changed since the check before; a later review starts from the review before.
+  - A change after the code is read by a critic too. `family change … --replaces D3` marks the decision it takes back, `--go` carries your go, and `family change` says what follows.
+  - Smaller: a Cyrillic title keeps its words in the task's id; answered questions are kept as `planner/questions-<n>.md`; a conflict with the styleguide is told once.
 - **Changing your mind** (module 34). You can change a running task in one sentence, and an old red test no longer blocks it.
   - Tell Mom what you want instead. Before the code the plan takes it and the critic reads the change; after the code the coder builds it in one round with whatever a check failed: `family change <task> "<your words>"`. It is no failed round and costs no dearer model.
   - The coder runs the project's checks before its first change. What was red already is told to you once, and the tester may still pass the task.
