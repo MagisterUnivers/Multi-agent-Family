@@ -18,16 +18,21 @@
 - V2 — pass — `<path>:<line>` — `<the code there>` = <the value>
 
 ## In the browser
-<!-- What you checked in the running app, "not needed", `not measured — <why>`, or "for the human: <steps>". Against the links in design/design.md's "For the tester" when the task has a design. -->
+<!-- What you checked in the running app and what you pressed there, "not needed", `not measured — <why>`, or "for the human: <steps>". Against the links in design/design.md's "For the tester" when the task has a design. -->
 
 ## Conflicts
 <!-- Only when the plan, or a decision in brief.md, itself asks for what a rule of the styleguide forbids. One line each, no
      failure: `- S-TS-01 — conflict — plan: "<the plan's words that ask for it>" — <why the rule forbids it>`.
      Leave the section out without one. -->
 
+## Remarks
+<!-- Only when there is one: what looks wrong and fails none of your checks, after you followed it to what the user gets.
+     One line each, with file:line and what happens. One that breaks a requirement, a criterion or the brief is a failure,
+     not a remark. Leave the section out without one. -->
+
 ## Failures
-<!-- For the coder: what fails, where (file:line or command output), how to reproduce. "none" when it passes. A remark
-     that fails nothing goes under In the browser or into the requirement's line. -->
+<!-- For the coder: what fails, where (file:line or command output), how to reproduce. "none" when it passes. A fault
+     that breaks no requirement but is plainly wrong goes here too. -->
 - none
 
 ## Verdict

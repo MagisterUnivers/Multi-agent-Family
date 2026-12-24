@@ -6,6 +6,7 @@
 Run: python3 scripts/test_values.py
 """
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -224,9 +225,10 @@ class ValuesTest(unittest.TestCase):
                             ("focus ring kept", "`b.ts:3` — `const A = 'body text-secondary';` keeps the focus ring")):
             with self.subTest(value=value):
                 self.assertEqual(self.proofs(f"- V1 — pass — {line}", value), "")
-        for value, words in (("`PRIMARY`, size `DEFAULT`", "does not say primary:"), ("`OUTLINE`, size `DEFAULT`, right", "does not say right:")):
-            self.assertIn(words, self.proofs(f"- V1 — pass — {both} = OUTLINE, DEFAULT", value))
-        self.assertIn("does not say OUTLINE, 24px", self.proofs(f"- V1 — pass — {both} = OUTLINE", "OUTLINE, 24px"))
+        self.assertIn("does not say PRIMARY:", self.proofs(f"- V1 — pass — {both} = OUTLINE, DEFAULT", "`PRIMARY`, size `DEFAULT`"))
+        self.assertIn("does not say 24px:", self.proofs(f"- V1 — pass — {both} = OUTLINE", "OUTLINE, 24px"))
+        # module 35: a word of the planner's own (`right`) is no name of the code; a line is not held to it
+        self.assertEqual(self.proofs(f"- V1 — pass — {both} = OUTLINE, DEFAULT", "`OUTLINE`, size `DEFAULT`, right"), "")
 
     def test_what_the_wider_reading_does_not_let_through(self):
         (self.top / "c.css").write_text(".a { justify-content: center; }\n")
@@ -236,6 +238,11 @@ class ValuesTest(unittest.TestCase):
         for element, name, value in (("the rest of the text", "letter-spacing", "none"), ("Rest state", "spacing", "none"),
                                      ("everything else", "spacing", "unchanged"), ("everything else", "spacing", "8px")):
             self.assertFalse(values.the_rest(["V1", element, name, "all", value, ""]), element)
+        # module 35: the row for the rest may name elements before it
+        for element in ("everything else", "Field error and everything else", "the calendar, the summary and the rest"):
+            self.assertTrue(values.the_rest(["V1", element, "spacing", "all", "none beyond V1", ""]), element)
+        for element in ("Rest state", "bland rest", "interest"):
+            self.assertFalse(values.the_rest(["V1", element, "spacing", "all", "none", ""]), element)
         brief = '- AC1: The heading\n- something of 24px\n'
         fault = values.source_fault("24px", 'AC1: "The heading" and "24px"', {}, brief, set(), self.top)
         self.assertIn("quotes only the value ('24px')", fault)
@@ -258,6 +265,100 @@ class ValuesTest(unittest.TestCase):
         self.assertEqual(len(values.coverage_faults([*rows, [*rest[:4], "8px", "D1"]])), 1)  # a value is no such row
         for line, count in (("- V3 — pass — no other margin or padding in the diff", 0), ("- V3 — pass — ok", 1)):
             self.assertEqual(len(values.proof_faults([rest], values.results(line), self.top)), count)
+
+    # lab-8: right lines that were refused twice, by two testers (module 35)
+    def lab_8(self):
+        (self.top / "src/booking").mkdir(parents=True)
+        (self.top / "src/app").mkdir()
+        (self.top / "src/booking/styles.ts").write_text(
+            "export const CALENDAR_BLOCK = 'md:col-span-2';\nexport const CALENDAR_HEADER = 'mb-xs flex items-center justify-between';\n"
+            "export const DAY = `body-sm size-10 rounded-base ${FOCUS_RING}`;\n  [DayState.OPEN]: 'text-primary hover:bg-subtle',\n"
+            "  [DayState.BLOCKED]: 'text-disabled line-through',\n  [DayState.UNAVAILABLE]: 'text-disabled',\n"
+            "export const FIELD_ERROR = 'body-sm mt-2xs text-error';\nexport const BREAKDOWN = 'mt-lg mb-md flex flex-col gap-xs';\n"
+            "export const TITLE = 'headline-xl mb-xs text-primary';\n")
+        (self.top / "src/booking/BookingForm.tsx").write_text("variant: CtaVariant.PRIMARY,\nsize: CtaSize.LARGE,\n{pending ? SENDING : SEND}\n")
+        (self.top / "src/app/globals.css").write_text("--text-color-disabled: #c4c4c4;\n--text-color-error: #bf0d1f;\n")
+        return "`src/booking/styles.ts"
+
+    def test_a_row_in_words_is_not_held_to_its_words(self):
+        styles = self.lab_8()
+        for value, line in (
+                ("`text-disabled`, struck through", f"{styles}:5` — `text-disabled line-through` = `--text-color-disabled` `#c4c4c4` "
+                 "(`globals.css:1`); measured color #c4c4c4 and text-decoration-line line-through on `Friday, January 1, 2027`"),
+                ("`text-disabled`, not struck", f"{styles}:6` — `text-disabled` (no line-through)"),
+                ("left of the column, both grid columns, under the date fields", f"{styles}:1` — `md:col-span-2` on `CALENDAR_BLOCK`; "
+                 "measured inset-left of the calendar inside the form grid 0px at all three widths"),
+                ("`FOCUS_RING`; hover on an available one `bg-subtle`", f"{styles}:3` — `FOCUS_RING` and {styles}:4` — `text-primary "
+                 "hover:bg-subtle`; hover and focus not measured, checked by code"),
+                ('PRIMARY LARGE, left; pending: disabled look and "Sending…"', "`src/booking/BookingForm.tsx:1` — `variant: "
+                 "CtaVariant.PRIMARY`, `size: CtaSize.LARGE`; measured padding-left 32px; disabled look not measured"),
+                ("one; from md two (arrival and departure, name and email; guests one cell)", f"{styles}:1` — `md:col-span-2`; "
+                 "measured 276px 276px at 1440, one column 312px at 375"),
+                ('"Shortest stay: 2 nights", `body-sm text-error`, 4px', f"{styles}:7` — `body-sm mt-2xs text-error` = 13px, 4px above "
+                 "(`globals.css:2`, `:1`)")):
+            with self.subTest(value=value):
+                self.assertEqual(self.proofs(f"- V1 — pass — {line}", value), "")
+        # what a line really leaves out is still asked for, and nothing else is named
+        error = f"- V1 — pass — {styles}:7` — `export const FIELD_ERROR = 'body-sm mt-2xs text-error';`"
+        self.assertIn("does not say 4px:", self.proofs(error, "`body-sm text-error`, 4px"))
+        self.assertIn("does not say text-primary:", self.proofs(f"- V1 — pass — {styles}:3` — `body-sm size-10 rounded-base`", "`rounded-base`, `body-sm text-primary`"))
+        self.assertIn("does not say #C4C4C4:", self.proofs(f"- V1 — pass — {styles}:6` — `text-disabled` = grey", "#C4C4C4"))
+        self.assertEqual(self.proofs(f"- V1 — pass — {styles}:6` — `text-disabled` = #c4c4c4", "#C4C4C4"), "")
+        self.assertEqual(values.asked("`align-items: center; gap: 8px`, `600`"), ({"8": "8px", "600": "600"}, []))
+
+    def test_a_row_named_in_a_value_is_that_row(self):
+        styles = self.lab_8()
+        rows = [["V1", "form error", "space above", "all", "V36", "D1"], ["V36", "breakdown", "space below", "all", "24px", "D1"],
+                ["V6", "home name", "space above", "all", "none beyond V1", "D1"],
+                ["V39", "button", "space above and below", "all", "above: V36, or V41 when there is a form error; below: V2", "D1"]]
+        lines = (f"- V1 — pass — {styles}:8` — `mb-md` on the breakdown: 24px above the form error\n"
+                 f"- V6 — pass — {styles}:9` — `headline-xl mb-xs text-primary`, no margin-top; measured margin-top 0px\n"
+                 f"- V39 — pass — above: {styles}:8` — `mb-md`, the gap 24px; below the section's padding")
+        self.assertEqual(values.proof_faults([rows[0], rows[2], rows[3]], values.results(lines), self.top, rows={r[0]: r for r in rows}), [])
+        wrong = values.proof_faults(rows[:1], values.results(f"- V1 — pass — {styles}:8` — `mb-md` = 16px"), self.top, rows={r[0]: r for r in rows})
+        self.assertIn("V1 passes, but its line does not say 24px", wrong[0])
+        self.assertTrue(values.nothing("none beyond V1") and values.page_agrees("none beyond V1", "0px", "margin-top"))
+        self.assertFalse(values.nothing("none beyond 4px"))
+
+    def test_a_mark_is_a_file_code_or_what_was_measured(self):
+        styles = self.lab_8()
+        for line in (f"measured: `width` 304px on `[class*='w-76']`; {styles}:2` — `export const CALENDAR_HEADER = 'mb-xs flex items-center justify-between';` = 304px",
+                     f"measured `height` 304px on `form > button[type='submit']` and `li:nth-child(2)`; {styles}:2` — `mb-xs flex items-center justify-between`",
+                     "`mb-xs flex items-center justify-between` (`styles.ts:2`) = 304px, token at `src/app/globals.css:1, 2`",
+                     "`BookingForm.tsx:1-2` — `variant: CtaVariant.PRIMARY` = 304px"):
+            with self.subTest(line=line):
+                self.assertEqual(self.proofs(f"- V1 — pass — {line}", "304px"), "")
+        (self.top / "src/app/styles.ts").write_text("x\n")  # two files of that name now: the name alone says nothing
+        self.assertIn("several files of the project are called that", self.proofs("- V1 — pass — `styles.ts:2` — `mb-xs flex items-center justify-between` = 304px", "304px"))
+        self.assertIn("without its proof", self.proofs("- V1 — pass — `gone.ts:2` — `mb-xs` = 304px", "304px"))
+        # a name with a dot is code, and code that is not in the file is still refused
+        self.assertEqual(self.proofs("- V1 — pass — `src/booking/BookingForm.tsx:2` — `CtaSize.LARGE` = 304px", "304px"), "")
+        self.assertIn("quotes `w-77`, which is not in src/booking/styles.ts", self.proofs(f"- V1 — pass — {styles}:2` — `w-77` on `[class*='w-76']` = 304px", "304px"))
+
+    def test_what_a_fresh_review_of_the_new_check_found(self):
+        self.lab_8()
+        css = self.top / "src/app/globals.css"
+        css.write_text(".form > button { margin-top: calc(12px + 4px) }\n.x:not(.y) { padding: 16px }\ninput[type='date'] { margin: 16px }\n.form { margin:1px }\n")
+        # a rule with its body is code, whatever its selector looks like
+        for quote in ("margin-top: calc(12px + 4px)", ".form > button { margin-top: calc(12px + 4px) }", ".x:not(.y) { padding: 16px }",
+                      "input[type='date'] { margin: 16px }"):
+            with self.subTest(quote=quote):
+                self.assertEqual(self.proofs(f"- V1 — pass — `globals.css:1` — `{quote}` = 16px", "16px"), "")
+        # a false quote beside a selector that is there is still refused, however it is spaced
+        for quote in ("margin:2px", "margin: 2px"):
+            self.assertIn("which is not in src/app/globals.css", self.proofs(f"- V1 — pass — `globals.css:4` — `.form` and `{quote}` = 16px", "16px"))
+        # a file the task deleted is named, not read
+        subprocess.run(["git", "init", "-q", str(self.top)], check=True)
+        subprocess.run(["git", "-C", str(self.top), "add", "-A"], check=True)
+        (self.top / "src/booking/BookingForm.tsx").unlink()
+        self.assertIn("without its proof", self.proofs("- V1 — pass — `BookingForm.tsx:1` was removed = 16px", "16px"))
+        # names in backticks, with the commas a person writes; a colour function is compared by its numbers
+        self.assertEqual(values.asked("`body-sm, text-error`, 4px"), ({"4": "4px"}, ["body-sm", "text-error"]))
+        self.assertEqual(values.asked("`rgba(0, 0, 0, 0.5)`")[1], [])
+        # a row that names a row that names a row
+        rows = {"V2": ["V2", "a", "gap", "all", "V3", "D1"], "V3": ["V3", "b", "gap", "all", "12px", "D1"]}
+        self.assertEqual(values.unsaid("V2", "the gap is 99px", rows), ["12px"])
+        self.assertEqual(values.unsaid("V2", "x", {"V2": ["V2", "a", "gap", "all", "V2", "D1"]}), [])  # a row that names itself
 
     def test_two_quotes_joined_by_a_word(self):
         self.assertEqual(self.faults(("24px", 'AC1: "The heading" and "is 24px"')), [])

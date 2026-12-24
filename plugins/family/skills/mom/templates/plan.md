@@ -76,8 +76,8 @@
 - <risk> → <how the plan limits it>
 
 ## Checks
-<!-- The tester opens pages, reads, hovers, presses Tab and measures. It never clicks, types or presses Enter or Space:
-     prove such a thing by a test, or write `for the human: <steps, and what they should see>`. -->
+<!-- On a page of this machine the tester reads, measures, clicks, types and presses keys, with made-up data. A press that
+     pays, sends something out of this machine for real or deletes for good is `for the human: <steps, and what they should see>`. -->
 | Requirement | Step | How the tester proves it |
 |---|---|---|
 | R1 | 1 | <command, test or what to look at in the browser> |

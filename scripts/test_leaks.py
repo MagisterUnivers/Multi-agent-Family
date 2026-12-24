@@ -106,6 +106,30 @@ class LeaksTest(unittest.TestCase):
         self.commit(".env.example", f"PUBLIC_KEY={MADE_UP}\n")
         self.assertEqual(leaks.found(MADE_UP, self.top), [])
 
+    def test_the_familys_own_commit_is_not_the_projects_history(self):
+        """Module 35: a part's worktree starts from a commit of the family's that holds the human's uncommitted files."""
+        self.env(f"A_TOKEN={MADE_UP}\n")
+        self.commit("README.md", "a project\n")
+        (self.top / "notes.md").write_text(f"the key is {MADE_UP}\n")  # the human never committed it
+        git = ["git", "-C", str(self.top), "-c", "user.name=family", "-c", "user.email=family@localhost"]
+        subprocess.run([*git, "add", "-f", "notes.md"], check=True)
+        subprocess.run([*git, "commit", "-qm", "family: part 2's base"], check=True)
+        self.assertEqual(leaks.found(MADE_UP, self.top), ["the value of A_TOKEN (.env)"])
+        self.commit(".env.example", f"A_TOKEN={MADE_UP}\n")  # the project's own commit makes it public
+        self.assertEqual(leaks.found(MADE_UP, self.top), [])
+
+    def test_a_parts_copy_is_known_by_its_place_too(self):
+        """The human's git settings (GIT_AUTHOR_EMAIL, a commit hook) may change the sign of the family's commit."""
+        self.env(f"A_TOKEN={MADE_UP}\n")
+        self.commit("README.md", "a project\n")
+        copy = self.top / ".family/worktrees/task/part-1"
+        subprocess.run(["git", "-C", str(self.top), "worktree", "add", "--detach", "-q", str(copy), "HEAD"], check=True)
+        (copy / "notes.md").write_text(f"the key is {MADE_UP}\n")
+        git = ["git", "-C", str(copy), "-c", "user.name=someone", "-c", "user.email=someone@example.com"]
+        subprocess.run([*git, "add", "-f", "notes.md"], check=True)
+        subprocess.run([*git, "commit", "-qm", "[hook] family: part 1's base"], check=True)
+        self.assertEqual(leaks.found(MADE_UP, self.top, copy), ["the value of A_TOKEN (.env)"])
+
     def test_kept_text_is_not_the_childs(self):
         self.env(f"A_TOKEN={MADE_UP}\n")
         self.assertEqual(leaks.found(f"b {MADE_UP}", self.top, kept=f"a {MADE_UP}"), [])

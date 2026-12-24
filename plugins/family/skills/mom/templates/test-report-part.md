@@ -5,8 +5,13 @@
      the plan's Checks and the part's code. -->
 - R1 — pass — <how it was proved>
 
+## Remarks
+<!-- Only when there is one: what looks wrong and fails none of your requirements, followed to what the user gets, with
+     file:line. Leave the section out without one. -->
+
 ## Failures
-<!-- For the coder: what fails, where (file:line), why. "none" when it passes. -->
+<!-- For the coder: what fails, where (file:line), why. "none" when it passes. A fault that breaks none of your
+     requirements but is plainly wrong (a doc that now lies) goes here too, and the Verdict is fail. -->
 - none
 
 ## Verdict

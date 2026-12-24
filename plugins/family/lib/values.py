@@ -5,6 +5,7 @@
 A row is [id, element, property, at, value, source]. The functions return faults as text; the CLI rejects.
 """
 import re
+import subprocess
 from pathlib import Path
 
 COLUMNS = ("#", "Element", "Property", "At", "Value", "Source")
@@ -24,9 +25,21 @@ FILLER = {"items", "item", "aligned", "align", "the", "to", "on", "both", "axes"
 AXES = {"vertically", "horizontally"}  # a tester's `centred horizontally` is no proof of `centred vertically`
 CONFLICT = re.compile(r"\s*;\s*conflict:\s*", re.I)
 FILE = re.compile(r"^`([^`]+?)(?::\d+(?:-\d+)?)?`$")
+ROW = re.compile(r"(?<![#\w.-])V\d+\b", re.I)  # another row named in a value: `V36`, `none beyond V1`
+PAGE_TEXT = re.compile(r'''"[^"]*"|\u201c[^\u201d]*\u201d|\u00ab[^\u00bb]*\u00bb''')  # a text the user reads is no value
+AMOUNT_SHOWN = re.compile(r"(#[0-9a-f]{3,8}\b)|(\d*\.?\d+)(px|rem|em|%|ms|vh|vw|deg|fr|pt)?", re.I)
+CAPITALS = re.compile(r"(?<![\w#-])[A-Z][A-Z0-9_]+(?![\w-])")  # a constant's name: `PRIMARY LARGE`
+DECLARATION = re.compile(r"[\w-]+\s*:\s+\S")  # `margin: 0`, `variant: CtaVariant.PRIMARY`
+# a quote that says a value, not only where it is: `{…}`, `calc(…)`, `mt-4`, `margin:1`, a declaration
+VALUED = re.compile(r"[{(]|-\[?\w*\d|:\s*-?\.?[\d#]|[\w-]+\s*:\s+\S")
+# what a tester measured, never code of the file: `button[type='submit']`, `form > button`, `li:nth-child(2)`
+MEASURED_ON = re.compile(r"(?<!-)\[[\w-]+\s*[*^$~|]?=|\s[>+~]\s|:(?:nth-[a-z-]+|not|has|is|where)\(")
+LINES = r"(?::\d+(?:-\d+)?(?:,\s*:?\d+(?:-\d+)?)*)"  # `:12`, `:12-14`, `:166, 249, 255`
+FILE_NAME = re.compile(r"[\w@()\[\]./+-]+\.[A-Za-z]\w{0,5}")
 # D4: "a" and "b": two quotes of one source
 BETWEEN_QUOTES = re.compile(r"""["\u201d\u00bb]\s*(?:and|und|и|\+|,|&)\s*["\u201c\u00ab]""")
-REST = re.compile(r"(everything|anything|all) else|(the )?rest|(all )?(the )?other elements")
+# `everything else`, or with the elements the row names before it: `field error and everything else`
+REST = re.compile(r"(.+(,|\band)\s+)?((everything|anything|all) else|(the )?rest|(all )?(the )?other elements)")
 RESULT = re.compile(r"^\s*[-*]\s*[*`]*(V\d+)[*`]*\s*[—–:-]+\s*[*_`]*(pass|fail|not checked)\b[*_`]*(.*)$", re.I | re.M)
 
 
@@ -81,8 +94,9 @@ def the_rest(row: list) -> bool:
 
 
 def nothing(value: str) -> bool:
-    """`none`, or `none beyond the card's padding`: nothing to find in a source."""
-    return re.match(r"(none\b|$)", alone(value)) is not None and not NUMBER.search(alone(value))
+    """`none`, `none beyond the card's padding`, `none beyond V1`: nothing to find in a source."""
+    said = ROW.sub(" ", alone(value))
+    return re.match(r"(none\b|$)", said) is not None and not NUMBER.search(said)
 
 
 def says(value: str, text: str) -> bool:
@@ -106,14 +120,48 @@ def tells(value: str, quote: str) -> bool:
     return bool(wanted) and wanted <= said
 
 
-def unsaid(value: str, line: str) -> list:
-    """The words of a description (`OUTLINE`, size `DEFAULT`, left) that neither a tester's line nor the code it quotes
-    has, in any order (module 34); a value with a number is compared by its numbers."""
-    if says(value, line) or NUMBER.search(alone(value)):
-        return [] if says(value, line) else [value]
-    said = {SAME_WORD.get(w, w) for word in WORD.findall(flat(line)) for w in (word, *word.split("-"))}
-    wanted = [w for w in dict.fromkeys(WORD.findall(alone(value))) if w not in FILLER - AXES]
-    return [w for w in wanted if SAME_WORD.get(w, w) not in said] if wanted else [value]
+def six(colour: str) -> str:
+    colour = colour.casefold()
+    return "#" + "".join(2 * c for c in colour[1:]) if len(colour) == 4 else colour
+
+
+def asked(value: str, rows=None) -> tuple:
+    """(amounts, names) a tester's line has to say of a value (module 35): its numbers and colours, and the names the code
+    has to carry, which are what the row writes in backticks or in capitals. What it says in plain words is the planner's
+    description, a text in quotes is the page's, and a row it names (`V36`) is that row's value."""
+    head = re.split(r"\s\(", value)[0]
+    other = (rows or {}).get(head.strip(" `*").upper()) if ROW.fullmatch(head.strip(" `*")) else None
+    if other:  # a row that names a row that names a row: each one is asked once
+        return asked(other[4], {k: row for k, row in rows.items() if row is not other})
+    head = PAGE_TEXT.sub(" ", ROW.sub(" ", head))
+    names, text = [], []
+    for n, piece in enumerate(head.split("`")):
+        if n % 2 == 0 or DECLARATION.search(piece) or re.search(r"[;(]", piece):  # pasted CSS is compared by its amounts
+            text.append(piece)
+            continue
+        for word in (w.strip(",;.") for w in piece.split()):  # `body-sm, text-error`
+            if word:
+                (text if AMOUNT_SHOWN.fullmatch(word) else names).append(word)
+    text = " ".join(text)
+    amounts = {}
+    for colour, number, unit in AMOUNT_SHOWN.findall(text):
+        key = six(colour) if colour else number
+        if unit or key not in amounts:
+            amounts[key] = colour or number + unit
+    return amounts, list(dict.fromkeys(names + CAPITALS.findall(text)))
+
+
+def unsaid(value: str, line: str, rows=None) -> list:
+    """What of a value a tester's line does not say, as the table writes it: an amount, a name, or an axis whose opposite
+    the line has (`centred horizontally` is no proof of `centred vertically`)."""
+    amounts, names = asked(value, rows)
+    said = flat(line)
+    there = {six(n) if n.startswith("#") else n for n in NUMBER.findall(said)}
+    gone = [shown for key, shown in amounts.items() if key not in there]
+    gone += [name for name in names if not re.search(rf"(?<![a-z0-9]){re.escape(flat(name))}(?![a-z0-9])", said)]
+    words = {SAME_WORD.get(w, w) for word in WORD.findall(said) for w in (word, *word.split("-"))}
+    wanted = set(WORD.findall(flat(PAGE_TEXT.sub(" ", re.split(r"\s\(", value)[0]))))
+    return gone + [axis for axis in sorted(AXES & wanted) if axis not in words and (AXES - {axis}) & words]
 
 
 def same(value: str, other: str) -> bool:
@@ -350,10 +398,56 @@ def results(body: str) -> dict:
     return found
 
 
-def proof_faults(table: list, given: dict, top: Path, claimed=()) -> list:
+def project_files(top: Path) -> list:
+    """Every file of the project by its path from the top, new ones included: a tester may name one by its name alone."""
+    try:
+        out = subprocess.run(["git", "-C", str(top), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                             capture_output=True, text=True, timeout=30)
+        if out.returncode == 0:
+            return [f for f in out.stdout.split("\0") if f]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return [p.relative_to(top).as_posix() for p in top.rglob("*")
+            if p.is_file() and not {".git", "node_modules"} & set(p.relative_to(top).parts)]
+
+
+def marks(rest: str, top: Path, known: list) -> tuple:
+    """({file: its text}, the code quoted, the line without its files, the names several files have) of a tester's line
+    (module 35). A mark in backticks is a file (`src/a.ts:12`, `a.ts:12-14`, `a.ts:3, 40`; by its name alone when one
+    file of the project has it), a line of the file before it (`:57`), what was measured (a selector), or code."""
+    files, quotes, unclear = {}, [], []
+    for mark in re.findall(r"`([^`]+)`", rest):
+        name = re.sub(LINES + "$", "", mark).strip()
+        cited = name != mark.strip()
+        if not name or (top / name).is_file():
+            found = name
+        elif FILE_NAME.fullmatch(name):
+            if not known:
+                known.extend(project_files(top))
+            there = [f for f in known if (f == name or f.endswith("/" + name)) and (top / f).is_file()]  # not one just deleted
+            found = there[0] if len(there) == 1 else ""
+            if len(there) > 1:
+                unclear.append(name)
+            elif not found and not cited:  # `CtaSize.LARGE` is code; `gone.ts:12` is a file that is not there
+                found = None
+        else:
+            found = None
+        if found is None:
+            if not MEASURED_ON.search(mark) or "{" in mark or DECLARATION.search(mark):  # a rule with its body is code
+                quotes.append(mark)
+            continue
+        if found:
+            files[found] = (top / found).read_text(errors="replace")
+        rest = rest.replace(f"`{mark}`", " ")  # a line number is no value
+    return files, quotes, rest, unclear
+
+
+def proof_faults(table: list, given: dict, top: Path, claimed=(), rows=None) -> list:
     """The passes that do not show where in the code the value is; one fault for all the rows with the same cause.
-    `claimed`: the rows that say `measured` and that the page did not confirm whole."""
-    faults, partly, unproved = [], [], []
+    `claimed`: the rows that say `measured` and that the page did not confirm whole. `rows`: the whole table by id, for
+    a value that names another row."""
+    faults, partly, unproved, known = [], [], [], []
+    rows = rows or {row[0].upper(): row for row in table}
     for row in table:
         result, rest = given.get(row[0], ("", ""))
         if result == "not checked" and not re.search(r"\w", rest):
@@ -364,19 +458,15 @@ def proof_faults(table: list, given: dict, top: Path, claimed=()) -> list:
             if len(WORD.findall(rest)) < 3:
                 faults.append(f"{row[0]} passes without saying where you looked for other spacing")
             continue
-        files, quotes = {}, []
-        for mark in re.findall(r"`([^`]+)`", rest):
-            name = re.sub(r":\d+(-\d+)?$", "", mark)
-            if (top / name).is_file():
-                files[name] = (top / name).read_text(errors="replace")
-                rest = rest.replace(f"`{mark}`", " ")  # a line number is no value
-            else:
-                quotes.append(mark)
+        files, quotes, rest, unclear = marks(rest, top, known)
+        if unclear and not files:
+            faults.append(f"{row[0]} names `{unclear[0]}`, and several files of the project are called that: write its path")
+            continue
         # a rule and its token are often quoted together, with words of the tester's between: one quote that is
         # there is the proof, but a bare selector is none when a declaration is quoted too
         tokens = [q for q in quotes if q.lstrip().startswith("--")]  # often declared in another file than its use
         used = [q for q in quotes if q not in tokens]
-        quotes = [q for q in used if re.search(r"[:(]|-\[?\w*\d", q)] or (
+        quotes = [q for q in used if VALUED.search(q)] or (
             [q for q in used if not re.match(r"\s*[.#<&]", q)] + tokens if tokens else used)
         if not files or not quotes:
             (partly if row[0] in claimed else unproved).append(row[0])
@@ -386,7 +476,7 @@ def proof_faults(table: list, given: dict, top: Path, claimed=()) -> list:
         elif nothing(row[4]):
             if not re.search(r"\b(no|none|without|0(px)?)\b", flat(rest)):
                 faults.append(f"{row[0]} passes, but its line does not say {row[4]}: write what the code comes to")
-        elif gone := unsaid(row[4], rest):
+        elif gone := unsaid(row[4], rest, rows):
             faults.append(f"{row[0]} passes, but its line does not say {', '.join(gone)}: write what the code comes to")
     if partly:
         faults.append(f"`measured` alone proves a row only when the page gave its whole value, at every width the row names. "

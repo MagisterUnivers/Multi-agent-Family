@@ -392,10 +392,15 @@ def repo_path(name: str, plugin_root: str = "") -> str:
 BROWSER_PREFIX = "mcp__claude-in-chrome__"
 BROWSER_READ = ("tabs_context_mcp", "tabs_create_mcp", "tabs_close_mcp", "get_page_text", "read_page", "find")
 COMPUTER_READ = ("screenshot", "zoom", "scroll", "scroll_to", "hover")  # no click, no typing, no keys
+# The tester uses a page of this machine as its user does (module 35, the owner's decision): no drag, no right click.
+COMPUTER_USE = ("left_click", "double_click", "triple_click", "type")
+# One key of the page, alone or with Shift. Any other key held with it (Cmd, Ctrl, Alt, however the browser spells them)
+# speaks to the browser, so the list says what may pass, not what may not.
+PAGE_KEY = re.compile(r"(?:shift\+)*(?:[a-z0-9_]+|[^\s\w+])")
+MODIFIER = re.compile(r"(cmd|command|meta|ctrl|control|alt|option|win|windows|super)(_[lr])?")
 # After the host only a port, a path, a query or nothing: http://localhost@elsewhere.com is elsewhere.
 LOCAL_PAGE = re.compile(r"https?://(?:localhost|127\.0\.0\.1|\[::1\]|(?:[\w-]+\.)+localhost)(?::\d{1,5})?(?=[/?#\s]|$)[^\s`<>\\]*",
                         re.IGNORECASE)
-FOCUS_KEYS = ("tab", "shift+tab")  # they move the focus and change nothing
 
 
 def _may_test_in_browser(tool: str, tool_input: dict) -> str:
@@ -405,17 +410,28 @@ def _may_test_in_browser(tool: str, tool_input: dict) -> str:
             "the tester opens only pages of this machine (http://localhost…)"
     if tool == "computer":
         action = str(tool_input.get("action") or "")
-        keys = str(tool_input.get("text") or "").casefold().split()
-        if action in COMPUTER_READ + ("wait",) or (action == "key" and keys and all(k in FOCUS_KEYS for k in keys)):
+        if action in COMPUTER_READ + ("wait",):
             return ""
-        return f"the tester looks, hovers and presses Tab, nothing else: no {action or 'action'}"
+        held, keys = tool_input.get("modifiers") or "", str(tool_input.get("text") or "").casefold().split()
+        if action in COMPUTER_USE + ("key",) and (not isinstance(held, str) or held.casefold() not in ("", "shift")):
+            return f"the tester clicks with Shift at most, not with {str(held)[:20]}: that one speaks to the browser"
+        if action == "key":
+            wrong = [k for k in keys if not PAGE_KEY.fullmatch(k) or MODIFIER.fullmatch(k.rsplit("+", 1)[-1])]
+            if wrong:
+                return (f"the tester presses keys of the page, alone or with Shift, not {wrong[0][:20]}: a key held with "
+                        f"another speaks to the browser")
+        if action in COMPUTER_USE or (action == "key" and keys):
+            return ""
+        return f"the tester looks, clicks, types and presses keys on a page of this machine, nothing else: no {action or 'action'}"
+    if tool == "form_input":  # a select or a checkbox of the page
+        return ""
     if tool == measure.TOOL:
         try:
             measure.parse(str(tool_input.get("text") or ""))
             return ""
         except ValueError as err:
             return str(err)
-    return "the tester uses tabs, navigate, page text, zoom, hover, Tab and measure(…)"
+    return "the tester uses tabs, navigate, page text, zoom, hover, clicks, typing, keys and measure(…)"
 
 
 def may_browse(role: str, tool: str, tool_input: dict) -> str:
