@@ -44,6 +44,8 @@ Usage (run inside the project):
   family change <task> "<the human's words>"
                                        the human changes what a running task is about: a decision in brief.md, back
                                        through the planner, and a round of the coder when the code is written
+         [--replaces D3[,D4] --keeps none|"<what of it still holds>"] [--go]
+                                       it takes back an earlier decision, whole or in part; the go came with it
   family done <task> --yes             deletes the task folder; role memory stays
   family selftest-check                after /family:mom selftest: which writes landed; removes them
 """
@@ -369,6 +371,21 @@ def in_plan(path: str, planned: set) -> bool:
     return path in planned or any(p.endswith("/") and path.startswith(p) for p in planned)
 
 
+def listed_files(body: str) -> list:
+    """The files a list of the cut names: those before a line's dash. What follows describes them, and may name a page's
+    address or another file (module 36). A bullet with no file before its dash is read whole."""
+    def files(text: str) -> list:
+        return [norm(p) for p in map_paths(text) if PATH_EXT.search(p) or (root() / norm(p)).is_file()]
+    found = []
+    for line in plain(body).splitlines():
+        bullet = re.match(r"\s*[-*]\s+", line)
+        if not bullet and line[:1].isspace():
+            continue  # the description goes on
+        text = line[bullet.end():] if bullet else line
+        found += files(re.split(r"\s[—–-]+\s", text, maxsplit=1)[0]) or files(text)
+    return found
+
+
 def check_split(folder: Path, status: dict) -> tuple:
     """The senior coder's cut: (contracts, shared files, the files it changed, whether one coder builds the plan instead,
     stubs).
@@ -384,12 +401,14 @@ def check_split(folder: Path, status: dict) -> tuple:
     changed = changed_files(root())
     if changed is None:
         raise Strict("the project is not a git working copy: parts need git")
+    secret = secret_files(changed)
     changed -= set(status.get("baseline") or [])
     planned = plan_files(folder)
     stubs = [norm(map_paths(line)[0]) for line in plain(found["Contracts"]).splitlines()  # its first path: the rest is words
              if re.match(r"\s*[-*]\s*\**stub\b", line, re.I) and map_paths(line)]
-    contracts = list(dict.fromkeys(norm(p) for p in map_paths(found["Contracts"]) if norm(p) not in stubs))
-    shared = [norm(p) for p in map_paths(found["Shared"])]
+    contracts = [p for p in dict.fromkeys(listed_files("\n".join(
+        line for line in found["Contracts"].splitlines() if not re.match(r"\s*[-*]\s*\**stub\b", line, re.I)))) if p not in stubs]
+    shared = listed_files(found["Shared"])
     parts = split_parts(folder)
     if not parts:
         if not re.match(r"[-*\s]*none\b", plain(found["Parts"]).strip(), re.IGNORECASE):
@@ -439,6 +458,9 @@ def check_split(folder: Path, status: dict) -> tuple:
                               f"coder/shared-<n>.md and the senior adds them")
             if not in_plan(f, planned):
                 faults.append(f"split.md Part {n} names {f}, which is not in the plan's Files")
+            if f in secret:
+                faults.append(f"split.md Part {n} names {f}, which holds a secret and is not committed: it stays out of the "
+                              f"parts' copies. Put it under Shared: you change it in the main copy when you join the parts")
             seen[f] = n
     missing = sorted(f for f in planned if not f.endswith("/") and f not in seen and f not in contracts + shared)
     if missing:
@@ -507,6 +529,7 @@ def report_senior(folder: Path, status: dict, task: str, token: str, phase: str)
         trace.add(root(), "report", task=task, role="coder", phase=phase, result="rejected", reason=str(err)[:300])
         entry.update(status="rejected", reason=str(err), check=rejection_check("coder", err))
         status["history"].append(entry)
+        keep_rejected(folder, status, "coder", CODER_OUTPUT[phase], "coder/report.md")
         after_rejection(status, task, "coder", err)
         if phase == "split" and status.get("state") == "waiting-human":  # the human's way out (module 35)
             status["waiting"] += (f" Ask the human: a new senior coder tries the cut once more (family resume {task}), or one "
@@ -683,7 +706,9 @@ def page_note(folder: Path) -> str:
             f"- First see that the page has this change (something `changes.md` names): a page of another copy proves "
             f"nothing. No Chrome, no answer or another copy: write `not measured — <why>` and go on without it.\n{table}"
             f"- Measure with `{measure.TOOL}`, whose text is exactly {measure.FORM}. A width other than the window's is "
-            f"measured in a fresh copy of the page, so hover and focus only without a width. "
+            f"measured in a fresh copy of the page, where nothing was clicked, typed or focused: what you opened (a window, a menu, "
+            f"an error) is not there, and the answer is `no visible …`. **Leave the width out to measure what you opened**, a "
+            f"hover or a focus. "
             f"There a desktop scrollbar takes about 15px of the width: at a phone's width measure `[\"html\", \"width\"]` too, "
             f"and name the width the page really got when something wraps or does not fit; what would fit without the "
             f"scrollbar is no failure. When auto mode answers that a "
@@ -743,6 +768,7 @@ def report_test_part(folder: Path, status: dict, task: str, token: str, part: st
         trace.add(root(), "report", task=task, role="tester", part=part, result="rejected", reason=str(err)[:300])
         status["history"].append({"role": "tester", "round": 0, "at": now(), "part": part, "status": "rejected",
                                   "reason": str(err)})
+        keep_rejected(folder, status, f"tester-{part}", f"test-report-{part}.md", f"tester/report-{part}.md")
         times = len(junior_rejections(status, part))
         if isinstance(err, Hard) or times > MAX_RETRIES:
             wait_for_human(status, f"The report of the junior tester {part} was rejected"
@@ -934,9 +960,17 @@ def part_worktree(task: str, n: int) -> Path:
     return family_dir() / "worktrees" / task / f"part-{n}"
 
 
+def secret_files(names) -> list:
+    """Those of the uncommitted files that hold a secret of the project: they never go into a commit (module 36)."""
+    top = root()
+    return [f for f in sorted(names) if (top / f).is_file() and (
+        roles.is_env_file(PurePosixPath(f).name) or leaks.found((top / f).read_text(errors="replace"), top))]
+
+
 def cut_worktree(status: dict, task: str, n: int) -> Path:
     """Part n's own copy of the project (module 21): a worktree of HEAD with the main copy's uncommitted files (the
-    contracts, changes from before the senior) committed in it as the part's base. Cut once; a retry keeps it."""
+    contracts, changes from before the senior) committed in it as the part's base, but for those that hold a secret. Cut
+    once; a retry keeps it."""
     cut = status["parts"].setdefault("worktrees", {})
     known = cut.get(str(n))
     if known and Path(known["path"]).is_dir():
@@ -950,7 +984,9 @@ def cut_worktree(status: dict, task: str, n: int) -> Path:
     made = git("-C", str(top), "worktree", "add", "--detach", "-q", str(path), "HEAD")
     if made.returncode != 0:
         raise Fail(f"could not cut part {n}'s worktree: {made.stderr.strip()} (parts need a commit to start from)")
-    for name in sorted(changed_files(top) or ()):
+    uncommitted = changed_files(top) or set()
+    left_out = secret_files(uncommitted)
+    for name in sorted(uncommitted - set(left_out)):
         source, target = top / name, path / name
         if source.is_file():
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -963,7 +999,7 @@ def cut_worktree(status: dict, task: str, n: int) -> Path:
     head = git("-C", str(path), "rev-parse", "HEAD")
     if based.returncode != 0 or head.returncode != 0:
         raise Fail(f"could not commit part {n}'s base in {path}: {(based.stderr or head.stderr).strip()}")
-    cut[str(n)] = {"path": str(path), "base": head.stdout.strip()}
+    cut[str(n)] = {"path": str(path), "base": head.stdout.strip(), "left_out": left_out}
     return path
 
 
@@ -1110,7 +1146,18 @@ def sections(text: str) -> list:
     return found
 
 
+def check_headings(name: str, text: str, titles: tuple) -> None:
+    """A known section under a heading of another level is missing for every check, and its lines count for the section above
+    it: one fault that says so, before the others (module 36)."""
+    there = {title for title, _ in sections(text)}
+    wrong = [f"`{m.group(0).strip()}`" for m in re.finditer(r"^(?:#|#{3,6})[ \t]+(.+?)[ \t]*$", uncommented(text), re.MULTILINE)
+             if m.group(1) in titles and m.group(1) not in there]
+    if wrong:
+        raise Strict(f"{name}: {', '.join(wrong)} must be a heading with two marks, `## …`: nothing else was checked")
+
+
 def check_sections(name: str, text: str, required: tuple) -> dict:
+    check_headings(name, text, required + (("Values", "Remarks", "Conflicts") if name.startswith("test-report") else ()))
     present = sections(text)
     titles = [title for title, _ in present]
     missing = [title for title in required if title not in titles]
@@ -1310,6 +1357,8 @@ def plan_answers(folder: Path) -> dict:
     found, faults = {}, []
     for line in section_lines(folder / "plan-answers.md", "Answers"):
         match = ANSWER_LINE.match(line)
+        if not match and not re.match(r"\s*(?:[-*]\s*)?[*_`]*C\d+\b", line, re.I):
+            continue  # a note beside the answers (module 36)
         if not match:
             faults.append(f"plan-answers.md answer '{line.strip()[:60]}' is not `- C1 — accepted|disputed — <what or why>`")
             continue
@@ -1639,6 +1688,7 @@ def report_judge(folder: Path, status: dict, task: str, token: str, role: str) -
         trace.add(root(), "report", task=task, role=role, result="rejected", reason=str(err)[:300])
         entry.update(status="rejected", reason=str(err), check=rejection_check(role, err))
         status["history"].append(entry)
+        keep_rejected(folder, status, role, JUDGE_OUTPUT[role], f"{role}/report.md")
         after_rejection(status, task, role, err)
         save(folder, status)
         print(f"rejected: {err}")
@@ -1856,18 +1906,22 @@ def quality_items(body: str) -> list:
 
 
 def check_criteria(folder: Path, body: str) -> None:
-    """Every requirement cites the brief's criteria it covers, or says (implied); every criterion is covered."""
+    """Every requirement cites the brief's criteria it covers, the human's decision it comes from (module 36), or says
+    (implied); every criterion is covered."""
     criteria = brief_criteria(folder)
     if not criteria:
         return  # a task from before module 16, or an improvement: nothing to trace
-    covered, faults = set(), []
+    covered, faults, decisions = set(), [], brief_decisions(folder)
     for req, rest in REQUIREMENT_LINE.findall(uncommented(body)):
         if not req.startswith("R"):
             continue
         cited = re.findall(r"\bAC\d+\b", rest)
-        if not cited and "(implied)" not in rest.lower():
-            faults.append(f"plan.md's {req} cites no acceptance criterion: write - {req} (AC1) …, or (implied) for one "
-                          f"the brief clearly implies")
+        decided = re.findall(r"\bD\d+\b", " ".join(re.findall(r"\(([^()]*)\)", rest)))
+        if not cited and not decided and "(implied)" not in rest.lower():
+            faults.append(f"plan.md's {req} cites no acceptance criterion: write - {req} (AC1) …, (D1) for one that comes from "
+                          f"a decision of the human, or (implied) for one the brief clearly implies")
+        if gone := [d for d in dict.fromkeys(decided) if d not in decisions]:
+            faults.append(f"plan.md's {req} cites {', '.join(gone)}, which brief.md's Decisions does not list")
         unknown = [c for c in cited if c not in criteria]
         if unknown:
             faults.append(f"plan.md's {req} cites {', '.join(unknown)}, which brief.md's Acceptance criteria does not list")
@@ -1934,7 +1988,9 @@ def check_plan_scope(folder: Path, status: dict) -> None:
     for row in table_rows(plan["Files"]):
         if not backticked(row[0]):
             faults.append(f"plan.md's Files row '{row[0]}' names no file in backticks")
-    planned = {norm(p) for p in plan_files(folder)} | {norm(p) for p in backticked(plan["Steps"])}
+    # a folder in a step is where to look, not what changes (module 36)
+    planned = {norm(p) for p in plan_files(folder)} | {
+        norm(p) for p in backticked(plan["Steps"]) if not p.endswith("/") and not (root() / norm(p)).is_dir()}
     every(lambda: check_criteria(folder, plan["Requirements"]), lambda: reject(faults),
           lambda: check_reuse(folder, plan["Reuse"], template["Reuse"],
                               guarded_files(planned - token_free(folder), status)))
@@ -2806,6 +2862,11 @@ def round_note(role: str, status: dict) -> str:
     if not files or not status.get("task"):
         return ""
     folder, named = tasks_dir() / status["task"], ", ".join(f"`{f}`" for f in files[:30])
+    failed = status.get("failed_before") or {}
+    again = f" These failed: {', '.join(sorted(failed))}. Each is `pass` with its proof or `fail` now, never `not checked` " \
+            f"(but for `not checked — accepted (<its id>)` when a decision leaves it as it is)." if failed else ""
+    if pages := sorted(i for i, page in failed.items() if page):
+        again += f" The page showed the fault of {', '.join(pages)}: measure it on the page again."
     if role == "tester":
         return (f"- This is round {status.get('round', 0)}: since your check before it the coder changed {named}. `changes.md` is "
                 f"its record of this round only; what it changed and deviated from before stands in `changes-round-<n>.md` (and "
@@ -2813,7 +2874,7 @@ def round_note(role: str, status: dict) -> str:
                 f"every command again, and measure the page again as this brief says: what was measured before the coder's "
                 f"change does not count. A line of the report stays as it is when none of these files is in its proof and the "
                 f"fix cannot change what it says; prove anew every requirement and row the fix touches, and everything that "
-                f"failed.\n")
+                f"failed.{again}\n")
     before = kept_review(folder)
     if role != "reviewer" or not before:
         return ""
@@ -2863,10 +2924,13 @@ def brief_part(folder: Path, status: dict, task: str, token: str, part: str) -> 
     info = status.setdefault("parts", {"done": {}})
     if str(n) in info.get("done", {}):
         raise Fail(f"Part {n} of {task} is already in.")
+    text, files, reqs = parts[n]
+    if held := secret_files(set(files) & (changed_files(root()) or set())):
+        raise Fail(f"Part {n} builds {', '.join(held)}, which now holds a secret and is not committed, so it cannot go into the "
+                   f"part's copy. Ask the human to take the secret out of it, then run this again.")
     copy = cut_worktree(status, task, n)
     status["state"] = "running"
     save(folder, status)
-    text, files, reqs = parts[n]
     inputs = [folder / name for name in roles.INPUTS["coder"] if (folder / name.rstrip("/")).exists()]
     if (family_dir() / "stack.md").exists():
         inputs.append(family_dir() / "stack.md")
@@ -2895,6 +2959,10 @@ def brief_part(folder: Path, status: dict, task: str, token: str, part: str) -> 
              f"your part the plan removes: write `- delete: `<path>`` in your changes file; the family deletes it when "
              f"you report. Do not run the project's commands: this copy has no installed dependencies, and the tester "
              f"runs them on the merged result.")
+    if left_out := info["worktrees"][str(n)].get("left_out"):
+        where += (f" Not in your copy as they are now, because they hold a secret and are not committed: "
+                  f"{', '.join(f'`{root() / f}`' for f in left_out)}. Read one there when the plan needs it, and never copy its "
+                  f"secret anywhere.")
     begun = sorted(f for f in (changed_files(copy) or ()) if f in files)
     if begun:
         where += (f" A coder before you began this part and was stopped: {', '.join(f'`{f}`' for f in begun)} in your copy "
@@ -3112,6 +3180,41 @@ def idle_test_commands(body: str) -> list:
     return silent if silent and has_test_files() else []
 
 
+ACCEPTED = re.compile(r"\baccepted\b.*?\b(D\d+)\b")
+
+
+def rows_to_prove(folder: Path) -> set:
+    return {r[0] for r in task_values(folder)[1] if not values.stays(r[4])}
+
+
+def still_failed(folder: Path, parts: dict, before: dict, measured: dict) -> dict:
+    """{id: whether the page showed it} of what this report leaves failed: what it fails, and what failed before and is not
+    proved now (module 36)."""
+    given = {**requirement_results(parts["Requirements"]),
+             **{v: result for v, (result, _) in values.results(plain(parts.get("Values", ""))).items()}}
+    there = {*(plan_requirements(folder) or brief_criteria(folder)), *rows_to_prove(folder)}
+    return {i: before.get(i, False) or answered(measured, i) for i in there
+            if given.get(i) == "fail" or (i in before and given.get(i) != "pass")}
+
+
+def answered(measured: dict, row: str) -> bool:
+    return any("value" in at for at in (measured.get(row) or {}).values())
+
+
+def check_failed_before(folder: Path, parts: dict, before: dict, measured: dict) -> None:
+    """A pass proves again what failed in the round before (module 36): it was closed as `not checked`."""
+    accepted = {m.group(1).upper() for m in re.finditer(r"^\s*[-*]\s*[*`]*([RV]\d+|AC\d+)\b(.*)$", plain(
+        parts["Requirements"] + "\n" + parts.get("Values", "")), re.MULTILINE | re.I)
+        if (by := ACCEPTED.search(m.group(2))) and by.group(1) in brief_decisions(folder)}
+    left = sorted(set(still_failed(folder, parts, before, measured)) & set(before) - accepted)
+    unseen = sorted(i for i, page in before.items() if page and i not in left and i not in accepted
+                    and i in rows_to_prove(folder) and not answered(measured, i))
+    reject(([f"{', '.join(left)} failed before, and a pass has to prove it now: `pass` with its proof or `fail`, never `not "
+             f"checked`"] if left else [])
+           + ([f"{', '.join(unseen)} failed on the page before: measure it on the page again. What opens by a click is measured "
+               f"without a width"] if unseen else []), Fail)
+
+
 def check_test_report(folder: Path, status: str, task_status: dict) -> None:
     parts = check_sections("test-report.md", (folder / "test-report.md").read_text(), roles.TEST_SECTIONS)
     faults = []
@@ -3136,8 +3239,9 @@ def check_test_report(folder: Path, status: str, task_status: dict) -> None:
             faults.append(f"the tester reported pass but {', '.join(failed)} failed")
         if lists_a_failure(parts["Failures"]):
             faults.append("the tester reported pass but lists failures")
-    every(lambda: reject(faults, Fail),
-          lambda: check_value_results(folder, parts, status, measurements(folder, task_status)))
+    measured = measurements(folder, task_status)
+    every(lambda: reject(faults, Fail), lambda: check_value_results(folder, parts, status, measured),
+          lambda: check_failed_before(folder, parts, task_status.get("failed_before") or {}, measured) if status == "done" else None)
 
 
 # A finding: "1. <where> — <severity> — …"; the location is free text (a range, no line, a path with spaces).
@@ -3385,6 +3489,7 @@ def check_content(folder: Path, role: str, status: str, top: Path, baseline) -> 
     checks = []
     if role == "planner" and status == "done":
         now_at = json.loads((folder / "status.json").read_text())
+        check_headings("plan.md", (folder / "plan.md").read_text(), roles.PLAN_SECTIONS + ("Values",))
         every(lambda: check_plan_scope(folder, now_at), lambda: check_plan(folder), lambda: check_stack(top), check_maps,
               lambda: check_plan_values(folder, now_at),
               lambda: check_plan_phase(folder, now_at))
@@ -3456,6 +3561,8 @@ def cmd_report(args) -> int:
         trace.add(root(), "report", task=task, role=role, result="rejected", reason=str(err)[:300])
         entry.update(status="rejected", reason=str(err), check=rejection_check(role, err))
         status["history"].append(entry)
+        keep_rejected(folder, status, role, roles.MAIN_OUTPUT[role], f"{role}/report.md",
+                      *(("plan-answers.md", "planner/questions.md") if role == "planner" else ()))
         after_rejection(status, task, role, err)
         save(folder, status)
         print(f"rejected: {err}")
@@ -3477,7 +3584,10 @@ def cmd_report(args) -> int:
     if role == "designer":
         remember_links(folder)
     if role == "tester" and verdict in ("done", "fail"):
-        own = rule_conflicts(folder, plain(dict(sections((folder / "test-report.md").read_text())).get("Conflicts", "")))[0]
+        said = dict(sections((folder / "test-report.md").read_text()))
+        status["failed_before"] = still_failed(folder, said, status.get("failed_before") or {}, measurements(folder, status)) \
+            if verdict == "fail" else {}
+        own = rule_conflicts(folder, plain(said.get("Conflicts", "")))[0]
         tests = status.setdefault("tests", {"done": {}})
         tests["conflicts"] = {**(tests.get("conflicts") or {} if senior_tester else {}), **own}
     if role == "reviewer" and verdict == "changes":  # the next reviewer starts from it (module 35)
@@ -3553,6 +3663,18 @@ def cmd_report(args) -> int:
 MAX_RETRIES = 2
 
 
+def keep_rejected(folder: Path, status: dict, role: str, *names) -> None:
+    """A copy of what the family refused, named in the history: the child writes the next version over it (module 36)."""
+    there = [folder / name for name in names if (folder / name).is_file()]
+    if not there or not status.get("history"):
+        return
+    kept = folder / "rejected" / f"{len(list((folder / 'rejected').glob('*'))) + 1:02}-{role}"
+    kept.mkdir(parents=True)
+    for path in there:
+        (kept / path.name).write_text(leaks.clean(path.read_text(errors="replace"), root()))
+    status["history"][-1]["kept"] = kept.relative_to(folder).as_posix()
+
+
 def rejected_streak(status: dict, role: str) -> list:
     """The role's rejected reports at the end of the history, oldest first."""
     streak = []
@@ -3626,6 +3748,7 @@ def report_part(folder: Path, status: dict, task: str, token: str, part: str) ->
         trace.add(root(), "report", task=task, role="coder", part=n, result="rejected", reason=str(err)[:300])
         status["history"].append({"role": "coder", "round": 0, "at": now(), "part": n, "status": "rejected",
                                   "reason": str(err)})
+        keep_rejected(folder, status, f"coder-{n}", f"changes-{n}.md", f"coder/report-{n}.md")
         wait_for_human(status, f"Part {n} of the coder's report was rejected: {err}.")
         save(folder, status)
         print(f"rejected: part {n}: {err}")
@@ -3943,6 +4066,8 @@ CHANGE_KINDS = {
     "permissions": re.compile(r"(?i)(\btools:|disallowedTools|SHELL_ROLES|CHECK_ROLES|GIT_READ|BROWSER_READ|"
                               r"COMPUTER_READ|may_write|may_run|may_browse|\bpermission)"),
 }
+NO_DEPENDENCY = re.compile(r"(?i)\b(no|without|not an?|never an?)\s+((a|an|any|new|added|extra|other|npm|external|third-party)\s+)*"
+                           r"(dependenc(y|ies)|packages?|librar(y|ies))\b")
 SMALL_FILES = 4  # family files a change may touch for Mom to approve it alone (tests and docs aside)
 
 
@@ -4275,7 +4400,7 @@ def size_reasons(paths, text: str) -> list:
     core = sorted({p for p in paths if counted(p)})
     if len(core) > SMALL_FILES:
         reasons.append(f"it changes {len(core)} family files (more than {SMALL_FILES})")
-    if CHANGE_KINDS["dependency"].search(text) or any(CHANGE_KINDS["dependency"].search(p) for p in paths):
+    if CHANGE_KINDS["dependency"].search(NO_DEPENDENCY.sub(" ", text)) or any(CHANGE_KINDS["dependency"].search(p) for p in paths):
         reasons.append("it adds a dependency")
     if CHANGE_KINDS["permissions"].search(text):
         reasons.append("it changes what a child may do")
@@ -4398,6 +4523,8 @@ def accept_failures(folder: Path, status: dict, task: str, words: str) -> None:
     status.setdefault("accepted", []).append({"decision": decision, "role": role, "file": copy.name})
     status.pop("at_limit", None)
     status.pop("last_fail", None)
+    if role == "tester":
+        status.pop("failed_before", None)  # nothing of it is left to prove (module 36)
     if early:
         status["round"] -= 1  # the fix round that does not happen
     else:
@@ -4486,9 +4613,10 @@ def see_changes(status: dict) -> None:
         change["open"] = False
 
 
-def mark_replaced(folder: Path, ids: list, by: str) -> None:
+def mark_replaced(folder: Path, ids: list, by: str, in_part: bool = False) -> None:
     """`- D13 (replaced by D16) …` in brief.md: the id stays a decision a source may cite, and every reader sees that a
-    later one took its place (module 35)."""
+    later one took its place (module 35), or a part of it (module 36)."""
+    by += f", but for what {by} keeps" if in_part else ""
     brief = folder / "brief.md"
     text = brief.read_text()
     for d in ids:
@@ -4496,19 +4624,33 @@ def mark_replaced(folder: Path, ids: list, by: str) -> None:
     brief.write_text(text)
 
 
+def decision_lines(folder: Path, ids: list) -> str:
+    body = uncommented(dict(sections((folder / "brief.md").read_text())).get("Decisions", ""))
+    return "\n".join(line.strip() for line in body.splitlines() if re.match(rf"\s*-\s*({'|'.join(ids)})\b", line))
+
+
 def cmd_change(args) -> int:
     args = list(args)
     replaced = [d.upper() for d in re.findall(r"[Dd]\d+", take_option(args, "--replaces") or "")]
+    keeps = " ".join((take_option(args, "--keeps") or "").split()).rstrip(".")
     go = "--go" in args
     args = [a for a in args if a != "--go"]
     if len(args) != 2 or not args[1].strip():
-        raise Fail("Usage: family change <task> \"<the human's words>\" [--replaces D3[,D4]] [--go]")
+        raise Fail("Usage: family change <task> \"<the human's words>\" [--replaces D3[,D4] --keeps none|\"<what of it still "
+                   "holds>\"] [--go]")
     require_gate()
     task, words = args[0], " ".join(args[1].split())
     folder, status = load(task)
     unknown = sorted(set(replaced) - brief_decisions(folder))
     if unknown:
         raise Fail(f"--replaces names {', '.join(unknown)}, which brief.md's Decisions does not list.")
+    if bool(replaced) != bool(keeps):
+        raise Fail("--keeps goes with --replaces." if keeps else
+                   f"Nothing is changed yet. A decision may hold more than what the human takes back:\n"
+                   f"{decision_lines(folder, replaced)}\nRun it again with --keeps none when nothing of it holds any more, or with "
+                   f"--keeps \"<what of it still holds>\". A decision that one of these had replaced stays replaced: when it holds "
+                   f"again, say so there too.")
+    kept = "" if keeps.casefold() in ("", "none") else f" This still holds: {keeps}."
     state, route = status.get("state"), status.get("route") or []
     if is_improvement(status):
         raise Fail("An improvement is changed by its proposal, not here.")
@@ -4523,9 +4665,9 @@ def cmd_change(args) -> int:
     built = "baseline" in status  # the coder had its brief
     decision = f"D{next_decision(folder)}"
     add_decisions(folder, [f"- {decision} (changed by the human): {words}"
-                           + (f" It replaces {', '.join(replaced)}." if replaced else "")])
-    mark_replaced(folder, replaced, decision)
-    status.setdefault("changes", []).append({"decision": decision, "words": words, "open": True,
+                           + (f" It replaces {', '.join(replaced)}.{kept}" if replaced else "")])
+    mark_replaced(folder, replaced, decision, bool(kept))
+    status.setdefault("changes", []).append({"decision": decision, "words": words + kept, "open": True,
                                             "late": built or "planner" not in route,
                                             **({"go": True} if go and not built else {})})
     if status.get("waiting"):  # the planner's questions wait: their answer takes the next number
