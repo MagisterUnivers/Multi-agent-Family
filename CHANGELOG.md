@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+- **The proof counts, not where it stands** (module 37). A trial task lost 7 of 37 reports to the family's own rules; those rules changed.
+  - A value that is a file's name (`the classes of Table.module.css`) is proved by the code of that file, or of a file that imports it.
+  - A name the family cannot find in a proof is refused once. The second time the report counts, the reviewer looks at that row and you hear of it. Numbers, colours, a false quote and what the page contradicts are still refused every time.
+  - A row that names several places is measured at each: `V5a`, `V5b`. One wrong place fails the row. An error no longer wipes a good measurement.
+  - A change you make while the planner works no longer gets its report refused: the planner takes it next. It and the critic are shown where the plan still has the amount you took back.
+  - The tester puts back the data its clicks changed. What stays changed is told to you, and the next coder is not blamed for it.
+  - What breaks a requirement is a failure, however rare or short the moment. After the parts are merged Mom asks you to restart the dev server.
 - **Nothing leaks, nothing slips** (module 36). A key stays out of the family's own commits, and what failed once has to be proved.
   - An uncommitted file that holds a secret is never copied into a part of a split plan, so git never gets it. The part's coder is told where the original is; when such a file has to change, the senior coder does it in your copy.
   - What the tester failed is `pass` with its proof or `fail` the next time, never `not checked`. What failed on the page is measured on the page again. What you accept is closed.
