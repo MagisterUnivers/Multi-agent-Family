@@ -570,6 +570,9 @@ def report_senior(folder: Path, status: dict, task: str, token: str, phase: str)
     print(f"accepted: coder {phase} done ({said})")
     if old:
         print(old_failures_told(task, status))
+    if phase == "integrate" and page_address(folder):
+        print(f"tell the human, and go on without an answer: the parts are merged, and a dev server that ran before may still hold "
+              f"the old files. Please restart the one behind {page_address(folder)} now.")
     if trace.enabled(root()):
         print(trace.step_line(root().name, task, "coder"))
     print(next_action(task, status))
@@ -650,6 +653,8 @@ CLICK_RULE = ("- **Use the page as its user does**: walk the main path of the ch
               "your report what you pressed and what the page did.\n")
 REMARK_RULE = (f"- What looks wrong and fails none of your checks is no silence. Follow it to its end first: what does the user "
                f"get, step by step? When that breaks a requirement, an acceptance criterion or the brief, it is a failure: fail it. "
+               f"However rare or short the moment is (only while something loads, only after an error), what a requirement promises "
+               f"holds there too. "
                f"When it breaks none of them (a wrong line in a doc, a fault beside your part), it still goes under Failures if it "
                f"is plainly wrong, and under `## {REMARKS}` if you only doubt it: one line each, with `file:line` and what happens. "
                f"The coder and the reviewer read the remarks.\n")
@@ -683,7 +688,8 @@ def zone_notes(folder: Path, zone: str) -> str:
             f"or typing shows (a menu, an error, a chosen day) you click and type yourself.\n"
             f"- What looks wrong and is none of your checks is no silence. Follow it to its end first: what does the user "
             f"get, step by step? When that breaks a requirement, an acceptance criterion or the brief, it is a check of its "
-            f"own that fails: `- U<next number> — fail — <what happens>`, with its line under Failures. When it breaks none of "
+            f"own that fails: `- U<next number> — fail — <what happens>`, with its line under Failures, however rare or short the "
+            f"moment is (only while something loads, only after an error). When it breaks none of "
             f"them, it goes under `## {REMARKS}`, one line with `file:line` and what happens: the senior tester settles it.\n"
             f"- {form}\n")
 
@@ -697,12 +703,21 @@ def page_note(folder: Path) -> str:
     table = (f"- **Measure every row of the Values table** in `{folder / name}` but the `unchanged` ones, by its V id, "
              f"at each width it names, at most {measure.MAX_ROWS} rows in one call. You choose the element, the page gives the number: the family records the answers and "
              f"compares them with the table, so never write a number the page did not give.\n"
+             f"- A row that names several places (every block, both labels, each button) is measured at each of them, an id with a "
+             f"letter for each: `V5a`, `V5b`. Every one has to have the row's value, and the page then answers for `V5`.\n"
              f"- A space the row gives to one element is measured on that element (`padding-top`, `margin-bottom`, `row-gap`). "
              f"A `gap …` or `inset …` counts borders, padding and centring in: 49px for 48px, or 49px for `none`, is no "
              f"failure until the property itself says so. The last measurement of a row counts.\n" if rows else "")
+    left = left_files(json.loads((folder / "status.json").read_text())) if (folder / "status.json").is_file() else []
+    data = (f"- **Leave the project's data as you found it.** Before the first press find out what the app writes (a data file, a "
+            f"local database, also one git ignores) and look at how it is. At the end put it back: with a seed or reset command of "
+            f"`stack.md`, or by the app's own undo when that brings back the very same. `git status` then shows nothing more than "
+            f"before you began. What you cannot put back stands under `## {REMARKS}`: the file, and what the human runs.\n"
+            + (f"- The check before you left {', '.join(f'`{f}`' for f in left)} changed. What the app writes there you put back too; any other "
+               f"change in it is the human's: leave it.\n" if left else ""))
     return (f"- The page is {address}; the human runs it. In their Chrome (`mcp__claude-in-chrome__…`) open your own tab "
             f"and close it at the end. You may open only pages of this machine, and there read, zoom, scroll, hover, click, "
-            f"type and press keys (none with Cmd, Ctrl or Alt).\n{CLICK_RULE}"
+            f"type and press keys (none with Cmd, Ctrl or Alt).\n{CLICK_RULE}{data}"
             f"- First see that the page has this change (something `changes.md` names): a page of another copy proves "
             f"nothing. No Chrome, no answer or another copy: write `not measured — <why>` and go on without it.\n{table}"
             f"- Measure with `{measure.TOOL}`, whose text is exactly {measure.FORM}. A width other than the window's is "
@@ -794,7 +809,7 @@ def report_test_part(folder: Path, status: dict, task: str, token: str, part: st
     return 0
 
 
-ZONE_LINE = re.compile(r"^\s*[-*]\s*\**([UV]\d+|S-[A-Z]+-\d+)\**\s+[—–-]+\s+[*_`]*(pass|fail|not checked|conflict)[*_`]*\b(.*)$",
+ZONE_LINE = re.compile(r"^\s*[-*]\s*\**([UV]\d+[a-z]?|S-[A-Z]+-\d+)\**\s+[—–-]+\s+[*_`]*(pass|fail|not checked|conflict)[*_`]*\b(.*)$",
                        re.MULTILINE | re.IGNORECASE)
 PLAN_WORDS = (re.compile(r"""["\u201c\u00ab](.+?)["\u201d\u00bb]"""),  # any quoted words of the line, whatever follows them
               re.compile(r"""\bplan(?:\.md)?\s*:\s*["\u201c\u00ab](.+?)["\u201d\u00bb](?=\s*(?:[—–.,;)-]|$))""", re.I))  # with quotes inside
@@ -818,6 +833,13 @@ def rule_conflicts(folder: Path, body: str) -> tuple:
     return found, faults
 
 
+def names_note(status: dict) -> str:
+    """What the reviewer hears of a proof the family took without finding a name in it (module 37)."""
+    found = names_not_found(tasks_dir() / status["task"], status) if status.get("task") else {}
+    return (f"- The family could not match the tester's proof of {', '.join(found)} with the plan's Values table, by a name only "
+            f"({'; '.join(found.values())}). Look at each in the code: a wrong one is a finding.\n") if found else ""
+
+
 def conflict_note(status: dict) -> str:
     """What the reviewer hears of the conflicts, so it does not send back what the plan asks for."""
     found = (status.get("tests") or {}).get("conflicts") or {}
@@ -837,7 +859,7 @@ def check_test_zone(folder: Path, status: dict, zone: str, verdict: str) -> list
     found = check_sections(name, (folder / name).read_text(), roles.TEST_ZONE_SECTIONS)
     body, failures = plain(found["Checks"]), plain(found["Failures"])
     checks = ZONE_LINE.findall(body)
-    failed = list(dict.fromkeys(i.upper() for i, result, _ in checks if result.lower() == "fail"))
+    failed = list(dict.fromkeys(values.row_of(i) for i, result, _ in checks if result.lower() == "fail"))
     faults, expected = rule_conflicts(folder, body)[1], "fail" if verdict == "fail" else "pass"
     if verdict_word(found["Verdict"]) != expected:
         faults.append(f"{name}'s Verdict is not '{expected}', as the report says")
@@ -848,23 +870,24 @@ def check_test_zone(folder: Path, status: dict, zone: str, verdict: str) -> list
         faults.append(f"the {zone} tester reported fail but {name} fails no check")
     if verdict == "done" and failed:
         faults.append(f"the {zone} tester reported pass but {', '.join(failed)} failed")
-    unsaid = [i for i in failed if not re.search(rf"\b{re.escape(i)}\b", failures)]
+    unsaid = [i for i in failed if not re.search(rf"\b{re.escape(i)}[a-z]?\b", failures)]
     if unsaid:
         faults.append(f"{name}'s Failures does not say what fails in {', '.join(unsaid)}, and where")
     on_page = measurements(folder, status) if zone == "ux" else {}
     for i, result, rest in checks:
         says = re.search(r"(?i)(?<!not )\bmeasured\b", rest)
         # one line may sum up several measurements: `U2 — pass — 0px at 1440 (measured as U1), 375 (U11)`
-        named = {i.upper(), *(u.upper() for u in re.findall(r"\b[UV]\d+\b", rest, re.I))}
-        if i[0] in "uU" and result.lower() == "pass" and says and not named & set(on_page):
+        named = {values.row_of(u) for u in (i, *re.findall(r"\b[UV]\d+[a-z]?\b", rest, re.I))}
+        if i[0] in "uU" and result.lower() == "pass" and says and not named & {values.row_of(u) for u in on_page}:
             faults.append(f"{i} says measured, but the page never answered for {i}: measure it, name the id you measured it "
                           f"by, or say what you saw")
     if zone == "ux" and "V" in "".join(i[0].upper() for i, _, _ in checks):
         rows = task_values(folder)[1]
         # part of a row is enough here: the senior tester proves what the page did not say
-        wrong, _, claimed = values.page_faults(rows, {i.upper(): (r.lower(), rest) for i, r, rest in checks}, on_page)
+        lines = "\n".join(f"- {i} — {r} {rest}" for i, r, rest in checks)
+        wrong, _, claimed = values.page_faults(rows, values.results(lines), on_page)
         faults += wrong + [f"{i} says measured, but the page never answered for {i}: measure it, or say what you saw"
-                           for i in sorted(claimed - set(on_page))]
+                           for i in sorted(claimed - {values.row_of(u) for u in on_page})]
     reject(faults, Fail)
     return failed
 
@@ -934,7 +957,7 @@ def check_juniors_stand(folder: Path, status: dict) -> None:
     results = requirement_results(report.get("Requirements", ""))
     named = plain(report.get("Failures", ""))
     passed = [i for i in dict.fromkeys(failed)
-              if (results.get(i) != "fail" if re.fullmatch(r"R\d+", i) else not re.search(rf"\b{re.escape(i)}\b", named, re.I))]
+              if (results.get(i) != "fail" if re.fullmatch(r"R\d+", i) else not re.search(rf"\b{re.escape(i)}[a-z]?\b", named, re.I))]
     if passed or verdict_word(report.get("Verdict", "")) != "fail":
         raise Strict(f"test-report.md does not fail {', '.join(passed or failed)}, which a junior tester failed: the senior "
                      f"reports a junior's failure as failed (a requirement by its result, anything else by its id under "
@@ -1050,6 +1073,9 @@ def next_action(task: str, status: dict) -> str:
         decided = status.get("auto_decisions") or []
         listed = (f" list the decisions the arbiter took for them in auto mode, one line each ({'; '.join(decided)});"
                   if decided else "")
+        left = left_files(status)
+        listed += (f" say that trying the app, or they themselves, left {', '.join(left)} changed: `git status` shows it, and the "
+                   f"project's seed or reset command, or they, put it back;" if left else "")
         return (f"next: finished. Tell the human what each child reported;{listed} /family:mom done {task} cleans up."
                 + due_line())
     if state == "waiting-human":
@@ -1242,8 +1268,26 @@ def check_plan_values(folder: Path, status: dict) -> None:
     check_values(folder, "plan.md", values_table(folder, f"{info['before']}/plan.md") if built else ())
 
 
-def check_value_results(folder: Path, report: dict, status: str, measured: dict) -> None:
-    """The tester's result for every row of the Values table, and what the page answered for it (module 24)."""
+def refused_names(status: dict) -> set:
+    """The rows whose proof was refused before in this task for a name the family did not find in it (module 37)."""
+    return {row for h in status.get("history") or [] if h.get("role") == "tester" and h.get("status") == "rejected"
+            for row in re.findall(r"\b(V\d+) passes, but its line does not say", str(h.get("reason") or ""))}
+
+
+def names_not_found(folder: Path, status: dict) -> dict:
+    """{row: what is missing} of the last test report that the family took although it does not find a name there."""
+    path = folder / "test-report.md"
+    given = values.results(plain(dict(sections(path.read_text())).get("Values", ""))) if path.is_file() else {}
+    rows, missing = {r[0].upper(): r for r in task_values(folder)[1]}, {}
+    _, confirmed, _ = values.page_faults(list(rows.values()), given, measurements(folder, status))
+    values.proof_faults([r for i, r in rows.items() if i in refused_names(status) - confirmed and not values.stays(r[4])], given,
+                        root(), (), rows, missing)
+    return missing
+
+
+def check_value_results(folder: Path, report: dict, status: str, measured: dict, refused=()) -> None:
+    """The tester's result for every row of the Values table, and what the page answered for it (module 24). `refused`:
+    the rows refused before for a name the family did not find: that is one correction, not one in every round."""
     name, rows = task_values(folder)
     rows = [r for r in rows if not values.stays(r[4])]
     given = values.results(plain(report.get("Values", "")))
@@ -1257,16 +1301,18 @@ def check_value_results(folder: Path, report: dict, status: str, measured: dict)
     cited = {d for result, rest in given.values() if result == "not checked" and "accepted" in rest
              for d in re.findall(r"\bD\d+\b", rest)}
     unknown = sorted(cited - brief_decisions(folder))
+    unnamed = {}
+    proofs = values.proof_faults([r for r in unproved if not any(f.startswith(f"{r[0]} ") for f in contradicted)], given, root(),
+                                 claimed, {r[0].upper(): r for r in task_values(folder)[1]}, unnamed)
     every(lambda: reject([f"test-report.md's Values gives no result (`- V1 — pass | fail | not checked — …`) for "
                           f"{', '.join(missing)} of {name}"] if missing else [], Fail),
           lambda: reject([f"the tester reported pass but {', '.join(failed)} failed"] if failed and status == "done" else [], Fail),
           lambda: reject(["brief.md names the page and no value was measured on it: measure the Values rows, or write "
                           "`not measured — <why>` under In the browser"] if silent else [], Fail),
           lambda: reject([f"test-report.md: {fault}" for fault in contradicted]
-                         + [f"test-report.md: {fault}" for fault in values.proof_faults(
-                             [r for r in unproved if not any(f.startswith(f"{r[0]} ") for f in contradicted)],
-                             given, root(), claimed, {r[0].upper(): r for r in task_values(folder)[1]})]
-                         + [f"test-report.md accepts a row by {d}, which brief.md's Decisions does not list" for d in unknown]))
+                         + [f"test-report.md: {fault}" for fault in proofs]
+                         + [f"test-report.md accepts a row by {d}, which brief.md's Decisions does not list" for d in unknown]),
+          lambda: reject([f"test-report.md: {fault}" for row, fault in unnamed.items() if row not in refused], Fail))
 
 
 def values_note(folder: Path, role: str) -> str:
@@ -1610,6 +1656,8 @@ def judge_notes(role: str, status: dict) -> str:
                    f"step, a check or a Done-when that keeps the old value) are blocking"
                    + (", and so is a step of the built code the change makes wrong and the plan does not redo" if info.get("built") else "")
                    + ".\n" if info.get("before") and not info.get("whole") else "")
+        if changed and status.get("task") and (old := old_amounts(tasks_dir() / status["task"], info["changes"])):
+            changed += f"- plan.md still has amounts of what the change replaces: {old}. Does each one still hold?\n"
         return (f"\n## You are the plan's critic\n\n{changed}"
                 f"- A planner wrote plan.md. You did not write it and owe it nothing. Read it against the ticket's "
                 f"acceptance criteria in brief.md (word for word), the human's decisions there, the project's maps, "
@@ -1732,7 +1780,8 @@ def check_plan_phase(folder: Path, status: dict) -> None:
         check_answers(folder)
     elif phase == "change":
         text = (folder / "plan.md").read_text()
-        missing = [d for d in status["plan_review"]["changes"] if not re.search(rf"\b{d}\b", text)]
+        late = open_changes(status)  # they came while it worked: its next step takes them (module 37)
+        missing = [d for d in status["plan_review"]["changes"] if d not in late and not re.search(rf"\b{d}\b", text)]
         if missing:
             raise Fail(f"plan.md does not cite {', '.join(missing)}, the human's change: say where the plan now does it")
     elif phase == "fix":
@@ -1742,16 +1791,41 @@ def check_plan_phase(folder: Path, status: dict) -> None:
             raise Strict(f"plan-answers.md's Upheld does not say how the plan now meets {', '.join(missing)}")
 
 
+AMOUNT_WORDS = re.compile(r"[€$£]\s?\d[\d.,]*\d|[€$£]\s?\d|#[0-9a-f]{3,8}\b|(?<![\w.,])\d(?:[\d.,]*\d)?\s?(?:%|[^\W\d_]{1,4}\b)", re.I)
+
+
+def old_amounts(folder: Path, ids: list) -> str:
+    """Where plan.md holds an amount of a decision that one of these changes replaces (module 37): the planner adds the new
+    one and leaves the old standing in another step. An amount the change keeps is not listed."""
+    lines = (folder / "plan.md").read_text().splitlines() if (folder / "plan.md").is_file() else []
+    found = {}
+    for line in decision_lines(folder, ids).splitlines() if ids else ():
+        by = re.search(r"\bIt replaces (D\d+(?:, D\d+)*)\.(.*)$", line)
+        if not by:
+            continue
+        kept = {"".join(a.lower().split()) for a in AMOUNT_WORDS.findall(by.group(2))}
+        for old in decision_lines(folder, by.group(1).split(", ")).splitlines():
+            for amount in AMOUNT_WORDS.findall(re.sub(r"\bIt replaces D[\d, D]*\.", " ", old)):
+                amount = "".join(amount.split())
+                pattern = r"(?<![\w.,#])" + r"\s?".join(map(re.escape, re.findall(r"#\w+|[\d.,]+|[^\W\d_]+|\S", amount))) + r"(?!\w)"
+                at = [str(n) for n, text in enumerate(lines, 1) if re.search(pattern, text, re.I)]
+                if at and amount.lower() not in kept:
+                    found[amount] = f"`{amount}` in line {', '.join(at[:12])}"
+    return "; ".join(found.values())
+
+
 def judge_notes_for_planner(status: dict) -> str:
     phase = plan_phase(status)
     if phase == "change":
         info = status["plan_review"]
         wanted = [c for c in status.get("changes") or [] if c["decision"] in info["changes"]]
+        old = old_amounts(tasks_dir() / status["task"], info["changes"]) if status.get("task") else ""
         return ("\n## Take the human's change into the plan\n\n"
                 + change_lines(wanted) + "\n"
                 f"- plan.md is accepted; `{info['before']}/plan.md` keeps it as it was. Change only what this asks for, in every "
                 f"section that still says the old (Requirements, Reuse, Values, Steps, Files, Checks), and cite "
                 f"{', '.join(info['changes'])} there. It wins over an earlier decision. Ids stay; new ones go on from the last.\n"
+                + (f"- plan.md has amounts of what the change replaces: {old}. Look at each one: does it still hold?\n" if old else "")
                 + ("- The code is already built by this plan. Leave the steps that stand, add the ones that change it after the last. "
                    "Values rows you do not touch keep their source.\n" if info.get("built") else "")
                 + "- Something it leaves open that is the human's: `needs-human`, as always.\n")
@@ -2428,7 +2502,7 @@ def role_notes_of(role: str, status: dict) -> str:
                 f"- Run only the commands in `{family_dir() / 'stack.md'}` and read-only git, never in a write mode.\n"
                 f"- Name everything you find in this review: a finding that comes up only in a later round costs the task a "
                 f"coder, a full test and a review again.\n"
-                + round_note(role, status) + conflict_note(status))
+                + round_note(role, status) + conflict_note(status) + names_note(status))
     phase = coder_phase(status, tasks_dir() / status["task"]) if role == "coder" and status.get("task") else ""
     if phase == "split":
         return (f"\n## You are the senior coder: cut the plan\n\n"
@@ -2780,6 +2854,8 @@ def cmd_brief(args) -> int:
                        f"{', …' if len(dirty) > 5 else ''}). Ask the human to commit or stash them, "
                        f"or to allow starting on top of them: family brief {task} coder <token> --dirty-ok")
         status["baseline"] = sorted(dirty or [])
+    if role == "coder" and status.get("delivered") is not None and "found" not in status:  # until it delivers (module 37)
+        status["found"] = {f: file_hash(root() / f) for f in sorted((changed_files(root()) or set()) - set(status.get("baseline") or []))}
     if role == "coder" and kept_changes(status) and (folder / "changes.md").is_file() and not coder_phase(status, folder) \
             and not (folder / kept_changes(status)).exists():
         shutil.copyfile(folder / "changes.md", folder / kept_changes(status))  # the next coder writes it anew
@@ -3054,20 +3130,22 @@ def check_changes(folder: Path, top: Path, baseline) -> None:
             if touched:
                 raise Hard(f"protected files of the family repo changed ({', '.join(touched)}): only the owner changes them")
     planned = plan_files(folder)
-    delivered = json.loads((folder / "status.json").read_text()).get("delivered")
-    every(lambda: check_changes_file(folder, changed, planned, delivered),
+    now_at = json.loads((folder / "status.json").read_text())
+    found = now_at.get("found", now_at.get("delivered"))  # a fix round's coder answers from its brief on
+    every(lambda: check_changes_file(folder, changed, planned, found),
           lambda: check_guarded_changes(folder, changed or set(), planned), lambda: check_token_free(folder))
 
 
-def check_changes_file(folder: Path, changed, planned: set, delivered=None) -> None:
-    """changes.md against what git says changed (None: no git, nothing to compare). `delivered`: the files as the coder
-    before left them, by content; a coder of a later round answers for what it changed since (module 35)."""
+def check_changes_file(folder: Path, changed, planned: set, found=None) -> None:
+    """changes.md against what git says changed (None: no git, nothing to compare). `found`: the changed files by content, as
+    a coder of a later round found them; it answers for what it changed since, not for what a check or the human left
+    (modules 35 and 37)."""
     text = (folder / "changes.md").read_text()
     parts = check_sections("changes.md", text, roles.CHANGES_SECTIONS)
     if changed is None:
         return
-    if delivered is not None:
-        changed = {f for f in {*changed, *delivered} if file_hash(root() / f) != delivered.get(f)}  # may be none: no gate
+    if found is not None:
+        changed = {f for f in {*changed, *found} if file_hash(root() / f) != found.get(f)}  # may be none: no gate
     elif not changed:
         raise Fail("the coder reported done but changed no project file")
     faults = []
@@ -3198,12 +3276,12 @@ def still_failed(folder: Path, parts: dict, before: dict, measured: dict) -> dic
 
 
 def answered(measured: dict, row: str) -> bool:
-    return any("value" in at for at in (measured.get(row) or {}).values())
+    return bool(values.by_place(measured, row))
 
 
 def check_failed_before(folder: Path, parts: dict, before: dict, measured: dict) -> None:
     """A pass proves again what failed in the round before (module 36): it was closed as `not checked`."""
-    accepted = {m.group(1).upper() for m in re.finditer(r"^\s*[-*]\s*[*`]*([RV]\d+|AC\d+)\b(.*)$", plain(
+    accepted = {m.group(1).upper() for m in re.finditer(r"^\s*[-*]\s*[*`]*([RV]\d+|AC\d+)[a-z]?\b(.*)$", plain(
         parts["Requirements"] + "\n" + parts.get("Values", "")), re.MULTILINE | re.I)
         if (by := ACCEPTED.search(m.group(2))) and by.group(1) in brief_decisions(folder)}
     left = sorted(set(still_failed(folder, parts, before, measured)) & set(before) - accepted)
@@ -3240,7 +3318,7 @@ def check_test_report(folder: Path, status: str, task_status: dict) -> None:
         if lists_a_failure(parts["Failures"]):
             faults.append("the tester reported pass but lists failures")
     measured = measurements(folder, task_status)
-    every(lambda: reject(faults, Fail), lambda: check_value_results(folder, parts, status, measured),
+    every(lambda: reject(faults, Fail), lambda: check_value_results(folder, parts, status, measured, refused_names(task_status)),
           lambda: check_failed_before(folder, parts, task_status.get("failed_before") or {}, measured) if status == "done" else None)
 
 
@@ -3590,6 +3668,7 @@ def cmd_report(args) -> int:
         own = rule_conflicts(folder, plain(said.get("Conflicts", "")))[0]
         tests = status.setdefault("tests", {"done": {}})
         tests["conflicts"] = {**(tests.get("conflicts") or {} if senior_tester else {}), **own}
+        note_left(folder, status)
     if role == "reviewer" and verdict == "changes":  # the next reviewer starts from it (module 35)
         shutil.copyfile(folder / "review.md", folder / f"review-round-{status.get('round', 0)}.md")
     if role in ("tester", "reviewer") and verdict in ("done", "fail", "changes") and status.get("delivered") is not None:
@@ -3650,6 +3729,16 @@ def cmd_report(args) -> int:
         if f"remark {line[:80]}" not in told:
             told.append(f"remark {line[:80]}")
             print(f"tell the human, the tester remarked (no check failed for it; the coder and the reviewer read it): {line[:300]}")
+    if role == "tester" and verdict in ("done", "fail"):
+        for f in left_files(status):
+            if f"left {f}" not in told:
+                told.append(f"left {f}")
+                print(f"tell the human, {f} is not as the coder delivered it: trying the app changed it, or they did. The next "
+                      f"tester, if one comes, hears of it.")
+        for row, fault in names_not_found(folder, status).items():
+            if f"name {row}" not in told:
+                told.append(f"name {row}")
+                print(f"tell the human, the family took this proof without finding a name in it, the reviewer looks at it: {fault}")
     save(folder, status)
     if verdict == "done" and role in ("planner", "designer"):
         for line in values.conflicts(task_values(folder)[1]):
@@ -4184,9 +4273,27 @@ def deliver(status: dict) -> None:
     human kept. Outside git there is nothing to compare."""
     top = root()
     changed = changed_files(top)
+    status.pop("found", None)
     if changed is not None:
-        changed -= set(status.get("baseline") or [])
-        status["delivered"] = {f: file_hash(top / f) for f in sorted(changed)}
+        before, left = status.get("delivered") or {}, set(left_files(status))  # what a check left is not the coder's
+        changed -= {*(status.get("baseline") or []), *(left - set(before))}
+        status["delivered"] = {f: before[f] if f in left else file_hash(top / f) for f in sorted(changed)}
+
+
+def note_left(folder: Path, status: dict) -> None:
+    """The files outside the plan that differ from what the coder delivered once a check is over: trying the app wrote them,
+    or the human did (module 37)."""
+    now_changed, delivered = changed_files(root()), status.get("delivered")
+    if now_changed is None or delivered is None:
+        return
+    planned = plan_files(folder)
+    status["left"] = {f: file_hash(root() / f) for f in sorted((now_changed - set(status.get("baseline") or [])) | set(delivered))
+                      if not in_plan(f, planned) and file_hash(root() / f) != delivered.get(f)}
+
+
+def left_files(status: dict) -> list:
+    """Those of them that nobody has touched since."""
+    return [f for f, digest in (status.get("left") or {}).items() if file_hash(root() / f) == digest]
 
 
 def role_medians(task: str) -> dict:
@@ -4271,7 +4378,8 @@ def audit(folder: Path, status: dict, task: str) -> None:
 def human_fixes(status: dict) -> list:
     """The files the coder delivered that changed since: the human corrected them."""
     top = root()
-    return [f for f, digest in (status.get("delivered") or {}).items() if file_hash(top / f) != digest]
+    left = left_files(status)
+    return [f for f, digest in (status.get("delivered") or {}).items() if f not in left and file_hash(top / f) != digest]
 
 
 def improve_score(since: str) -> tuple:
@@ -4664,7 +4772,8 @@ def cmd_change(args) -> int:
         raise Fail(f"No child has worked on {task} yet: write the change into {folder / 'brief.md'} itself.")
     built = "baseline" in status  # the coder had its brief
     decision = f"D{next_decision(folder)}"
-    add_decisions(folder, [f"- {decision} (changed by the human): {words}"
+    stop = "" if not replaced or words[-1] in ".!?…" else "."
+    add_decisions(folder, [f"- {decision} (changed by the human): {words}{stop}"
                            + (f" It replaces {', '.join(replaced)}.{kept}" if replaced else "")])
     mark_replaced(folder, replaced, decision, bool(kept))
     status.setdefault("changes", []).append({"decision": decision, "words": words + kept, "open": True,
@@ -4692,7 +4801,8 @@ def cmd_change(args) -> int:
             ", then the human gives the go for the changed plan")
     print(f"{decision} is in brief.md." + ("" if now_due else f" The {next_role(status)} ends its step first; the change comes right "
                                            f"after its report.") + (
-        " An answer of a child that still works on the old plan no longer counts." if now_due and not built else "")
+        " A planner at work ends its step and reports as usual, and takes this next. The answer of a critic or an arbiter that "
+        "still reads the old plan no longer counts." if now_due and not built else "")
         + f" What follows: {follows}.")
     print(next_action(task, status))
     return 0

@@ -3782,7 +3782,7 @@ class FamilyCliTest(SignedPluginCase):
         self.assertIn("then the run goes on without a second go: it came with the change", out)
         text = brief.read_text()
         self.assertIn("- D1 (replaced by D2) (Q1): one guest by default", text)
-        self.assertIn("- D2 (changed by the human): two guests by default It replaces D1.", text)
+        self.assertIn("- D2 (changed by the human): two guests by default. It replaces D1.", text)
         _, out = self.replan(task, "D2")
         self.assertIn("next: coder on", out)
         self.assertEqual(self.status(task)["state"], "running")
@@ -4044,10 +4044,10 @@ class FamilyCliTest(SignedPluginCase):
         out = self.family("change", task, "the limit is 20 again", "--replaces", "D1", "--keeps", "the total is 17.5.")
         self.assertIn("D2 is in brief.md", out)
         self.family("change", task, "the title is short", "--replaces", "D2", "--keeps", "None.")
-        self.assertIn("the title is short It replaces D2.\n", (self.root / ".family/tasks" / task / "brief.md").read_text())
+        self.assertIn("the title is short. It replaces D2.\n", (self.root / ".family/tasks" / task / "brief.md").read_text())
         text = (self.root / ".family/tasks" / task / "brief.md").read_text()
         self.assertIn("- D1 (replaced by D2, but for what D2 keeps) (changed by the human): the limit is 16", text)
-        self.assertIn("(changed by the human): the limit is 20 again It replaces D1. This still holds: the total is 17.5.", text)
+        self.assertIn("(changed by the human): the limit is 20 again. It replaces D1. This still holds: the total is 17.5.", text)
         self.assertIn("This still holds: the total is 17.5.", self.status(task)["changes"][-2]["words"])
 
     def test_a_rejected_report_is_kept(self):
@@ -4079,6 +4079,146 @@ class FamilyCliTest(SignedPluginCase):
                 out = self.propose(task, self.proposal(note, task=text))
                 (self.assertIn if adds else self.assertNotIn)("adds a dependency", out)
                 self.family("done", task, "--yes")
+
+    # module 37: the proof counts, not where it stands
+    def test_a_name_the_family_does_not_find_is_refused_once(self):
+        row = "| V1 | hero | style | all | the class `hero-title` | D1 |"
+        self.current, folder, _ = self.zoned(files=("a.css",), guide=False, values=row)
+        line = "- V1 — pass — `src/a.css:1` — `margin-bottom: 24px` is the title's class"
+        why = "not measured — no window"
+        self.assertIn("V1 passes, but its line does not say hero-title", self.one_tester(line, why))
+        self.assertIn("quotes `margin-top: 9px`, which is not in", self.one_tester(line.replace("margin-bottom: 24px", "margin-top: 9px"), why))
+        out = self.one_tester(line, why)
+        self.assertIn("accepted: tester done", out)
+        self.assertIn("tell the human, the family took this proof without finding a name in it", out)
+        self.assertEqual(sum(h["status"] == "rejected" for h in self.status(self.current)["history"]), 2)
+
+    def test_the_reviewer_looks_at_the_name_the_family_did_not_find(self):
+        self.commit()
+        task = self.task("coder", "tester", "reviewer")
+        folder = self.root / ".family/tasks" / task
+        rows = VALUES.split("| V1 |")[0] + "| V1 | hero | style | all | the class `hero-title` | D1 |"
+        (folder / "plan.md").write_text(PLAN.replace("none — the button looks as the header's Button does", rows))
+        self.step(task, "coder")
+        self.current = task
+        for words in ("does not say hero-title", "accepted: tester done"):
+            self.assertIn(words, self.one_tester("- V1 — pass — `src/Header.tsx:1` — `// change`"))
+        brief = self.family("brief", task, "reviewer", self.token)
+        self.assertIn("could not match the tester's proof of V1", brief)
+
+    def test_a_number_is_refused_every_time(self):
+        self.current, _, _ = self.zoned(files=("a.css",), guide=False)
+        for _ in range(2):
+            self.assertIn("V1 passes, but its line does not say 24px",
+                          self.one_tester("- V1 — pass — `src/a.css:1` — `margin-bottom` on the hero", "not measured — no window"))
+
+    def test_a_row_is_measured_at_each_of_its_places(self):
+        self.current, _, _ = self.zoned(files=("a.css",), guide=False)
+        self.assertIn("`V5a`, `V5b`", self.family("brief", self.current, "tester", self.token))
+        for width in (375, 1440):
+            self.page_says(width=width, V1a="24px", V1b="16px")
+        self.assertIn("the page has 16px at 375, 16px at 1440 (V1b)", self.one_tester("- V1 — pass — measured"))
+        for width in (375, 1440):
+            self.page_says(width=width, V1b="24px")
+        self.assertIn("accepted: tester done", self.one_tester("- V1a — pass — measured\n- V1b — pass — measured"))
+
+    def test_a_zone_may_fail_one_place_of_a_row(self):
+        task, folder, _ = self.zoned()
+        self.family("brief", task, "tester", self.token, "--part", "ux")
+        self.page_says(V1a="24px", V1b="16px")
+        out = self.zone_report(task, folder, "ux", "- V1a — pass — measured\n- V1b — fail — measured 16px",
+                               "- V1b `src/a.css:1` 16px, should be 24px", "fail")
+        self.assertIn("accepted", out)
+        self.assertEqual(self.status(task)["tests"]["done"]["ux"]["failed"], ["V1"])
+
+    def test_a_change_that_comes_while_the_planner_takes_one_waits_for_its_next_step(self):
+        task = self.task("planner", "coder", "tester")
+        self.step(task, "planner")
+        self.family("change", task, "two guests by default")
+        self.family("brief", task, "planner", self.token)
+        out = self.family("change", task, "the title is short")
+        self.assertIn("A planner at work ends its step and reports as usual", out)
+        self.child(task, "planner")
+        plan = self.root / ".family/tasks" / task / "plan.md"
+        self.assertIn("does not cite D1, the human's change", self.family("report", task, "planner", self.token, ok=False))
+        plan.write_text(PLAN.replace("- R1 (AC1) A login", "- R1 (AC1, D1) A login"))
+        out = self.family("report", task, "planner", self.token)
+        self.assertIn("accepted: planner done", out)
+        self.assertIn("next: the same planner", out)
+        self.assertIn("D2", self.family("brief", task, "planner", self.token, "--again"))
+        self.assertIn("does not cite D2", self.family("report", task, "planner", self.token, ok=False))
+        plan.write_text(PLAN.replace("- R1 (AC1) A login", "- R1 (AC1, D1, D2) A login"))
+        self.assertIn("next: critic", self.family("report", task, "planner", self.token))
+
+    def test_a_change_names_the_old_amounts_the_plan_still_has(self):
+        task = self.task("planner", "coder", "tester")
+        self.step(task, "planner")
+        plan = self.root / ".family/tasks" / task / "plan.md"
+        self.family("change", task, "big is over 20%, the total is 17.50 €")
+        text = PLAN.replace("- R1 (AC1) A login button shows in the header", "- R1 (AC1, D1) A login button: big is over 20 %, 17.50 €, not 120%")
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        plan.write_text(text)
+        self.family("report", task, "planner", self.token)
+        self.judge(task, "critic", "- none")
+        line = 1 + next(i for i, row in enumerate(text.splitlines()) if "over 20 %" in row)
+        self.family("change", task, "big is over 30% again", "--replaces", "D1", "--keeps", "the total is 17.50 €")
+        brief = self.family("brief", task, "planner", self.token)
+        self.assertIn(f"plan.md has amounts of what the change replaces: `20%` in line {line}. Look", brief)
+        plan.write_text(text.replace("(AC1, D1)", "(AC1, D1, D2)"))
+        self.family("report", task, "planner", self.token)
+        self.assertIn(f"plan.md still has amounts of what the change replaces: `20%` in line {line}.",
+                      self.family("brief", task, "critic", self.token))
+
+    def test_what_a_check_left_in_the_data_is_not_the_coders(self):
+        data = self.root / "data.json"
+        data.write_text("[1]\n")
+        self.current, folder, _ = self.zoned(files=("a.css",), guide=False)
+        brief = self.family("brief", self.current, "tester", self.token)
+        self.assertIn("Leave the project's data as you found it", brief)
+        data.write_text("[1, 2]\n")  # a press of the tester
+        self.page_says(V1="16px", width=1440)
+        out = self.one_tester("- V1 — fail — measured 16px", status="fail")
+        self.assertIn("tell the human, data.json is not as the coder delivered it", out)
+        self.family("brief", self.current, "coder", self.token)
+        (self.root / "src/a.css").write_text(".hero { margin-bottom: 24px; }\n")
+        self.child(self.current, "coder", output=False)
+        (folder / "changes.md").write_text(CHANGES.replace("`src/Header.tsx`", "`src/a.css`"))
+        self.assertIn("accepted: coder done", self.family("report", self.current, "coder", self.token))
+        self.assertEqual(list(self.status(self.current)["delivered"]), ["src/a.css"])
+        self.assertIn("The check before you left `data.json` changed", self.family("brief", self.current, "tester", self.token))
+        time.sleep(1.1)
+        for width in (375, 1440):
+            self.page_says(V1="24px", width=width)
+        out = self.one_tester("- V1 — pass — measured")
+        self.assertIn("say that trying the app, or they themselves, left data.json changed", out)
+
+    def test_data_that_went_back_is_told_to_nobody(self):
+        data = self.root / "data.json"
+        data.write_text("[1]\n")
+        self.current, _, _ = self.zoned(files=("a.css",), guide=False)
+        data.write_text("[1, 2]\n")  # a press, and the app's own undo
+        for width in (375, 1440):
+            self.page_says(V1="24px", width=width)
+        data.write_text("[1]\n")
+        self.assertNotIn("data.json", self.one_tester("- V1 — pass — measured"))
+
+    def test_a_coder_still_answers_for_what_it_changed_itself(self):
+        (self.root / "data.json").write_text("[1]\n")
+        self.current, folder, _ = self.zoned(files=("a.css",), guide=False)
+        self.page_says(V1="16px", width=1440)
+        self.one_tester("- V1 — fail — measured 16px", status="fail")
+        self.family("brief", self.current, "coder", self.token)
+        (self.root / "data.json").write_text("[3]\n")
+        self.child(self.current, "coder", output=False)
+        self.assertIn("data.json changed outside the plan's Files", self.family("report", self.current, "coder", self.token, ok=False))
+
+    def test_a_restart_is_asked_for_after_the_parts_are_merged(self):
+        task, folder = self.split()
+        brief = folder / "brief.md"
+        brief.write_text(re.sub(r"## Page\n", "## Page\n\nhttp://localhost:3000/\n", brief.read_text()))
+        self.build_in_parallel(task, folder)
+        self.assertIn("Please restart the one behind http://localhost:3000/ now", self.integrate(task, folder))
 
 
 if __name__ == "__main__":

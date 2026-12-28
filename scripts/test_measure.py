@@ -128,6 +128,27 @@ class PageTest(unittest.TestCase):
         self.assertIn("at every width the row names", self.faults("- V1 — pass — measured", {1440: "24px"}, "375, 1440")[0][0])
         self.assertEqual(self.faults("- V1 — pass — x", {768: "8px"}, "375"), ([], set()))  # another width says nothing
 
+    def places(self, **measured):
+        rows = [["V1", "each label", "space below", "all", "24px", "D1"]]
+        return values.page_faults(rows, values.results("- V1 — pass — measured"), {
+            name: {1440: {"value": v} if v else {"error": "no visible x"}} for name, v in measured.items()})
+
+    def test_every_place_of_a_row_counts(self):
+        self.assertEqual(self.places(V1a="24px", V1b="24px")[:2], ([], {"V1"}))
+        self.assertIn("the page has 16px at 1440 (V1b) and", self.places(V1a="24px", V1b="16px")[0][0])
+        self.assertEqual(self.places(V1a="24px", V1b="")[1], set())  # a place the page did not find
+        self.assertEqual(self.places(V1="", V1a="24px")[1], {"V1"})  # the row itself was a wrong selector, its place is there
+        self.assertEqual(self.places(V10="24px")[1], set())
+
+    def test_an_error_never_replaces_a_value(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            for answer in ({"value": "24px"}, {"error": "no visible .x"}):
+                measure.record(folder, {**ANSWER, "measured": {"V1a": answer}})
+            self.assertEqual(measure.said(measure.recorded(folder)), "V1a 24px at 375")
+            measure.record(folder, {**ANSWER, "measured": {"V1a": {"value": "16px"}}})
+            self.assertEqual(measure.said(measure.recorded(folder)), "V1a 16px at 375")
+
 
 if __name__ == "__main__":
     unittest.main()

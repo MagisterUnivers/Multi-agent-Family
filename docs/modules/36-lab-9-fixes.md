@@ -70,10 +70,10 @@ The bar fixed before the run was still missed:
 
 ## Done when
 
-- [ ] a key in an untracked doc is in no object of git after the parts are cut and merged
-- [ ] each form lab-9 refused wrongly passes, and what it stood for is still refused when it is false
-- [ ] a failed row cannot end as "not checked", or unmeasured, in a pass
-- [ ] a decision replaced in part keeps the rest in brief.md and in the children's briefs
-- [ ] the text of a rejected report can be read after the next one
-- [ ] `scripts/check.sh` passes
-- [ ] a real run: no report refused by the family's own fault
+- [x] a key in an untracked doc is in no object of git after the parts are cut and merged
+- [x] each form lab-9 refused wrongly passes, and what it stood for is still refused when it is false
+- [x] a failed row cannot end as "not checked", or unmeasured, in a pass
+- [x] a decision replaced in part keeps the rest in brief.md and in the children's briefs
+- [x] the text of a rejected report can be read after the next one
+- [x] `scripts/check.sh` passes
+- [ ] a real run: no report refused by the family's own fault (lab-10, 2026-12-28: none of these causes came back, others did, see [module 37](37-lab-10-fixes.md))
