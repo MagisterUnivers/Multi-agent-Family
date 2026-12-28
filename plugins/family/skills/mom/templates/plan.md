@@ -10,7 +10,8 @@
 
 ## Requirements
 <!-- One checkable requirement per line, citing the brief's acceptance criteria it covers: - R1 (AC1, AC2) <requirement>.
-     Every AC is covered by at least one requirement. One the brief clearly implies but does not state: - R3 (implied) <requirement>. -->
+     Every AC is covered by at least one requirement. One that comes from a decision of the human
+     names it: - R2 (D1) <requirement>. One the brief clearly implies but does not state: - R3 (implied) <requirement>. -->
 - R1 (AC1) <requirement>
 
 ## Out of scope
@@ -34,7 +35,7 @@
      Elements whose space the other rows already give (inside a row with its gap) take one row together:
      `everything else | spacing | all | none beyond the rows above`.
      Source, the first that has the value: the brief (AC1: "<its words>", brief: "<its words>"), Figma (figma <node-id>:
-     "<the Inspect text>"), the code today (`<path>:<line>`), the human's decision (D1), a row with the same value (V1).
+     "<the Inspect text>"), the code today (`<path>:<line>`, a quote of it may follow), the human's decision (D1), a row with the same value (V1).
      The code today proves only what stays as it is: the space next to a new element, or to a new neighbour, is not there yet.
      The quote names what the value belongs to ("Heading 40px", never "40px"), with the value as you write it: no
      conversion. The style table leaves something out: that is not "unchanged", read the next source. Two sources differ:

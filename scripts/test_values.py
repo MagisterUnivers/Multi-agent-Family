@@ -49,6 +49,16 @@ class ValuesTest(unittest.TestCase):
             with self.subTest(value=value, source=source):
                 self.assertEqual(self.faults((value, source)), [])
 
+    def test_a_file_with_a_quote_of_it(self):
+        """Module 36: lab-9's V24 was refused for the stronger of two proofs."""
+        (self.top / "Button.tsx").write_text("export const Button = ({ look = 'primary' }) => null\n")
+        for source in ("`Button.tsx:1`: \"look = 'primary'\"", "`Button.tsx` — `look = 'primary'`", "`Button.tsx:1`"):
+            with self.subTest(source=source):
+                self.assertEqual(self.faults(("`primary`", source)), [])
+        self.assertIn("which is not in Button.tsx", self.faults(("`primary`", "`Button.tsx:1`: \"look = 'quiet'\""))[0])
+        self.assertIn("does not exist", self.faults(("`primary`", "`Gone.tsx:1`: \"look = 'primary'\""))[0])
+        self.assertIn("does not contain", self.faults(("`outline`", "`Button.tsx:1`: \"look = 'primary'\""))[0])
+
     def test_sources_that_do_not(self):
         for value, source, words in (("16px", "", "has no source"), ("16px", "Figma", "has no source"),
                                      ("16px", "proposal", "report needs-human"), ("16px", 'brief: "16px below"', "is not in brief.md"),

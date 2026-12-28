@@ -3773,7 +3773,12 @@ class FamilyCliTest(SignedPluginCase):
         self.assertTrue((folder / "planner/questions-1.md").is_file())  # the answered questions are kept, not left open
         self.assertFalse((folder / "planner/questions.md").exists())
         self.assertIn("--replaces names D7", self.family("change", task, "two guests", "--replaces", "D7", ok=False))
-        out = self.family("change", task, "two guests by default", "--replaces", "D1", "--go")
+        out = self.family("change", task, "two guests by default", "--replaces", "D1", "--go", ok=False)
+        self.assertIn("- D1 (Q1): one guest by default", out)  # Mom reads what it holds before it goes
+        self.assertIn("--keeps none", out)
+        self.assertNotIn("D2", brief.read_text())
+        self.assertIn("--keeps goes with --replaces", self.family("change", task, "two guests", "--keeps", "none", ok=False))
+        out = self.family("change", task, "two guests by default", "--replaces", "D1", "--keeps", "none", "--go")
         self.assertIn("then the run goes on without a second go: it came with the change", out)
         text = brief.read_text()
         self.assertIn("- D1 (replaced by D2) (Q1): one guest by default", text)
@@ -3842,6 +3847,238 @@ class FamilyCliTest(SignedPluginCase):
         self.assertNotIn("go", self.status(task)["plan_review"])
         _, out = self.replan(task, "D1 and D2")
         self.assertEqual(self.status(task)["state"], "waiting-human")
+
+    # module 36: nothing leaks, nothing slips
+    LAB_KEY = "Zq7" + "Lab-fake-0000-1111-not-a-key-4x9"
+
+    def key_in_git(self):
+        """Whether any object of the project's git holds the made-up key, reachable or not."""
+        git = ["git", "-C", str(self.root), "cat-file"]
+        names = subprocess.run([*git, "--batch-all-objects", "--batch-check=%(objectname) %(objecttype)"],
+                               capture_output=True, text=True).stdout
+        return any(self.LAB_KEY in subprocess.run([*git, "blob", line.split()[0]], capture_output=True, text=True,
+                                                  errors="replace").stdout
+                   for line in names.splitlines() if line.endswith(" blob"))
+
+    def test_a_file_with_a_secret_stays_out_of_the_parts_and_of_git(self):
+        (self.root / ".gitignore").write_text(".env.local\n")
+        (self.root / "setup.md").write_text("How to set up\n")
+        task, folder = self.split_task(dirty=True)
+        (self.root / ".env.local").write_text(f"SMS_API_KEY={self.LAB_KEY}\n")
+        (self.root / "service.md").write_text(f"curl -H 'key: {self.LAB_KEY}'\n")  # untracked
+        (self.root / "setup.md").write_text(f"How to set up: {self.LAB_KEY}\n")  # tracked, changed
+        self.family("brief", task, "coder", self.token, "--dirty-ok")
+        self.senior(task, folder)
+        brief = self.family("brief", task, "coder", self.token, "--part", "1")
+        wt = self.worktree(task, 1)
+        self.assertFalse((wt / "service.md").exists())
+        self.assertEqual((wt / "setup.md").read_text(), "How to set up\n")
+        self.assertEqual((wt / "notes.txt").read_text(), "work in progress")
+        self.assertIn(f"`{self.root / 'service.md'}`, `{self.root / 'setup.md'}`", brief)
+        self.assertNotIn(self.LAB_KEY, brief)
+        out = self.build_in_parallel(task, folder)
+        self.assertIn("merged: 2 parts", out)
+        self.assertFalse(self.key_in_git())
+        self.assertIn(self.LAB_KEY, (self.root / "service.md").read_text())  # the human's file is as it was
+        self.assertIn(self.LAB_KEY, (self.root / "setup.md").read_text())
+
+    def test_no_part_builds_a_file_with_a_secret(self):
+        task, folder = self.split_task()
+        self.family("brief", task, "coder", self.token)
+        env, code = self.root / ".git/info/exclude", self.root / "src/a.ts"
+        env.write_text(".env.local\n")
+        (self.root / ".env.local").write_text(f"SMS_API_KEY={self.LAB_KEY}\n")
+        code.parent.mkdir(exist_ok=True)
+        code.write_text(f"const key = '{self.LAB_KEY}'\n")
+        out = self.senior(task, folder, ok=False)
+        self.assertIn("names src/a.ts, which holds a secret and is not committed", out)
+        code.unlink()
+        self.senior(task, folder)
+        code.write_text(f"const key = '{self.LAB_KEY}'\n")  # after the cut
+        result = subprocess.run(["python3", str(self.plugin / "bin/family"), "brief", task, "coder", self.token, "--part", "1"],
+                                cwd=self.root, capture_output=True, text=True, env=self.env())
+        self.assertIn("Ask the human to take the secret out", result.stdout + result.stderr)
+        self.assertFalse(self.worktree(task, 1).exists())
+        self.assertFalse(self.key_in_git())
+
+    def test_a_requirement_may_come_from_a_decision(self):
+        def plan(cited):
+            return PLAN.replace("- R1 (AC1) A login button shows in the header", "- R1 (AC1) A login button shows in the header\n"
+                                f"- R2 {cited}").replace(" — covers R1", " — covers R1, R2")
+        for cited, words in (("(D1) the button is outlined", "accepted: planner done"),
+                             ("(AC1, D1) the button is outlined", "accepted: planner done"),
+                             ("(D9) the button is outlined", "R2 cites D9, which brief.md's Decisions does not list"),
+                             ("the button follows D1", "R2 cites no acceptance criterion")):
+            with self.subTest(cited=cited):
+                _, out = self.plan_report(plan(cited), decision=True)
+                self.assertIn(words, out)
+                self.reset_project()
+        _, out = self.plan_report(PLAN.replace("- R1 (AC1)", "- R1 (D1)"), decision=True)
+        self.assertIn("covers no requirement for AC1", out)
+
+    def test_a_heading_of_the_wrong_level_is_one_fault(self):
+        _, out = self.plan_report(PLAN.replace("## Values\nnone — the button looks as the header's Button does",
+                                              "### Values\n" + VALUES), decision=False)
+        self.assertIn("plan.md: `### Values` must be a heading with two marks", out)
+        self.assertNotIn("faults, fix every one", out)
+        self.reset_project()
+        _, out = self.plan_report(PLAN.replace("## Decision\n", "### Decision\n", 1), decision=False)
+        self.assertIn("`### Decision` must be a heading", out)
+
+    def test_a_folder_in_a_step_is_no_change_of_what_is_in_it(self):
+        for step, words in (("search `src/` for the old text", "accepted: planner done"),
+                            ("search `src` for the old text", "accepted: planner done"),
+                            ("change `src/tokens.css`", "plan.md changes src/tokens.css")):
+            with self.subTest(step=step):
+                _, out = self.plan_report(PLAN.replace(" — covers R1", f", {step} — covers R1", 1), decision=False)
+                self.assertIn(words, out)
+                self.reset_project()
+
+    def test_a_note_beside_the_answers_to_the_critic(self):
+        task = self.task("planner", "coder")
+        folder = self.root / ".family/tasks" / task
+        self.step(task, "planner", critic="- C1 — minor — the label is vague — Steps\n- C2 — minor — no test — Checks")
+        note = "- Changed besides the comments, by D1: the total"
+        for lines, words in ((f"- C1 — accepted — done\n{note}", "does not answer C2"),
+                             ("- C1 — accepted — done\n- C2 is fine", "is not `- C1 — accepted|disputed"),
+                             (f"- C1 — accepted — done\n- C2 — accepted — done\n{note}", "accepted: planner done")):
+            with self.subTest(lines=lines):
+                self.family("brief", task, "planner", self.token)
+                self.child(task, "planner")
+                (folder / "plan-answers.md").write_text(f"# A\n\n## Answers\n{lines}\n\n## Upheld\n- none\n")
+                self.assertIn(words, self.family("report", task, "planner", self.token, ok=None))
+
+    def test_a_contract_is_what_stands_before_the_dash(self):
+        task, folder = self.split_task()
+        self.family("brief", task, "coder", self.token)
+        contracts = "- `src/types.ts` — `Side`, for the pages `/` and `/coordinator`; the classes of `WeekView.module.css`\n"
+        self.assertIn("accepted: coder split done (2 parts, 1 contract(s))", self.senior(task, folder, contracts=contracts))
+        self.assertEqual(self.status(task)["parts"]["contracts"], ["src/types.ts"])
+
+    def test_a_contract_named_after_the_dash_counts_when_nothing_stands_before_it(self):
+        task, folder = self.split_task()
+        self.family("brief", task, "coder", self.token)
+        contracts = "- the shared types — `src/types.ts`\n  used by `src/a.ts` and the page `/`\n"
+        self.assertIn("accepted: coder split done (2 parts, 1 contract(s))", self.senior(task, folder, contracts=contracts))
+        self.assertEqual(self.status(task)["parts"]["contracts"], ["src/types.ts"])
+
+    def test_a_contract_outside_the_plan_is_still_refused(self):
+        task, folder = self.split_task()
+        self.family("brief", task, "coder", self.token)
+        out = self.senior(task, folder, contracts="- `src/types.ts`, `src/other.ts` — the types\n", ok=False)
+        self.assertIn("contract src/other.ts is not in the plan's Files", out)
+
+    def failed_on_the_page(self):
+        self.current, folder, _ = self.zoned(files=("a.css",), guide=False)
+        self.family("brief", self.current, "tester", self.token)
+        self.page_says(V1="16px", width=1440)
+        self.assertIn("accepted: tester fail", self.one_tester("- V1 — fail — measured 16px", status="fail"))
+        self.assertIs(self.status(self.current)["failed_before"]["V1"], True)
+        self.family("brief", self.current, "coder", self.token)
+        self.child(self.current, "coder", output=False)
+        time.sleep(1.1)
+        self.family("report", self.current, "coder", self.token)
+        return folder
+
+    def test_what_failed_on_the_page_is_proved_on_the_page_again(self):
+        self.failed_on_the_page()
+        out = self.one_tester("- V1 — not checked — the tool does not see it", "not measured — no window")
+        self.assertIn("V1 failed before, and a pass has to prove it now", out)
+        out = self.one_tester("- V1 — pass — `src/a.css:1` — `margin-bottom: 24px` = 24px", "not measured — no window")
+        self.assertIn("V1 failed on the page before: measure it on the page again", out)
+        self.page_says(V1="24px", width=1440)
+        self.page_says(V1="24px", width=375)
+        self.assertIn("accepted: tester done", self.one_tester("- V1 — pass — measured"))
+        self.assertEqual(self.status(self.current)["failed_before"], {})
+
+    def test_a_human_may_accept_what_failed_before(self):
+        folder = self.failed_on_the_page()
+        self.page_says(V1="16px", width=1440)
+        brief, line = folder / "brief.md", "- V1 — not checked — accepted (D1)"
+        self.assertIn("V1 failed before", self.one_tester(line))  # nobody decided a D1
+        brief.write_text(brief.read_text().replace("## Decisions\n", "## Decisions\n\n- D1: 16px is fine\n", 1))
+        self.assertIn("accepted: tester done", self.one_tester(line))
+
+    def test_what_the_human_accepts_is_no_longer_open(self):
+        task = self.task("coder", "tester", "reviewer")
+        self.step(task, "coder")
+        self.step(task, "tester", status="fail")
+        self.assertIn("failed_before", self.status(task))
+        self.assertIn("next: reviewer", self.family("resume", task, "--accept", "the button comes later"))
+        self.assertNotIn("failed_before", self.status(task))
+
+    def test_a_values_subheading_of_a_review_is_no_fault(self):
+        task = self.task("reviewer")
+        self.family("brief", task, "reviewer", self.token)
+        self.child(task, "reviewer")
+        path = self.root / ".family/tasks" / task / "review.md"
+        path.write_text(path.read_text().rstrip() + "\n\n### Values\nas the plan says\n")
+        self.assertIn("accepted: reviewer done", self.family("report", task, "reviewer", self.token))
+
+    def test_a_failed_requirement_stays_open_until_it_is_proved(self):
+        self.commit()
+        task = self.task("coder", "tester")
+        folder = self.root / ".family/tasks" / task
+
+        def tested(result, status):
+            self.family("brief", task, "tester", self.token)
+            self.child(task, "tester", status=status)
+            verdict, failures = ("fail", "- `src/Header.tsx:3` something is wrong") if status == "fail" else ("pass", "- none")
+            (folder / "test-report.md").write_text(test_report(verdict, f"- AC1 — {result} — the header", failures))
+            return self.family("report", task, "tester", self.token, ok=None)
+        self.step(task, "coder")
+        self.assertIn("accepted: tester fail", tested("fail", "fail"))
+        self.step(task, "coder")
+        self.assertIn("These failed: AC1. Each is `pass` with its proof or `fail` now",
+                      self.family("brief", task, "tester", self.token))
+        self.assertIn("accepted: tester fail", tested("not checked", "fail"))  # another fault: AC1 stays open
+        self.assertIn("AC1", self.status(task)["failed_before"])
+        self.step(task, "coder")
+        self.assertIn("AC1 failed before, and a pass has to prove it now", tested("not checked", "done"))
+        self.assertIn("accepted: tester done", tested("pass", "done"))
+
+    def test_a_decision_replaced_in_part_keeps_the_rest(self):
+        task = self.task("planner", "coder", "tester")
+        self.step(task, "planner")
+        self.family("change", task, "the limit is 16, and the total is 17.5")
+        out = self.family("change", task, "the limit is 20 again", "--replaces", "D1", "--keeps", "the total is 17.5.")
+        self.assertIn("D2 is in brief.md", out)
+        self.family("change", task, "the title is short", "--replaces", "D2", "--keeps", "None.")
+        self.assertIn("the title is short It replaces D2.\n", (self.root / ".family/tasks" / task / "brief.md").read_text())
+        text = (self.root / ".family/tasks" / task / "brief.md").read_text()
+        self.assertIn("- D1 (replaced by D2, but for what D2 keeps) (changed by the human): the limit is 16", text)
+        self.assertIn("(changed by the human): the limit is 20 again It replaces D1. This still holds: the total is 17.5.", text)
+        self.assertIn("This still holds: the total is 17.5.", self.status(task)["changes"][-2]["words"])
+
+    def test_a_rejected_report_is_kept(self):
+        task, folder = self.coder_task()
+        self.child(task, "coder")
+        self.bad_coder_reports(task, folder, 2)
+        kept = [h["kept"] for h in self.status(task)["history"] if h["status"] == "rejected"]
+        self.assertEqual(kept, ["rejected/01-coder", "rejected/02-coder"])
+        self.assertTrue((folder / kept[0] / "changes.md").is_file())
+        self.assertTrue((folder / kept[0] / "report.md").is_file())
+
+    def test_a_kept_report_holds_no_secret(self):
+        task, folder = self.coder_task()
+        (self.root / ".env.local").write_text(f"SMS_API_KEY={self.LAB_KEY}\n")
+        self.child(task, "coder")
+        (folder / "changes.md").write_text(f"# Changes\n\nused {self.LAB_KEY}\n")
+        self.family("report", task, "coder", self.token, ok=False)
+        text = (folder / "rejected/01-coder/changes.md").read_text()
+        self.assertIn("[secret]", text)
+        self.assertNotIn(self.LAB_KEY, text)
+
+    def test_no_new_dependency_is_no_dependency(self):
+        for text, adds in (("The check only loosens. No new dependency, no other role.", False),
+                           ("It works without any new packages or libraries.", False),
+                           ("No new dependency for the tester, a new library for the coder.", True)):
+            with self.subTest(text=text):
+                self.family("note", "the coder failed here")
+                task, note, _ = self.improve()
+                out = self.propose(task, self.proposal(note, task=text))
+                (self.assertIn if adds else self.assertNotIn)("adds a dependency", out)
+                self.family("done", task, "--yes")
 
 
 if __name__ == "__main__":
