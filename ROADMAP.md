@@ -80,6 +80,7 @@ Mom creates these files in the target project from the templates in `plugins/fam
 | 33 ✓ | **Clear rules** | a right report is not refused for its form, a rejected one goes back to the child that wrote it, the human's word settles a failure at once, Figma links are remembered | [33-clear-rules](docs/modules/33-clear-rules.md) |
 | 34 ✓ | **Changing your mind** | the human changes a running task in one sentence, before or after the code; what failed before the task blocks no pass; a value in words is proved by its words; the child that asked goes on | [34-changing-your-mind](docs/modules/34-changing-your-mind.md) |
 | 35 ✓ | **Proof, not wording** | the tester is held to numbers and names, not to the planner's words; its remarks reach the coder, the reviewer and the human; it clicks and types on localhost; a stub is legal in the cut and a failed cut can go to one coder; a fix round answers for its own files; a late change is read by the critic | [35-proof-not-wording](docs/modules/35-proof-not-wording.md) |
+| 36 ✓ | **Nothing leaks, nothing slips** | a file with a secret stays out of the parts' commits; the planner and the cut are held to content, not form; what failed is proved again; a decision may be replaced in part; a rejected report is kept | [36-lab-9-fixes](docs/modules/36-lab-9-fixes.md) |
 
 **v0 (2026-12-14):** every module is built and unit-tested; the live checks run on real tasks ([the list](docs/modules/08-release.md#live-checks-on-real-data)).
 

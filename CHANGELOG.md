@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+- **Nothing leaks, nothing slips** (module 36). A key stays out of the family's own commits, and what failed once has to be proved.
+  - An uncommitted file that holds a secret is never copied into a part of a split plan, so git never gets it. The part's coder is told where the original is; when such a file has to change, the senior coder does it in your copy.
+  - What the tester failed is `pass` with its proof or `fail` the next time, never `not checked`. What failed on the page is measured on the page again. What you accept is closed.
+  - The tester measures an opened window, menu or error without a width: any other width is a fresh copy of the page, where nothing was clicked.
+  - A decision may be replaced in part: `family change … --replaces D3 --keeps "<what still holds>"`, or `--keeps none`. Without `--keeps` it shows what D3 says and changes nothing.
+  - A right plan or cut is no longer refused for its form: a requirement may cite your decision (`- R14 (D15) …`), a file with a quote of it is a source, a folder in a step is no change, a page's address is no contract, a note may stand beside the answers to the critic. `### Values` for `## Values` is one fault, not one for every row.
+  - A rejected report is kept in the task's `rejected/` folder, without its secrets.
 - **Proof, not wording** (module 35). The family stops rejecting right work for how it is worded, and what a tester notices is no longer lost.
   - The tester's line is held to the row's numbers, colours and names, not to the planner's words. `globals.css:75` is a file, a selector you measured needs no quote, `V36` is that row.
   - A tester writes what looks wrong under `## Remarks` after following it to what the user gets. The senior tester settles the juniors' remarks, the coder of a fix round and the reviewer read them, and Mom tells you each one once.

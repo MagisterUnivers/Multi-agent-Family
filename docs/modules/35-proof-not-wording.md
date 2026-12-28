@@ -108,8 +108,8 @@ One row of these reports (V20) faults in every replay, with the old check too: t
 - [x] the tester's click on a page of this machine passes the guard; one with Cmd, a drag and a right click do not
 - [x] a fix round's coder names its own files only; a late change goes through the critic
 - [x] `scripts/check.sh` passes
-- [ ] a real run: a tester's fix round ends without a rejected report
-- [ ] a real run: the tester clicks through a form on the page
+- [x] a real run: a tester's fix round ends without a rejected report (lab-9, round 1)
+- [x] a real run: the tester clicks through a form on the page (lab-9)
 
 ## Out of scope
 
