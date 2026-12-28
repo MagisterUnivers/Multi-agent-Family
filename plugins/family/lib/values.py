@@ -11,7 +11,7 @@ from pathlib import Path
 COLUMNS = ("#", "Element", "Property", "At", "Value", "Source")
 VISUAL_FILES = (".css", ".scss", ".sass", ".less", ".tsx", ".jsx", ".vue", ".svelte", ".astro", ".html")
 UNCHANGED = "unchanged"
-SOURCES = '`AC1: "…"`, `brief: "…"`, `figma 12:34: "…"`, a file in backticks, `D1` or `V1`; several with `; ` between them'
+SOURCES = '`AC1: "…"`, `brief: "…"`, `figma 12:34: "…"`, a file in backticks (a quote of it may follow), `D1` or `V1`; several with `; ` between them'
 NODES = r"figma\s+(?:node-id=)?(I?\d[\d:;-]*\d(?:(?:,|\s+and)\s+(?:figma\s+)?I?\d[\d:;-]*\d)*)"
 QUOTED = re.compile(rf"""^(?:(brief|AC\d+|D\d+)|{NODES})\s*:?\s*["\u201c\u00ab'](.+)["\u201d\u00bb']$""", re.I)
 SEEN = re.compile(rf"^{NODES}\b\s*:?\s*(.+)$", re.I)  # an absence has no text to quote: "first child, no padding"
@@ -25,6 +25,7 @@ FILLER = {"items", "item", "aligned", "align", "the", "to", "on", "both", "axes"
 AXES = {"vertically", "horizontally"}  # a tester's `centred horizontally` is no proof of `centred vertically`
 CONFLICT = re.compile(r"\s*;\s*conflict:\s*", re.I)
 FILE = re.compile(r"^`([^`]+?)(?::\d+(?:-\d+)?)?`$")
+FILE_QUOTED = re.compile(r"""^`([^`]+?)(?::\d+(?:-\d+)?)?`\s*[:—–-]?\s*(?:["\u201c\u00ab'](.+)["\u201d\u00bb']|`(.+)`)$""")  # module 36
 ROW = re.compile(r"(?<![#\w.-])V\d+\b", re.I)  # another row named in a value: `V36`, `none beyond V1`
 PAGE_TEXT = re.compile(r'''"[^"]*"|\u201c[^\u201d]*\u201d|\u00ab[^\u00bb]*\u00bb''')  # a text the user reads is no value
 AMOUNT_SHOWN = re.compile(r"(#[0-9a-f]{3,8}\b)|(\d*\.?\d+)(px|rem|em|%|ms|vh|vw|deg|fr|pt)?", re.I)
@@ -188,7 +189,7 @@ def source_fault(value: str, source: str, rows: dict, brief: str, decisions: set
     none may give another number: that is a conflict, and the row has to say so."""
     clauses = [c.strip() for c in CLAUSE.findall(source) if c.strip()] or [""]
     found = [clause_fault(value, clause, rows, brief, decisions, top) for clause in clauses]
-    false = [fault for fault in found if re.search(r"is not in brief\.md|does not exist|does not list|is no row", fault)]
+    false = [fault for fault in found if re.search(r"which is not in |does not exist|does not list|is no row", fault)]
     for clause, fault in zip(clauses, found):
         if "" in found and "but its quote" in fault and NUMBER.search(QUOTED.match(clause).group(3)):
             false.append(f"{fault}: when two sources differ, the first wins and the other follows `; conflict: `")
@@ -198,7 +199,7 @@ def source_fault(value: str, source: str, rows: dict, brief: str, decisions: set
 
 
 def clause_fault(value: str, source: str, rows: dict, brief: str, decisions: set, top: Path) -> str:
-    quoted, file, seen = QUOTED.match(source), FILE.match(source), SEEN.match(source)
+    quoted, file, seen = QUOTED.match(source), FILE.match(source) or FILE_QUOTED.match(source), SEEN.match(source)
     if quoted:
         where, _, quote = quoted.groups()
         quote = quote.replace('\\"', '"')
@@ -225,7 +226,10 @@ def clause_fault(value: str, source: str, rows: dict, brief: str, decisions: set
         path = top / file.group(1)
         if not path.is_file():
             return f"cites {file.group(1)}, which does not exist"
-        return "" if nothing(value) or says(value, path.read_text(errors="replace")) else f"says '{value}', which {file.group(1)} does not contain"
+        words = next((q for q in file.groups()[1:] if q), "")
+        if words and not stands(words, path.read_text(errors="replace")):
+            return f"quotes '{words[:60]}', which is not in {file.group(1)}"
+        return "" if nothing(value) or tells(value, words) or says(value, path.read_text(errors="replace")) else f"says '{value}', which {file.group(1)} does not contain"
     if re.fullmatch(r"D\d+", source):
         return "" if source in decisions else f"cites {source}, which brief.md's Decisions does not list"
     if re.fullmatch(r"V\d+", source):
