@@ -16,14 +16,16 @@ from pathlib import Path
 TOOL = "javascript_tool"
 RECORD = "measured.jsonl"  # in the task folder, where no child may write
 CALL = re.compile(r"\s*measure\(\s*(\{.*\})\s*(?:,\s*(\d{3,4}|0)\s*)?\)\s*;?\s*", re.DOTALL)
-ROW_ID = re.compile(r"[UV]\d+")
+ROW_ID = re.compile(r"[UV]\d+[a-z]?")  # V5a, V5b: the places of one row (module 37)
+LETTERS = "abcdefghijklmnopqrstuvwxyz"
 CSS_NAME = re.compile(r"-{0,2}[a-z][\w-]*")
 # What takes a second element, and what is measured on one.
 BETWEEN = ("gap below", "gap right", "inset top", "inset right", "inset bottom", "inset left")
 ALONE = ("width", "height", "contrast", "overflow", "focused")
 MAX_ROWS = 60
 FORM = ('measure({"V1": [".hero h1", "font-size"], "V2": [".hero h1", "gap below", ".hero h2"]}, 1440): each row is an '
-        "id (V1, V2, … for its row of the Values table, U1, U2, … for a check of your own, no other letter), the element's "
+        "id (V1, V2, … for its row of the Values table, V5a, V5b, … for the places of one row, U1, U2, … for a check of your own), "
+        "the element's "
         "CSS selector and what to measure (a CSS property, " + ", ".join(ALONE) + "; or, with a second "
         "selector, the space between the two: " + ", ".join(BETWEEN) + ", an inset for one inside the other); "
         "the number is the width, left out for the window as it is")
@@ -104,7 +106,8 @@ def parse(text: str) -> tuple:
         raise ValueError(f"1 to {MAX_ROWS} rows in one call")
     for name, row in rows.items():
         if not ROW_ID.fullmatch(name):
-            raise ValueError(f"'{name[:20]}' is no row id: V1 is a row of the Values table, U1 a check of your own")
+            raise ValueError(f"'{name[:20]}' is no row id: V1 is a row of the Values table (V1a, V1b: its places), "
+                             f"U1 a check of your own")
         if not isinstance(row, list) or not all(isinstance(part, str) and part.strip() for part in row):
             raise ValueError(f"{name} is not a list of texts: {FORM}")
         if len(row) != (3 if len(row) > 1 and row[1] in BETWEEN else 2):
@@ -145,7 +148,8 @@ def record(folder: Path, found: dict) -> None:
 
 
 def recorded(folder: Path, since: str = "") -> dict:
-    """{id: {width: {"value" | "error", "of", "matches"}}} measured since then; the last measurement of a row wins."""
+    """{id: {width: {"value" | "error", "of", "matches"}}} measured since then; the last measurement of an id wins, but an
+    error never takes the place of a value (module 37)."""
     found = {}
     path = folder / RECORD
     for line in path.read_text().splitlines() if path.is_file() else []:
@@ -154,7 +158,9 @@ def recorded(folder: Path, since: str = "") -> dict:
             if entry["at"] >= since:
                 rows = {name: row for name, row in entry["measured"].items() if ROW_ID.fullmatch(name) and isinstance(row, dict)}
                 for name, row in rows.items():
-                    found.setdefault(name, {})[entry["width"]] = row
+                    at = found.setdefault(name, {})
+                    if "value" in row or "value" not in at.get(entry["width"], {}):
+                        at[entry["width"]] = row
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
     return found
@@ -164,4 +170,4 @@ def said(rows: dict) -> str:
     """The measurements in one line: `V1 40px at 1440, V2 …`."""
     return "; ".join(f"{name} " + ", ".join(f"{row.get('value') or 'error: ' + str(row.get('error'))} at {width}"
                                             for width, row in sorted(at.items()))
-                     for name, at in sorted(rows.items(), key=lambda kv: (kv[0][0], int(kv[0][1:]))))
+                     for name, at in sorted(rows.items(), key=lambda kv: (kv[0][0], int(kv[0].rstrip(LETTERS)[1:]), kv[0])))

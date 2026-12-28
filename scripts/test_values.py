@@ -374,6 +374,27 @@ class ValuesTest(unittest.TestCase):
         self.assertEqual(self.faults(("24px", 'AC1: "The heading" and "is 24px"')), [])
         self.assertIn("is not in brief.md", self.faults(("24px", 'AC1: "The heading" and "is 25px"'))[0])
 
+    def test_a_files_name_is_said_by_the_code(self):
+        self.lab_8()
+        (self.top / "src/app/Table.module.css").write_text(".scroll { overflow: auto }\n")
+        (self.top / "src/app/Other.module.css").write_text(".scroll { overflow: auto }\n")
+        (self.top / "src/app/Table.tsx").write_text("import styles from './Table.module.css';\n<div className={styles.scroll}>\n")
+        value = "the class `scroll` of `Table.module.css`"
+        for line in ("`src/app/Table.module.css:1` — `.scroll { overflow: auto }`",  # the file itself
+                     "`src/app/Table.tsx:2` — `styles.scroll`"):  # or one that imports it
+            with self.subTest(line=line):
+                self.assertEqual(self.proofs(f"- V1 — pass — {line}", value), "")
+        self.assertIn("does not say Other.module.css", self.proofs("- V1 — pass — `src/app/Table.tsx:2` — `styles.scroll`",
+                                                                   "the class `scroll` of `Other.module.css`"))
+        self.assertIn("does not say Gone.module.css", self.proofs("- V1 — pass — `src/app/Table.tsx:2` — `styles.scroll`",
+                                                                  "the class `scroll` of `Gone.module.css`"))
+        self.assertIn("does not say 12px", self.proofs("- V1 — pass — `src/app/Table.module.css:12` — `.scroll`", "12px"))
+
+    def test_the_lines_of_a_rows_places_are_one(self):
+        self.assertEqual(values.results("- V5a — pass — x\n- V5b — fail — y\n- V6 — pass — z"),
+                         {"V5": ("fail", " — x;  — y"), "V6": ("pass", " — z")})
+        self.assertEqual(values.results("- V5a — pass — x\n- V5b — not checked — y")["V5"][0], "not checked")
+
 
 if __name__ == "__main__":
     unittest.main()

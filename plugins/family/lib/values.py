@@ -6,7 +6,7 @@ A row is [id, element, property, at, value, source]. The functions return faults
 """
 import re
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 COLUMNS = ("#", "Element", "Property", "At", "Value", "Source")
 VISUAL_FILES = (".css", ".scss", ".sass", ".less", ".tsx", ".jsx", ".vue", ".svelte", ".astro", ".html")
@@ -41,7 +41,7 @@ FILE_NAME = re.compile(r"[\w@()\[\]./+-]+\.[A-Za-z]\w{0,5}")
 BETWEEN_QUOTES = re.compile(r"""["\u201d\u00bb]\s*(?:and|und|и|\+|,|&)\s*["\u201c\u00ab]""")
 # `everything else`, or with the elements the row names before it: `field error and everything else`
 REST = re.compile(r"(.+(,|\band)\s+)?((everything|anything|all) else|(the )?rest|(all )?(the )?other elements)")
-RESULT = re.compile(r"^\s*[-*]\s*[*`]*(V\d+)[*`]*\s*[—–:-]+\s*[*_`]*(pass|fail|not checked)\b[*_`]*(.*)$", re.I | re.M)
+RESULT = re.compile(r"^\s*[-*]\s*[*`]*(V\d+[a-z]?)[*`]*\s*[—–:-]+\s*[*_`]*(pass|fail|not checked)\b[*_`]*(.*)$", re.I | re.M)
 
 
 def flat(text: str) -> str:
@@ -377,12 +377,26 @@ def on_the_page(row: list, at: dict) -> tuple:
     return bool(agreed) and set(named) <= agreed and not against, ", ".join(against)
 
 
+def row_of(name: str) -> str:
+    """The row an id belongs to: `V5` of `V5`, and of `V5b`, one of its places (module 37)."""
+    return re.sub(r"(?<=\d)[a-z]$", "", name, flags=re.I).upper()
+
+
+def by_place(measured: dict, row: str) -> dict:
+    """{id: {width: measurement}} of a row: its own id and those of its places that the page gave a value for."""
+    return {name: at for name, at in measured.items() if row_of(name) == row.upper() and any("value" in m for m in at.values())}
+
+
 def page_faults(table: list, given: dict, measured: dict) -> tuple:
-    """(faults, the rows the page confirms, the rows that only say so): a pass the page contradicts is a fault."""
+    """(faults, the rows the page confirms, the rows that only say so): a pass the page contradicts is a fault. A row with
+    several places is confirmed when each one measured is."""
     faults, confirmed, claimed = [], set(), set()
     for row in table:
         result, rest = given.get(row[0], ("", ""))
-        ok, against = on_the_page(row, measured.get(row[0]) or {})
+        places = {name: on_the_page(row, at) for name, at in sorted(by_place(measured, row[0]).items())}
+        unseen = [name for name in measured if name != row[0] and row_of(name) == row[0] and name not in places]  # only errors
+        ok = bool(places) and not unseen and all(agrees for agrees, _ in places.values())
+        against = ", ".join(wrong + (f" ({name})" if len(places) > 1 else "") for name, (_, wrong) in places.items() if wrong)
         if result == "pass" and against:
             faults.append(f"{row[0]} passes, but the page has {against} and the table says {row[4]}: a fail, unless you measured "
                           f"another element or a distance with a border or padding in it; then measure the property itself "
@@ -395,11 +409,16 @@ def page_faults(table: list, given: dict, measured: dict) -> tuple:
 
 
 def results(body: str) -> dict:
-    """{V1: (result, the rest of the line)} of the test report's Values; the first line wins."""
-    found = {}
+    """{V1: (result, the rest of the line)} of the test report's Values; the first line of an id wins. The lines of a
+    row's places (`V5a`, `V5b`) are one: it fails when one does, and passes when all do (module 37)."""
+    lines = {}
     for v, result, rest in RESULT.findall(body):
-        found.setdefault(v.upper(), (result.lower(), rest))
-    return found
+        lines.setdefault(v.upper(), (result.lower(), rest))
+    found = {}
+    for v, (result, rest) in lines.items():
+        found.setdefault(row_of(v), []).append((result, rest))
+    return {v: (next(r for r in ("fail", "not checked", "pass") if r in [result for result, _ in all_]),
+                "; ".join(rest for _, rest in all_)) for v, all_ in found.items()}
 
 
 def project_files(top: Path) -> list:
@@ -446,10 +465,22 @@ def marks(rest: str, top: Path, known: list) -> tuple:
     return files, quotes, rest, unclear
 
 
-def proof_faults(table: list, given: dict, top: Path, claimed=(), rows=None) -> list:
+def in_the_code(name: str, files: dict, top: Path, known: list) -> bool:
+    """Whether a name a value asks for is a file of the project that the line cites, or that a file it cites names, as an
+    import does (module 37). Any other name has to stand in the line."""
+    if not FILE_NAME.fullmatch(name):
+        return False
+    if not known:
+        known.extend(project_files(top))
+    there = [f for f in known if f == name or f.endswith("/" + name)]
+    return any(f in files for f in there) or bool(there) and any(PurePosixPath(name).name in text for text in files.values())
+
+
+def proof_faults(table: list, given: dict, top: Path, claimed=(), rows=None, unnamed=None) -> list:
     """The passes that do not show where in the code the value is; one fault for all the rows with the same cause.
     `claimed`: the rows that say `measured` and that the page did not confirm whole. `rows`: the whole table by id, for
-    a value that names another row."""
+    a value that names another row. `unnamed`: gets {row: fault} of a proof that stands but for a name the family does not
+    find in the line; those are not returned (module 37)."""
     faults, partly, unproved, known = [], [], [], []
     rows = rows or {row[0].upper(): row for row in table}
     for row in table:
@@ -480,8 +511,12 @@ def proof_faults(table: list, given: dict, top: Path, claimed=(), rows=None) -> 
         elif nothing(row[4]):
             if not re.search(r"\b(no|none|without|0(px)?)\b", flat(rest)):
                 faults.append(f"{row[0]} passes, but its line does not say {row[4]}: write what the code comes to")
-        elif gone := unsaid(row[4], rest, rows):
-            faults.append(f"{row[0]} passes, but its line does not say {', '.join(gone)}: write what the code comes to")
+        elif gone := [name for name in unsaid(row[4], rest, rows) if not in_the_code(name, files, top, known)]:
+            fault = f"{row[0]} passes, but its line does not say {', '.join(gone)}: write what the code comes to"
+            if unnamed is not None and set(gone) <= set(asked(row[4], rows)[1]):
+                unnamed[row[0]] = fault
+            else:
+                faults.append(fault)
     if partly:
         faults.append(f"`measured` alone proves a row only when the page gave its whole value, at every width the row names. "
                       f"Measure what is missing, or add the code: `measured`, `<file>:<line>` — `<the code there>` = <the "
