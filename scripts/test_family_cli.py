@@ -590,6 +590,7 @@ class FamilyCliTest(SignedPluginCase):
         out = self.family("report", task, "planner", self.token)
         self.assertIn("next: ask the human. The planner has questions", out)
         self.assertIn("## Decisions (- D1 (Q1)", out)
+        self.decide(task, "- D1 (Q1): the existing one")
         self.assertIn("next: the same planner goes on", self.family("resume", task))
         self.assertIn("# Family brief: planner", self.family("brief", task, "planner", self.token))
 
@@ -987,12 +988,15 @@ class FamilyCliTest(SignedPluginCase):
     def asks(self, questions, auto=True):
         task = self.task()
         self.family("route", task, "planner", "coder", *(["--auto"] if auto else []))
+        return task, self.root / ".family/tasks" / task, self.asks_again(task, questions)
+
+    def asks_again(self, task, questions):
         folder = self.root / ".family/tasks" / task
         self.family("brief", task, "planner", self.token)
         (folder / "planner").mkdir(exist_ok=True)
         (folder / "planner/questions.md").write_text(questions)
         self.child(task, "planner", status="needs-human", output=False, files="planner/questions.md")
-        return task, folder, self.family("report", task, "planner", self.token, ok=None)
+        return self.family("report", task, "planner", self.token, ok=None)
 
     def test_a_question_needs_its_kind(self):
         _, _, out = self.asks(QUESTIONS.replace("[component] ", ""))
@@ -1027,6 +1031,7 @@ class FamilyCliTest(SignedPluginCase):
         self.assertIn("Decisions", self.family("brief", task, "planner", self.token))
         self.child(task, "planner")
         self.family("report", task, "planner", self.token)
+        self.assertNotIn("asked", self.status(task))  # nothing is open once the plan is written (module 38)
         self.judge(task, "critic", "- none")
         self.assertIn("list the decisions the arbiter took for them in auto mode, one line each (D1 (Q1): A. The "
                       "existing primary Button (recommended))", self.step(task, "coder"))
@@ -2114,8 +2119,8 @@ class FamilyCliTest(SignedPluginCase):
             self.assertIn(fault, out)
         task = self.task("planner", "coder")
         self.step(task, "planner", critic=None)
-        out = self.judge(task, "critic", "- C1 — minor — one\n- C2 — loud — two — Steps", ok=False)
-        self.assertIn("comment '- C1 — minor — one'", out)
+        out = self.judge(task, "critic", "- C1 — small — one\n- C2 — loud — two — Steps", ok=False)
+        self.assertIn("comment '- C1 — small — one'", out)
         self.assertIn("comment '- C2 — loud — two — Steps'", out)
 
     def test_the_same_check_on_other_files_is_the_same_check(self):
@@ -3160,7 +3165,7 @@ class FamilyCliTest(SignedPluginCase):
         self.assertNotIn("## Read first", again)
         (folder / "changes.md").write_text(CHANGES.replace("## Deviations\n- none\n\n", ""))
         self.assertIn("next: coder again on opus", self.family("report", task, "coder", self.token, ok=False))  # a second time: a fresh one
-        self.assertIn("leave it out here", self.family("brief", task, "critic", self.token, "--again", ok=False))
+        self.assertIn("leave it out here", self.family("brief", task, "coder", self.token, "--part", "1", "--again", ok=False))
 
     def test_rejections_that_alternate_still_open_the_waiver(self):
         self.permit(scope="owner")
@@ -3563,6 +3568,7 @@ class FamilyCliTest(SignedPluginCase):
         (folder / "planner/questions.md").write_text(QUESTIONS)
         self.child(task, "planner", status="needs-human", output=False, files="planner/questions.md")
         self.family("report", task, "planner", self.token)
+        self.decide(task, "- D1 (Q1): the existing one")
         self.assertIn("a new planner on sonnet", self.family("resume", task))
         again = self.family("brief", task, "planner", self.token, "--again")
         self.assertIn("## The human answered", again)
@@ -4219,6 +4225,158 @@ class FamilyCliTest(SignedPluginCase):
         brief.write_text(re.sub(r"## Page\n", "## Page\n\nhttp://localhost:3000/\n", brief.read_text()))
         self.build_in_parallel(task, folder)
         self.assertIn("Please restart the one behind http://localhost:3000/ now", self.integrate(task, folder))
+
+    # nothing open, nothing shared (module 38)
+    def decide(self, task, line):
+        brief = self.root / ".family/tasks" / task / "brief.md"
+        brief.write_text(re.sub(r"(## Decisions\n(?:.*\n)*?)(?=\n*## |\Z)", lambda m: m.group(1).rstrip("\n") + f"\n{line}\n", brief.read_text(), count=1))
+
+    def test_resume_stops_at_an_open_question(self):
+        task = self.task("planner", "coder")
+        three = QUESTIONS + "".join(QUESTIONS[QUESTIONS.index("1. ["):].replace("1. [", f"{n}. [") for n in (2, 3))
+        self.asks_again(task, three)
+        out = self.family("resume", task, ok=False)
+        self.assertIn("names Q1, Q2, Q3 of", out)
+        self.assertIn("- Q2 [component] The header has no outline button", out)
+        self.assertEqual(self.status(task)["state"], "waiting-human")
+        self.decide(task, "- D1 (Q1–Q2): the existing one")
+        self.assertIn("names Q3 of", self.family("resume", task, ok=False))
+        self.decide(task, "- D2 (Q3): as D1")
+        self.assertIn("next: the same planner goes on", self.family("resume", task))
+        self.asks_again(task, QUESTIONS)  # another round: its Q1 is not the one D1 answered
+        self.assertIn("- D3 (Q1): <the", self.family("resume", task, ok=False))
+        self.decide(task, "- D3 (Q1): the planner may choose")
+        self.family("resume", task)
+        self.assertIn("next: ask the human", self.step(task, "planner"))
+        self.family("resume", task)  # the go for the plan is no answer to a question
+
+    def test_a_change_beside_an_open_question_is_named_and_answers_nothing(self):
+        task = self.task("planner", "coder")
+        self.step(task, "planner")
+        self.family("change", task, "homes, not stays")
+        self.family("brief", task, "planner", self.token, "--again")
+        self.family("change", task, "and a note under the form")
+        folder = self.root / ".family/tasks" / task
+        (folder / "planner").mkdir(exist_ok=True)
+        (folder / "planner/questions.md").write_text(QUESTIONS)
+        self.child(task, "planner", status="needs-human", output=False, files="planner/questions.md")
+        self.family("report", task, "planner", self.token)
+        self.assertIn("names Q1", self.family("resume", task, ok=False))
+        self.decide(task, "- D3 (Q1): as D2")
+        self.assertIn("it takes the human's change D1, D2 into the plan", self.family("resume", task))
+
+    def test_an_earlier_go_that_does_not_cover_a_change_is_named(self):
+        task = self.task("planner", "coder", "tester")
+        self.step(task, "planner")
+        self.family("change", task, "two guests by default", "--go")
+        self.assertIn("the go that came with D1 did not know this change", self.family("change", task, "and a note under the form"))
+        self.assertIn("without a second go", self.family("change", task, "and a line above it", "--go"))
+        _, out = self.replan(task, "D1, D2 and D3")
+        self.assertIn("next: coder on", out)
+
+    def test_a_critic_may_leave_out_the_last_part_and_corrects_its_own_report(self):
+        task = self.task("planner", "coder")
+        self.step(task, "planner", critic=None)
+        out = self.judge(task, "critic", "- C1 — blocking — the plan forgets something", ok=False)
+        self.assertIn("give no evidence the arbiter can check", out)
+        self.assertIn("next: the same critic again", out)
+        again = self.family("brief", task, "critic", self.token, "--again")
+        self.assertIn("give no evidence the arbiter can check", again)
+        self.assertNotIn("## Read first", again)
+        out = self.judge(task, "critic", "- C1 — blocking — step 1 breaks `src/Header.tsx`, against AC1\n- C2 — minor — the label is long")
+        self.assertIn("accepted: critic done (2 comment(s))", out)
+
+    def test_a_contract_outside_the_plan_needs_its_reason(self):
+        task, folder = self.split_task()
+        self.family("brief", task, "coder", self.token)
+        extra = self.CONTRACTS + "- `src/refusal.ts`{}\n"
+        writes = ("types.ts", "refusal.ts")
+        self.assertIn("contract src/refusal.ts is not in the plan's Files: say in its line why",
+                      self.senior(task, folder, contracts=extra.format(""), writes=writes, ok=False))
+        out = self.senior(task, folder, contracts=extra.format(": keeps both parts from writing the same helper"), writes=writes)
+        self.assertIn("tell the human, the senior coder adds a file the plan does not have: src/refusal.ts — keeps both", out)
+        self.build_in_parallel(task, folder)
+        deviations = (folder / "changes.md").read_text().split("## Deviations")[1].split("## ")[0]
+        self.assertIn("- `src/refusal.ts` — keeps both parts from writing the same helper", deviations)
+
+    def test_a_contract_with_a_dependency_stays_the_humans(self):
+        task, folder = self.split_task()
+        (self.root / "package.json").write_text("{}\n")
+        self.commit()
+        self.family("brief", task, "coder", self.token)
+        (self.root / "package.json").write_text('{"dependencies": {}}\n')
+        out = self.senior(task, folder, contracts=self.CONTRACTS + "- `package.json` — a library that both parts need\n", ok=False)
+        self.assertIn("package.json (design tokens or dependencies) is not in the plan's Files", out)
+
+    def test_a_senior_takes_back_a_file_it_made(self):
+        (self.root / "old.ts").write_text("the project's\n")
+        task, folder = self.split_task(dirty=True)
+        self.family("brief", task, "coder", self.token, "--dirty-ok")
+        self.senior(task, folder, contracts=self.CONTRACTS + "- `src/refusal.ts`\n", writes=("types.ts", "refusal.ts"), ok=False)
+        for name in ("old.ts", "notes.txt"):  # git has the one, the human the other from before
+            self.assertIn(f"split.md deletes {name}, which is not in the plan's Files",
+                          self.senior(task, folder, contracts=self.CONTRACTS + f"- delete: `{name}`\n", ok=False))
+            self.assertTrue((self.root / name).is_file())
+            self.family("resume", task)
+        out = self.senior(task, folder, contracts=self.CONTRACTS + "- delete: `src/refusal.ts`\n")
+        self.assertIn("accepted: coder split done (2 parts, 1 contract(s))", out)
+        self.assertFalse((self.root / "src/refusal.ts").exists())
+        self.assertIn("Refusal", (folder / "deleted/src/refusal.ts").read_text())
+
+    def test_a_made_file_with_a_secret_is_the_humans_to_delete(self):
+        (self.root / ".gitignore").write_text(".env.local\n")
+        task, folder = self.split_task()
+        self.family("brief", task, "coder", self.token)
+        (self.root / ".env.local").write_text(f"SMS_API_KEY={self.LAB_KEY}\n")
+        (self.root / "service.md").write_text(f"key: {self.LAB_KEY}\n")
+        self.assertIn("holds a secret: the human deletes it",
+                      self.senior(task, folder, contracts=self.CONTRACTS + "- delete: `service.md`\n", ok=False))
+        self.assertTrue((self.root / "service.md").is_file())
+        self.assertFalse((folder / "deleted").exists())
+
+    def test_a_files_name_is_enough_when_one_changed_file_has_it(self):
+        task, folder = self.coder_task()
+        (folder / "plan.md").write_text(PLAN)
+        self.child(task, "coder")
+        for name in ("lib/queue.test.ts", "hooks/index.ts", "lib/index.ts"):
+            (self.root / "src" / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / "src" / name).write_text("// new\n")
+        steps = CHANGES.replace("the login button", "the login button\n   - `src/lib/queue.test.ts`, `src/hooks/index.ts`, `src/lib/index.ts`: new")
+        (folder / "changes.md").write_text(steps.replace("## Deviations\n- none", "## Deviations\n- `queue.test.ts` and `index.ts`: S-TEST-01"))
+        out = self.family("report", task, "coder", self.token, ok=False)
+        self.assertIn("src/hooks/index.ts, src/lib/index.ts changed outside the plan's Files", out)  # two have that name
+        self.assertNotIn("queue.test.ts changed", out)
+
+    def test_a_missing_place_of_a_row_is_refused_once_and_told(self):
+        row = "| V1 | reason (card; order page) | space below | all | 24px | D1 |"
+        self.current, folder, _ = self.zoned(files=("a.css",), guide=False, values=row)
+        self.assertIn("V1a card; V1b order page", self.family("brief", self.current, "tester", self.token))
+        line, why = "- V1 — pass — `src/a.css:1` — `margin-bottom: 24px` = 24px on the card", "not measured — no window"
+        self.assertIn("V1 passes, but its line does not say V1b (order page)", self.one_tester(line, why))
+        out = self.one_tester(line, why)
+        self.assertIn("accepted: tester done", out)
+        self.assertIn("V1 passes without a word on V1b (order page)", out)
+
+    def test_only_the_tester_of_the_page_opens_it(self):
+        task, folder = self.split()
+        self.build_in_parallel(task, folder)
+        self.integrate(task, folder)
+        self.assertIn("Do not open the page or Chrome", self.family("brief", task, "tester", self.token, "--part", "1"))
+        task, _, _ = self.zoned(files=("a.css", "b.css", "c.ts", "d.ts", "e.ts"))
+        self.assertIn("`newTab: true`", self.family("brief", task, "tester", self.token, "--part", "ux"))
+
+    def test_the_go_names_the_looks_taken_from_the_project(self):
+        (self.root / "card.css").write_text(".card { gap: 24px }\n")
+        self.commit()
+        task = self.task("planner", "coder")
+        self.family("brief", task, "planner", self.token)
+        self.child(task, "planner")
+        plan = self.root / ".family/tasks" / task / "plan.md"
+        plan.write_text(PLAN.replace("none — the button looks as the header's Button does", "| # | Element | Property | At | Value | Source |\n"
+                        "|---|---|---|---|---|---|\n| V1 | note | spacing | all | 24px | `card.css:1` \"gap: 24px\" (as the card) |"))
+        self.family("report", task, "planner", self.token)
+        self.assertIn("the look of note follows what the project already has", self.judge(task, "critic", "- none"))
+
 
 
 if __name__ == "__main__":
