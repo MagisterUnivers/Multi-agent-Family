@@ -10,5 +10,6 @@
 - none
 
 ## Left for the tester
-<!-- The scenarios that cross parts, for the senior tester to prove. -->
+<!-- What you suspect and did not try, and the scenarios that cross parts. One bullet each, with its requirements (R11) or its
+     file: a part's tester gets the bullets that name its own, the tester of the page and the senior tester get all. -->
 - <scenario>

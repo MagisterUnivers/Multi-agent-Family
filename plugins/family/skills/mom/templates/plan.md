@@ -33,7 +33,7 @@
      the section out when a designer runs. No `|` inside a cell. At: the width, several with commas, or all.
      Every element says its `space above` and `space below` (`none` when there is none), or `spacing | all | unchanged`.
      Elements whose space the other rows already give (inside a row with its gap) take one row together:
-     `everything else | spacing | all | none beyond the rows above`.
+     `everything else | spacing | all | none beyond the rows above | the plan` (the one row that needs no source).
      Source, the first that has the value: the brief (AC1: "<its words>", brief: "<its words>"), Figma (figma <node-id>:
      "<the Inspect text>"), the code today (`<path>:<line>`, a quote of it may follow), the human's decision (D1), a row with the same value (V1).
      With a design or a style table the code today proves only what stays as it is: the space next to a new element, or to a
