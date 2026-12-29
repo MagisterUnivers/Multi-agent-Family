@@ -8,14 +8,17 @@ from testkit, and plays the children by writing their files and reports by hand.
 Run: python3 scripts/test_family_cli.py
 """
 import datetime
+import http.server
 import importlib.machinery
 import importlib.util
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
+import threading
 import time
 import unittest
 
@@ -4222,9 +4225,14 @@ class FamilyCliTest(SignedPluginCase):
     def test_a_restart_is_asked_for_after_the_parts_are_merged(self):
         task, folder = self.split()
         brief = folder / "brief.md"
-        brief.write_text(re.sub(r"## Page\n", "## Page\n\nhttp://localhost:3000/\n", brief.read_text()))
+        with socket.socket() as free:  # a port of this machine where nothing listens
+            free.bind(("127.0.0.1", 0))
+            address = f"http://127.0.0.1:{free.getsockname()[1]}/"
+        brief.write_text(re.sub(r"## Page\n", f"## Page\n\n{address}\n", brief.read_text()))
         self.build_in_parallel(task, folder)
-        self.assertIn("Please restart the one behind http://localhost:3000/ now", self.integrate(task, folder))
+        out = self.integrate(task, folder)
+        self.assertIn(f"wait with the testers: the parts are merged, and the page at {address} does not answer", out)
+        self.assertIn("please restart it", out)
 
     # nothing open, nothing shared (module 38)
     def decide(self, task, line):
@@ -4377,6 +4385,90 @@ class FamilyCliTest(SignedPluginCase):
         self.family("report", task, "planner", self.token)
         self.assertIn("the look of note follows what the project already has", self.judge(task, "critic", "- none"))
 
+    # a value is compared, not its spelling (module 39)
+    def fix_round(self, *files):
+        """The tester fails R1 and measured V1; the coder changes these files: what the next tester's brief says."""
+        self.current, folder, _ = self.zoned(files=("a.css", "c.ts"), guide=False, values="| V1 | hero | space below | all | 24px | D1 |")
+        self.page_says(V1="24px")
+        self.assertIn("accepted: tester fail", self.one_tester("- V1 — pass — measured", status="fail"))
+        self.family("brief", self.current, "coder", self.token)
+        for f in files:
+            (self.root / "src" / f).write_text(".hero { margin-bottom: 24px } /* fixed */\n")
+        self.child(self.current, "coder", output=False)
+        (folder / "changes.md").write_text(CHANGES.replace("`src/Header.tsx`", ", ".join(f"`src/{f}`" for f in files)))
+        time.sleep(1.1)
+        self.assertIn("accepted: coder done", self.family("report", self.current, "coder", self.token))
+        return self.family("brief", self.current, "tester", self.token)
+
+    def test_a_pass_stands_when_the_fix_touched_nothing_of_it(self):
+        self.assertIn("The lines of V1 stay as they are", self.fix_round("c.ts"))
+        self.assertIn("accepted: tester done", self.one_tester("- V1 — pass — measured"))
+
+    def test_a_measurement_does_not_outlive_a_change_of_the_look(self):
+        self.assertIn("to prove and measure anew: V1.", self.fix_round("a.css"))
+        self.assertIn("did not answer since the coder's last change", self.one_tester("- V1 — pass — measured", "not measured — no Chrome"))
+
+    def test_a_planned_file_the_senior_wrote_is_a_contract(self):
+        task, folder = self.split_task()
+        plan = folder / "plan.md"
+        plan.write_text(plan.read_text().replace("| `src/a.ts` | new | 1 |\n", "| `src/a.ts` | new | 1 |\n| `src/types.test.ts` | new | 1 |\n"))
+        self.family("brief", task, "coder", self.token)
+        out = self.senior(task, folder, writes=("types.ts", "types.test.ts"))
+        self.assertIn("accepted: coder split done (2 parts, 2 contract(s))", out)
+        self.assertIn("the senior coder also wrote src/types.test.ts, planned files that split.md does not name", out)
+
+    def test_a_file_of_a_part_the_senior_wrote_is_no_contract(self):
+        task, folder = self.split_task()
+        self.family("brief", task, "coder", self.token)
+        self.assertIn("the senior changed src/a.ts, which split.md's Contracts does not name",
+                      self.senior(task, folder, writes=("types.ts", "a.ts"), ok=False))
+
+    def test_what_the_senior_left_reaches_the_testers(self):
+        task, folder = self.split()
+        self.build_in_parallel(task, folder)
+        self.integrate(task, folder)
+        path = folder / "integration.md"
+        path.write_text(path.read_text().replace("- the whole header\n", "- Two bookings from one credit\n  after an undo (R1)\n- the header, `d.ts`\n"))
+        part = self.family("brief", task, "tester", self.token, "--part", "1")
+        self.assertIn("  - Two bookings from one credit after an undo (R1)\n", part)
+        self.assertNotIn("the header, `d.ts`", part)
+        self.junior_test(folder, 1)
+        self.family("report", task, "tester", self.token, "--part", "1")
+        senior = self.family("brief", task, "tester", self.token)
+        self.assertIn("  - the header, `d.ts`\n  Settle every one", senior)
+        self.assertIn("  - Two bookings from one credit", senior)
+
+    def test_a_change_during_a_fix_names_the_test_before_it(self):
+        self.current, _, _ = self.zoned(files=("a.css",), guide=False)
+        self.one_tester("- V1 — fail — `src/a.css:1` 20px", "not measured — no Chrome", status="fail")
+        self.family("brief", self.current, "coder", self.token)
+        out = self.family("change", self.current, "homes, not stays")
+        self.assertIn("The coder ends its step first, and the tester checks it; the change comes right after that report.", out)
+
+    def test_a_page_that_answers_needs_no_restart(self):
+        path = str(self.plugin / "bin" / "family")
+        spec = importlib.util.spec_from_loader("family_cli", importlib.machinery.SourceFileLoader("family_cli", path))
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        codes = []
+
+        class Page(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(codes[0])
+                self.send_header("Location", "https://example.invalid/")  # never followed
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        with http.server.HTTPServer(("127.0.0.1", 0), Page) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            address = f"http://127.0.0.1:{server.server_port}/"
+            for code, wrong in ((200, ""), (302, ""), (404, ""), (500, "answers with the error 500")):
+                codes[:] = [code]
+                self.assertEqual(cli.page_trouble(address), wrong)
+            server.shutdown()
+        self.assertEqual(cli.page_trouble(address), "does not answer")
 
 
 if __name__ == "__main__":
