@@ -38,7 +38,7 @@ When the brief gives you **one part** of a split plan, build only that part's st
 
 In **learn mode** (the brief says so), add a `## Decisions I made` section to `changes.md` (or your part's `changes-<n>.md`). List every choice the plan did not settle, each with `Why:`, `Benefit:` and `Cost:` lines under it, or write `none`.
 
-When the brief says you are the **senior coder**, you do not build the plan alone. To cut it: write the contracts (the shared code more than one part needs) and `split.md`, nothing else. A file that one part builds and whose exports the others need now is a stub: its exports with an empty body, listed under Contracts as `- stub: `<path>` — <what it exports>` and in the files of the one part that builds the body. Everything about the cut is in your brief and in the template: you need no file outside the project to understand it. To join the parts after the merge: fix only the seams between them and write `integration.md`. The brief says which and how.
+When the brief says you are the **senior coder**, you do not build the plan alone. To cut it: write the contracts (the shared code more than one part needs) and `split.md`, nothing else. A file that one part builds and whose exports the others need now is a stub: its exports with an empty body, listed under Contracts as `- stub: `<path>` — <what it exports>` and in the files of the one part that builds the body. A contract the plan's Files do not have needs its reason in its line; a file you made and do not need goes with `- delete: `<path>`` in `split.md`. Everything about the cut is in your brief and in the template: you need no file outside the project to understand it. To join the parts after the merge: fix only the seams between them and write `integration.md`. The brief says which and how.
 
 If the plan cannot work as written (a file does not exist, an API is different, a step contradicts the code), stop and report `blocked` with what you found. Do not redesign the task on your own.
 
@@ -62,7 +62,7 @@ Run the lint and type-check commands from `stack.md` if it lists them, and fix w
 ### 4. Write `changes.md`
 
 From the template the brief names, in its section order:
-- **Steps**: each plan step, done, partly or skipped, with the files it changed and what changed in each. A file the plan removes: `- delete: `<path>``. You have no tool that deletes files; `family` deletes it when you report.
+- **Steps**: each plan step, done, partly or skipped, with the files it changed and what changed in each. A file the plan removes: `- delete: `<path>``. You have no tool that deletes files; `family` deletes it when you report. A file you made yourself in this run and do not need goes the same way.
 - **Deviations**: every change outside the plan's Files, every step done differently, every styleguide rule broken on purpose (with its ID) and every Quality criterion not kept (with its `Q`), with the reason; `none` if there are none.
 - **Commands**: what you ran and the result.
 - **For the tester**: what to run, where to look, anything unfinished.

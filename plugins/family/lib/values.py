@@ -152,6 +152,10 @@ def asked(value: str, rows=None) -> tuple:
     return amounts, list(dict.fromkeys(names + CAPITALS.findall(text)))
 
 
+def has_name(name: str, text: str) -> bool:
+    return re.search(rf"(?<![a-z0-9]){re.escape(flat(name))}(?![a-z0-9])", flat(text)) is not None
+
+
 def unsaid(value: str, line: str, rows=None) -> list:
     """What of a value a tester's line does not say, as the table writes it: an amount, a name, or an axis whose opposite
     the line has (`centred horizontally` is no proof of `centred vertically`)."""
@@ -159,7 +163,7 @@ def unsaid(value: str, line: str, rows=None) -> list:
     said = flat(line)
     there = {six(n) if n.startswith("#") else n for n in NUMBER.findall(said)}
     gone = [shown for key, shown in amounts.items() if key not in there]
-    gone += [name for name in names if not re.search(rf"(?<![a-z0-9]){re.escape(flat(name))}(?![a-z0-9])", said)]
+    gone += [name for name in names if not has_name(name, line)]
     words = {SAME_WORD.get(w, w) for word in WORD.findall(said) for w in (word, *word.split("-"))}
     wanted = set(WORD.findall(flat(PAGE_TEXT.sub(" ", re.split(r"\s\(", value)[0]))))
     return gone + [axis for axis in sorted(AXES & wanted) if axis not in words and (AXES - {axis}) & words]
@@ -187,7 +191,7 @@ def widths(at: str) -> list:
 def source_fault(value: str, source: str, rows: dict, brief: str, decisions: set, top: Path) -> str:
     """Why the cell does not prove the value; '' when it does. One of its sources is enough, but none may be false, and
     none may give another number: that is a conflict, and the row has to say so."""
-    clauses = [c.strip() for c in CLAUSE.findall(source) if c.strip()] or [""]
+    clauses = [without_remark(c.strip()) for c in CLAUSE.findall(source) if c.strip()] or [""]
     found = [clause_fault(value, clause, rows, brief, decisions, top) for clause in clauses]
     false = [fault for fault in found if re.search(r"which is not in |does not exist|does not list|is no row", fault)]
     for clause, fault in zip(clauses, found):
@@ -196,6 +200,20 @@ def source_fault(value: str, source: str, rows: dict, brief: str, decisions: set
     if false or "" in found:
         return false[0] if false else ""
     return next((fault for fault in found if not fault.startswith("has no source")), found[0])
+
+
+def a_source(text: str) -> bool:
+    """Whether the text has the form of a source, whatever it proves. An absence seen in Figma is any words, so it says nothing here."""
+    return any(form.match(text) for form in (QUOTED, FILE, FILE_QUOTED)) or re.fullmatch(r"[DV]\d+", text) is not None
+
+
+def without_remark(clause: str) -> str:
+    """`D18: "below them 24px" (the row above gives the rest)` is its source: what follows one in brackets or behind a
+    dash is the planner's remark (module 38)."""
+    if a_source(clause):
+        return clause
+    heads = (clause[:cut.start()] for cut in re.finditer(r"\s+(?=\(|[—–-]\s)", clause))
+    return next((head for head in heads if a_source(head)), clause)
 
 
 def clause_fault(value: str, source: str, rows: dict, brief: str, decisions: set, top: Path) -> str:
@@ -277,12 +295,32 @@ def parts(name: str) -> set:
     return set(re.split(r",\s*(?:and\s+)?|\s+and\s+", name))
 
 
+PLACES = re.compile(r"\s*\(([^()]*;[^()]*)\)\s*$")
+
+
+def places(row: list) -> dict:
+    """{V19a: "card", V19b: "order page"} of a row whose element names its places: `refusal reason (card; order page)`
+    (module 38); {} of any other."""
+    listed = PLACES.search(row[1])
+    names = [name.strip() for name in listed.group(1).split(";") if name.strip()] if listed else []
+    return {f"{row[0]}{chr(ord('a') + n)}": name for n, name in enumerate(names[:26])} if len(names) > 1 else {}
+
+
+def places_left(row: list, body: str, measured: dict) -> list:
+    """The places of a row that nothing speaks for: no line `V19b`, no measurement `V19b`, no word of it in a line of the row."""
+    lines = {v.upper(): rest for v, _, rest in RESULT.findall(body)}
+    said = flat(" ".join(rest for v, rest in lines.items() if row_of(v) == row[0].upper()))
+    seen = {name.upper() for name in (*lines, *by_place(measured, row[0]))}
+    return [f"{name} ({place})" for name, place in places(row).items() if name.upper() not in seen and flat(place) not in said]
+
+
 def coverage_faults(table: list) -> list:
     """An element without its spacing, or a property without a width the table uses."""
     used = list(dict.fromkeys(w for row in table for w in widths(row[3]) if w != "all"))
     elements, names, left = {}, {}, {}  # one element may be written `Heading` and `heading`
     for row in table:
-        element = names.setdefault(flat(row[1]), row[1])
+        element = PLACES.sub("", row[1])  # a row may name the places of an element, another row the element alone
+        element = names.setdefault(flat(element), element)
         for name in properties_of(row[2]):
             elements.setdefault(element, {}).setdefault(name, set()).update(widths(row[3]))
         gone = flat(row[2]) == "presence" and nothing(row[4])
@@ -435,10 +473,10 @@ def project_files(top: Path) -> list:
 
 
 def marks(rest: str, top: Path, known: list) -> tuple:
-    """({file: its text}, the code quoted, the line without its files, the names several files have) of a tester's line
-    (module 35). A mark in backticks is a file (`src/a.ts:12`, `a.ts:12-14`, `a.ts:3, 40`; by its name alone when one
+    """({file: its text}, the code quoted, the line without its files, the names several files have, the code on the lines
+    it cites) of a tester's line (module 35). A mark in backticks is a file (`src/a.ts:12`, `a.ts:12-14`, `a.ts:3, 40`; by its name alone when one
     file of the project has it), a line of the file before it (`:57`), what was measured (a selector), or code."""
-    files, quotes, unclear = {}, [], []
+    files, quotes, unclear, cited_code, last = {}, [], [], [], ""
     for mark in re.findall(r"`([^`]+)`", rest):
         name = re.sub(LINES + "$", "", mark).strip()
         cited = name != mark.strip()
@@ -461,8 +499,27 @@ def marks(rest: str, top: Path, known: list) -> tuple:
             continue
         if found:
             files[found] = (top / found).read_text(errors="replace")
+        last = found or last
+        if cited and last in files:
+            cited_code.append(code_at(files[last], mark.strip()[len(name):], last))
         rest = rest.replace(f"`{mark}`", " ")  # a line number is no value
-    return files, quotes, rest, unclear
+    return files, quotes, rest, unclear, "\n".join(cited_code)
+
+
+def code_at(text: str, where: str, name: str) -> str:
+    """The code on the lines `:12-14, 20` of a file; in a stylesheet with the selector those lines stand under (module 38)."""
+    lines, found = text.splitlines(), []
+    for first, last in re.findall(r"(\d+)(?:-(\d+))?", where):
+        start, end = int(first) - 1, int(last or first)
+        if start >= len(lines):
+            continue  # the tester's line numbers may be older than the file
+        if name.endswith((".css", ".scss", ".sass", ".less")) and "{" not in "".join(lines[start:end]):
+            while start > 0 and "{" not in lines[start] and "}" not in lines[start - 1]:
+                start -= 1
+            while start > 0 and lines[start - 1].rstrip().endswith(","):  # a selector list, one a line
+                start -= 1
+        found += lines[max(start, 0):end]
+    return "\n".join(found)
 
 
 def in_the_code(name: str, files: dict, top: Path, known: list) -> bool:
@@ -493,7 +550,7 @@ def proof_faults(table: list, given: dict, top: Path, claimed=(), rows=None, unn
             if len(WORD.findall(rest)) < 3:
                 faults.append(f"{row[0]} passes without saying where you looked for other spacing")
             continue
-        files, quotes, rest, unclear = marks(rest, top, known)
+        files, quotes, rest, unclear, there = marks(rest, top, known)
         if unclear and not files:
             faults.append(f"{row[0]} names `{unclear[0]}`, and several files of the project are called that: write its path")
             continue
@@ -511,7 +568,8 @@ def proof_faults(table: list, given: dict, top: Path, claimed=(), rows=None, unn
         elif nothing(row[4]):
             if not re.search(r"\b(no|none|without|0(px)?)\b", flat(rest)):
                 faults.append(f"{row[0]} passes, but its line does not say {row[4]}: write what the code comes to")
-        elif gone := [name for name in unsaid(row[4], rest, rows) if not in_the_code(name, files, top, known)]:
+        elif gone := [name for name in unsaid(row[4], rest, rows) if not in_the_code(name, files, top, known)
+                      and not (name in asked(row[4], rows)[1] and has_name(name, there))]:
             fault = f"{row[0]} passes, but its line does not say {', '.join(gone)}: write what the code comes to"
             if unnamed is not None and set(gone) <= set(asked(row[4], rows)[1]):
                 unnamed[row[0]] = fault

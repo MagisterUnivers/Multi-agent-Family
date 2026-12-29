@@ -36,7 +36,10 @@
      `everything else | spacing | all | none beyond the rows above`.
      Source, the first that has the value: the brief (AC1: "<its words>", brief: "<its words>"), Figma (figma <node-id>:
      "<the Inspect text>"), the code today (`<path>:<line>`, a quote of it may follow), the human's decision (D1), a row with the same value (V1).
-     The code today proves only what stays as it is: the space next to a new element, or to a new neighbour, is not there yet.
+     With a design or a style table the code today proves only what stays as it is: the space next to a new element, or to a
+     new neighbour, is not there yet. Without one a new element takes the values of the nearest component the project has, or
+     its global style: `<path>:<line>` "<the code>" (as <that component>). A remark in brackets may follow any source.
+     An element that stands in several places names them: `refusal reason (card; order page; mechanic list)`.
      The quote names what the value belongs to ("Heading 40px", never "40px"), with the value as you write it: no
      conversion. The style table leaves something out: that is not "unchanged", read the next source. Two sources differ:
      the first wins, and the source cell ends with
@@ -78,7 +81,8 @@
 
 ## Checks
 <!-- On a page of this machine the tester reads, measures, clicks, types and presses keys, with made-up data. A press that
-     pays, sends something out of this machine for real or deletes for good is `for the human: <steps, and what they should see>`. -->
+     pays, sends something out of this machine for real or deletes for good, and a drag, is `for the human: <steps, and what
+     they should see>`. -->
 | Requirement | Step | How the tester proves it |
 |---|---|---|
 | R1 | 1 | <command, test or what to look at in the browser> |
