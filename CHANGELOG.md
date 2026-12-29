@@ -4,6 +4,14 @@
 
 ## Unreleased
 
+- **Nothing open, nothing shared** (module 38). A trial task lost 6 of 45 reports, four of them to the family's own rules, and two testers drove one browser tab.
+  - Only the tester of the page opens the page, in a tab of its own. The testers of the parts read the code.
+  - A row of the Values table names the places an element stands in: `refusal reason (card; order page)`. The tester answers for each; one it leaves out is refused once, then told to you.
+  - `/family:mom resume` stops when a question of the planner has no answer in brief.md, and names it.
+  - Without a design you are no longer asked how a new element should look when the project has one like it. The plan says what it took from the project.
+  - A senior coder may add a shared file the plan does not have, with its reason: you and the reviewer hear of it. A file a child made in this run and does not need can be taken back without you; a copy stays in the task's `deleted/` folder.
+  - A right report is no longer refused for a remark behind a source, a critic's missing dash, a file named without its path, or a class name that stands on the quoted line. A critic corrects its own report.
+  - `family change` says when a go you gave earlier does not cover the new change.
 - **The proof counts, not where it stands** (module 37). A trial task lost 7 of 37 reports to the family's own rules; those rules changed.
   - A value that is a file's name (`the classes of Table.module.css`) is proved by the code of that file, or of a file that imports it.
   - A name the family cannot find in a proof is refused once. The second time the report counts, the reviewer looks at that row and you hear of it. Numbers, colours, a false quote and what the page contradicts are still refused every time.
