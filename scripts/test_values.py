@@ -437,6 +437,75 @@ class ValuesTest(unittest.TestCase):
         rows = [row, ["V6", "refusal reason", "space below", "all", "none", "D1"]]
         self.assertEqual(values.coverage_faults(rows), [])  # one element, with its places or without
 
+    # a value is compared, not its spelling (module 39)
+    def test_a_source_in_the_projects_own_code_is_looked_up_by_its_names(self):
+        (self.top / "t.css").write_text(".scroll { overflow-x: auto; }\n.table td { padding: var(--space-3) var(--space-4); }\n"
+                                        ".button { min-height: 44px; border-radius: 8px; font: inherit; }\n")
+        for value, source, fault in (
+                ("`.table` of `t.css`", "`t.css:2`", ""),  # the class, and the file the row cites
+                ("as `t.css` `.scroll`, `.table`", "`t.css`", ""),
+                ("scrolls sideways", '`t.css:1` "overflow-x: auto"', ""),  # words of the planner's, beside a quote
+                ("scrolls sideways", "`t.css:1`", "quote the code that says it"),
+                ("`.grid` of `t.css`", "`t.css:1`", "does not contain (grid)"),
+                ("44px, `inherit`", '`t.css:3` "min-height: 44px", "border-radius: 8px; font: inherit" (as the button)', ""),
+                ("44px", '`t.css:3` "min-height: 44px", "border-radius: 9px"', "quotes 'border-radius: 9px', which is not in t.css"),
+                ("44px", "`t.css:3` `min-height: 44px`, `font: inherit`", ""),
+                ("45px", '`t.css:3` "min-height: 44px"', "does not contain (45px)"),
+                ("none", 'brief (AC1: "The heading is 24px")', ""), ("none", 'brief (AC9: "The heading is 24px")', "AC9")):
+            with self.subTest(value=value, source=source):
+                faults = self.faults((value, source))
+                self.assertEqual(faults, []) if not fault else self.assertIn(fault, " ".join(faults))
+
+    def test_a_row_may_cite_one_that_has_its_value_among_others(self):
+        two = ("`--space-3` `--space-4`", 'brief: "The heading is 24px"')
+        self.assertFalse([f for f in self.faults(two, ("`--space-3`", "V1")) if f.startswith("V2")])
+        self.assertIn("V2 cites V1, whose value is", " ".join(self.faults(two, ("`--space-6`", "V1"))))
+        self.assertIn("V2 cites V1, whose value is", " ".join(self.faults(two, ("none", "V1"))))
+
+    def test_everything_else_needs_no_source_and_no_page(self):
+        rest = ["V9", "everything else", "spacing", "all", "none beyond the rows above", "the plan"]
+        self.assertEqual(values.source_faults([rest], BRIEF, set(), self.top), [])
+        self.assertIn("has no source", values.source_faults([["V9", "link", *rest[2:]]], BRIEF, set(), self.top)[0])
+        given = values.results("- V9 — pass — measured")
+        for got, confirmed in (("8px", set()), ("0px", {"V9"})):
+            measured = {"V9": {1440: {"of": ["a", "padding-top"], "value": got}}}
+            self.assertEqual(values.page_faults([rest], given, measured)[:2], ([], confirmed))
+
+    def test_a_token_is_its_value(self):
+        (self.top / "tokens.css").write_text(":root { --space-6: 24px; --gap: var(--space-6); --ink: #111; /* --old: 1px; */ }\n.dark { --ink: #eee; }\n")
+        known = values.tokens(self.top)
+        self.assertEqual(known, {"--space-6": "24px", "--gap": "var(--space-6)"})
+        for value, comes_to in (("`--space-6`", "`24px`"), ("var(--gap, 4px)", "24px"), ("`--ink`", "`--ink`"), ("--space-60", "--space-60")):
+            self.assertEqual(values.resolved(value, known), comes_to)
+        given = values.results("- V1 — pass — measured")
+        for value, got, confirmed in (("`--space-6`", "24px", {"V1"}), ("`--space-6`", "16px", set()), ("`--ink`", "#111111", set())):
+            with self.subTest(value=value, got=got):  # another number may be another element: the code has to show the token
+                measured = {"V1": {1440: {"of": ["h1", "margin-bottom"], "value": got}}}
+                row = ["V1", "title", "space below", "all", value, "D1"]
+                self.assertEqual(values.page_faults([row], given, measured, known)[:2], ([], confirmed))
+
+    def test_a_place_is_named_by_its_code_or_a_word_of_its_own(self):
+        row = ["V5", "refusal (lesson window; send page left out list; card lines)", "colour", "all", "red", "D1"]
+        for body, left in (("- V5 — pass — V5a 16px; V5b not checked — accepted (D2); V5c 16px", []),
+                           ("- V5 — pass — `a.css:2` (send page); the window measured; none inside a card", []),
+                           ("- V5 — pass — measured on the page, the left one in the list", ["V5a", "V5b", "V5c"]),
+                           ("- V5 — pass — `src/send/window.css:2` — `.card { color: red }`", ["V5a", "V5b", "V5c"]),  # a file is no place
+                           ("- V5 — pass — the refusal of the window and the card", ["V5b"])):
+            with self.subTest(body=body):
+                self.assertEqual([name.split()[0] for name in values.places_left(row, body, {})], left)
+
+    def test_a_shortened_quote_stands_or_is_told_to_be_shortened(self):
+        (self.top / "t.css").write_text(".table td { padding: 12px 16px; border: 0; }\n")
+        for quote in (".table td { padding: 12px 16px; … }", ".table td { padding: 12px 16px; ... }"):
+            self.assertEqual(self.proofs(f"- V1 — pass — `t.css:1` — `{quote}` = 12px 16px", "12px 16px"), "")
+        self.assertIn("a quote shortened with `…`", self.proofs("- V1 — pass — `t.css:1` — `.table td { padding: 9px; … }` = 9px", "9px"))
+        self.assertIn("a quote shortened with `…`", self.proofs("- V1 — pass — `t.css:1` — `.table td { … }` = 12px", "12px"))  # a bare selector
+
+    def test_an_answer_older_than_the_fix_is_told_apart(self):
+        rows, given = [["V1", "h", "size", "all", "24px 8px", "D1"]], values.results("- V1 — pass — measured")
+        self.assertIn("did not answer since the coder's last change", values.proof_faults(rows, given, self.top, {"V1"}, measured={})[0])
+        there = {"V1": {1440: {"value": "24px"}}}
+        self.assertIn("only when it is one value", values.proof_faults(rows, given, self.top, {"V1"}, measured=there)[0])
 
 
 if __name__ == "__main__":
