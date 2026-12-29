@@ -4,6 +4,15 @@
 
 ## Unreleased
 
+- **A value is compared, not its spelling** (module 39). A trial task lost 5 of 46 reports, four of them wholly or partly to the family's own reading of the Values table.
+  - `everything else: none` needs no source, and spacing that comes with a component of your project is no fault. A made-up source for that row had turned a right style into a failure and stopped the run with a question about 8px.
+  - A source in your project's own code is looked up by its numbers, colours and names, not by the planner's words. Several quotes may stand side by side.
+  - A token counts as its value: 24px on the page proves `--space-6`. A token with two values (a theme) still needs its line of code.
+  - A place is named by its code or by a word only it has. A quote may end in `…`. When something is refused, the message gives the real reason.
+  - In a fix round a pass stands when the fix touched nothing of it. The brief lists the rows to prove again.
+  - What the senior coder suspects after joining the parts reaches the testers of those parts and of the page, not only the senior tester.
+  - After the parts are merged the family asks your page itself. Mom asks for a restart only when it does not answer or shows an error, and before the testers start.
+  - `family change` names the test that comes before your change. A new layout says how it looks on a phone.
 - **Nothing open, nothing shared** (module 38). A trial task lost 6 of 45 reports, four of them to the family's own rules, and two testers drove one browser tab.
   - Only the tester of the page opens the page, in a tab of its own. The testers of the parts read the code.
   - A row of the Values table names the places an element stands in: `refusal reason (card; order page)`. The tester answers for each; one it leaves out is refused once, then told to you.

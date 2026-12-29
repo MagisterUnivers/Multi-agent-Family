@@ -356,6 +356,26 @@ def page_address(folder: Path) -> str:
     return found.group(0).rstrip(".,;)") if found else ""
 
 
+def page_trouble(address: str) -> str:
+    """What is wrong with the page of this machine, in words; '' when it answers (module 39)."""
+    import http.client  # here: only this one step of a run needs them
+    import ssl
+    import urllib.error
+    import urllib.request
+
+    class Stay(urllib.request.HTTPRedirectHandler):  # the page may point off this machine; that it answers is enough
+        def redirect_request(self, *args):
+            return None
+
+    try:
+        urllib.request.build_opener(urllib.request.ProxyHandler({}), Stay).open(address, timeout=30).close()
+    except urllib.error.HTTPError as err:
+        return f"answers with the error {err.code}" if err.code >= 500 else ""
+    except (OSError, ValueError, http.client.HTTPException) as err:
+        return "" if isinstance(getattr(err, "reason", err), ssl.SSLError) else "does not answer"
+    return ""
+
+
 def measurements(folder: Path, status: dict) -> dict:
     """What the page answered since the coder's last change (module 24)."""
     built = [h.get("at") or "" for h in status.get("history") or [] if h.get("role") == "coder" and h.get("status") == "done"]
@@ -431,6 +451,9 @@ def check_split(folder: Path, status: dict) -> tuple:
                          f"Undo {', '.join(sorted(changed) or contracts + stubs)}")
         return [], [], set(), True, []
     faults = []
+    of_a_part = {f for _, _, files, _ in parts for f in files}
+    contracts += sorted(f for f in changed - {*contracts, *stubs, *shared}  # module 39
+                        if in_plan(f, planned) and not in_plan(f, of_a_part))
     unnamed = sorted(changed - set(contracts) - set(stubs))
     if unnamed:
         faults.append(f"the senior changed {', '.join(unnamed)}, which split.md's Contracts does not name: before the "
@@ -596,13 +619,17 @@ def report_senior(folder: Path, status: dict, task: str, token: str, phase: str)
     save(folder, status)
     print(f"accepted: coder {phase} done ({said})")
     if phase == "split" and not solo:
+        if forgotten := [f for f in contracts if not mentions((folder / "split.md").read_text(), f, contracts)]:
+            print(f"note: the senior coder also wrote {', '.join(forgotten)}, planned files that split.md does not name. No part "
+                  f"builds them, so they count as contracts.")
         for f, why in split_deviations(folder).items():
             print(f"tell the human, the senior coder adds a file the plan does not have: {f} — {why}")
     if old:
         print(old_failures_told(task, status))
-    if phase == "integrate" and page_address(folder):
-        print(f"tell the human, and go on without an answer: the parts are merged, and a dev server that ran before may still hold "
-              f"the old files. Please restart the one behind {page_address(folder)} now.")
+    if phase == "integrate" and page_address(folder) and (wrong := page_trouble(page_address(folder))):
+        print(f"tell the human, and wait with the testers: the parts are merged, and the page at {page_address(folder)} {wrong}. A dev "
+              f"server that ran before may still hold the old files: please restart it. Go on when they say it runs, or that the "
+              f"testers do without the page.")
     if trace.enabled(root()):
         print(trace.step_line(root().name, task, "coder"))
     print(next_action(task, status))
@@ -666,8 +693,23 @@ def waiting_junior(folder: Path, status: dict, task: str, part: str) -> list:
     return juniors[part]
 
 
+def left_for_tester(folder: Path) -> list:
+    """What the senior coder that joined the parts left for the testers: suspected faults and scenarios (module 39)."""
+    path = folder / "integration.md"
+    body = uncommented(dict(sections(path.read_text())).get("Left for the tester", "")) if path.is_file() else ""
+    found = [" ".join(item.split()) for item in re.split(r"(?m)^\s*[-*]\s+", body)[1:]]
+    return [item for item in found if not item.startswith("<") and not says_nothing(item)]
+
+
+def left_note(lines: list, use: str) -> str:
+    return (f"- The senior coder that joined the parts left this for the testers, read from the code and not tried:\n"
+            + "".join(f"  - {line[:600]}\n" for line in lines) + f"  {use}\n") if lines else ""
+
+
 def part_test_notes(folder: Path, part: str, reqs: list) -> str:
     text, files = next((text, files) for n, text, files, _ in split_parts(folder) if str(n) == part)
+    mine = [line for line in left_for_tester(folder) if set(re.findall(r"\bR\d+\b", line)) & set(reqs)
+            or any(PurePosixPath(f).name in line for f in files)]
     return (f"\n## Your part\n\nYou test **Part {part}** of the split: {text}\n"
             f"Prove these requirements of the plan, and nothing else: {', '.join(reqs)}. Use their rows in the plan's "
             f"Checks, read the part's files ({', '.join(f'`{f}`' for f in sorted(files))}) and the contracts that "
@@ -676,7 +718,8 @@ def part_test_notes(folder: Path, part: str, reqs: list) -> str:
             f"Do not open the page or Chrome, whatever a Check says: another tester does that for every part, and "
             f"your clicks would change its tab and its data. What only the page shows is `not checked — <what to do and see "
             f"there>`. "
-            f"Write `test-report-{part}.md` from the template `{TEMPLATES / 'test-report-part.md'}`.\n{REMARK_RULE}")
+            f"Write `test-report-{part}.md` from the template `{TEMPLATES / 'test-report-part.md'}`.\n"
+            + left_note(mine, "Follow each to its end in the code of your part: a failure, or a word why it is none.") + REMARK_RULE)
 
 
 REMARKS = "Remarks"
@@ -719,14 +762,17 @@ def zone_notes(folder: Path, zone: str) -> str:
             f"or the brief names (hover, focus, empty, error); every link, button and field reached by Tab, in the order of "
             f"the page, with a visible focus (`focused`); text contrast (`contrast`: 4.5 or more, 3 for text of 24px, or "
             f"bold of 19px, and up), on hover too; no sideways scroll at 375, 768 and 1440 (`[\"body\", \"overflow\"]` is "
-            f"0px). Only these and what the brief, the plan or the design say can fail, never your taste. What only a click "
+            f"0px). A grid, a table or a row of columns the change adds may scroll inside itself, and `body` does not show it: measure the "
+            f"`width` of one column or card at 375 too, and what cannot be read there goes under `## {REMARKS}`, or fails when the plan "
+            f"says how it looks on a phone. Only these and what the brief, the plan or the design say can fail, never your taste. What only a click "
             f"or typing shows (a menu, an error, a chosen day) you click and type yourself.\n"
             f"- What looks wrong and is none of your checks is no silence. Follow it to its end first: what does the user "
             f"get, step by step? When that breaks a requirement, an acceptance criterion or the brief, it is a check of its "
             f"own that fails: `- U<next number> — fail — <what happens>`, with its line under Failures, however rare or short the "
             f"moment is (only while something loads, only after an error). When it breaks none of "
             f"them, it goes under `## {REMARKS}`, one line with `file:line` and what happens: the senior tester settles it.\n"
-            f"- {form}\n")
+            + left_note(left_for_tester(folder), "Play the ones the page can show, one `U` line each. What it cannot show is the senior "
+                                                 "tester's.") + f"- {form}\n")
 
 
 def places_note(rows: list) -> str:
@@ -928,7 +974,7 @@ def check_test_zone(folder: Path, status: dict, zone: str, verdict: str) -> list
         rows = task_values(folder)[1]
         # part of a row is enough here: the senior tester proves what the page did not say
         lines = "\n".join(f"- {i} — {r} {rest}" for i, r, rest in checks)
-        wrong, _, claimed = values.page_faults(rows, values.results(lines), on_page)
+        wrong, _, claimed = values.page_faults(rows, values.results(lines), on_page, values.tokens(root()))
         faults += wrong + [f"{i} says measured, but the page never answered for {i}: measure it, or say what you saw"
                            for i in sorted(claimed - {values.row_of(u) for u in on_page})]
     reject(faults, Fail)
@@ -1352,12 +1398,31 @@ def names_not_found(folder: Path, status: dict) -> dict:
     body = plain(dict(sections(path.read_text())).get("Values", "")) if path.is_file() else ""
     given, measured = values.results(body), measurements(folder, status)
     rows, missing = {r[0].upper(): r for r in task_values(folder)[1]}, {}
-    _, confirmed, _ = values.page_faults(list(rows.values()), given, measured)
+    _, confirmed, _ = values.page_faults(list(rows.values()), given, measured, values.tokens(root()))
     values.proof_faults([r for i, r in rows.items() if i in refused_names(status) - confirmed and not values.stays(r[4])], given,
                         root(), (), rows, missing)
     asked = [r for i, r in rows.items() if i in refused_names(status) and not values.stays(r[4])]
     return {**missing, **{row: f"{row} passes without a word on {left}"
                           for row, left in places_open(asked, body, given, measured).items()}}
+
+
+def keep_proved(folder: Path, status: dict, body: str) -> None:
+    """What an accepted test report proved, for the next round: {row: the row, the files of its proof, whether it was measured}."""
+    rows, known = {r[0]: r for r in task_values(folder)[1]}, []
+    status["proved"] = {v: {"row": rows[v], "files": sorted(values.marks(rest, root(), known)[0]),
+                            "measured": bool(re.search(r"(?i)\bmeasured\b", rest))}
+                        for v, (result, rest) in values.results(plain(body)).items() if result == "pass" and v in rows}
+
+
+def standing_rows(folder: Path, status: dict) -> set:
+    """The rows whose pass of the check before still stands (module 39): the row is the same, and the coder has changed no file
+    of its proof, nor, when it was measured, any file that can change a look."""
+    if (status.get("checked") or {}).get("tester") is None:
+        return set()
+    changed, rows = set(round_files(status, "tester")), {r[0]: r for r in task_values(folder)[1]}
+    looks = any(f.lower().endswith(values.VISUAL_FILES) for f in changed)
+    return {v for v, was in (status.get("proved") or {}).items() if rows.get(v) == was["row"] and not changed & set(was["files"])
+            and not (looks and (was["measured"] or not was["files"])) and v not in (status.get("failed_before") or {})}
 
 
 def places_open(rows: list, body: str, given: dict, measured: dict) -> dict:
@@ -1366,15 +1431,16 @@ def places_open(rows: list, body: str, given: dict, measured: dict) -> dict:
             and (left := values.places_left(r, plain(body), measured))}
 
 
-def check_value_results(folder: Path, report: dict, status: str, measured: dict, refused=()) -> None:
+def check_value_results(folder: Path, report: dict, status: str, measured: dict, refused=(), standing=()) -> None:
     """The tester's result for every row of the Values table, and what the page answered for it (module 24). `refused`:
-    the rows refused before for a name the family did not find: that is one correction, not one in every round."""
+    the rows refused before for a name the family did not find: that is one correction, not one in every round. `standing`:
+    the passes of the check before that nothing has touched since (module 39)."""
     name, rows = task_values(folder)
     rows = [r for r in rows if not values.stays(r[4])]
     given = values.results(plain(report.get("Values", "")))
-    contradicted, confirmed, claimed = values.page_faults(rows, given, measured)
-    unproved = [r for r in rows if r[0] not in confirmed]
-    silent = (page_address(folder) and not measured and any(values.measurable(r[4]) for r in rows)
+    contradicted, confirmed, claimed = values.page_faults(rows, given, measured, values.tokens(root()))
+    unproved = [r for r in rows if r[0] not in confirmed and r[0] not in standing]
+    silent = (page_address(folder) and not measured and any(values.measurable(r[4]) for r in rows if r[0] not in standing)
               and not any(re.search(r"(?i)\bnot measured\s*[—–:-]+\s*\w", p.read_text())
                           for p in folder.glob("test-report*.md")))
     missing = [r[0] for r in rows if r[0] not in given]
@@ -1384,8 +1450,8 @@ def check_value_results(folder: Path, report: dict, status: str, measured: dict,
     unknown = sorted(cited - brief_decisions(folder))
     unnamed = {}
     proofs = values.proof_faults([r for r in unproved if not any(f.startswith(f"{r[0]} ") for f in contradicted)], given, root(),
-                                 claimed, {r[0].upper(): r for r in task_values(folder)[1]}, unnamed)
-    for row, left in places_open(rows, report.get("Values", ""), given, measured).items():
+                                 claimed, {r[0].upper(): r for r in task_values(folder)[1]}, unnamed, measured)
+    for row, left in places_open([r for r in rows if r[0] not in standing], report.get("Values", ""), given, measured).items():
         unnamed[row] = "; ".join(filter(None, [unnamed.get(row), f"{row} passes, but its line does not say {left}: check each place the row names"]))
     every(lambda: reject([f"test-report.md's Values gives no result (`- V1 — pass | fail | not checked — …`) for "
                           f"{', '.join(missing)} of {name}"] if missing else [], Fail),
@@ -1417,9 +1483,10 @@ def values_note(folder: Path, role: str) -> str:
             f"that names another (`V36`) has that row's value.\n"
             f"- In backticks: a file (`src/a.ts:12`, by its path from the project's top) and code copied from it. What you "
             f"measured, a selector or a property, needs none. `everything else | spacing`: `pass — <where you looked for other "
-            f"margins and padding>`.\n"
+            f"margins and padding>`. Spacing that comes with a component of the project the change reuses, or copies as the plan "
+            f"says (`as TeacherNav`), is no breach of that row.\n"
             f"- `- V1 — pass — measured` is enough when the page gave the row's whole value at every width it names: one "
-            f"number, colour, border or keyword. A row with several values (a font with its size and weight), a token's name or a "
+            f"number, colour, border, keyword or token of the project's stylesheets. A row with several values (a font with its size and weight) or a "
             f"layout in words needs the code too. A property the page contradicts fails, whatever the code says.\n"
             f"- A row that a decision of the human in brief.md leaves as the code has it: `- V1 — not checked — accepted "
             f"(D1)`. It is no failure.\n" + places_note(rows))
@@ -2652,7 +2719,6 @@ def role_notes_of(role: str, status: dict) -> str:
     if role == "tester" and status.get("task") and tester_phase(status, tasks_dir() / status["task"]) == "senior":
         folder = tasks_dir() / status["task"]
         juniors = [folder / f"test-report-{key}.md" for key in junior_testers(status, folder)]
-        parts = any(key not in roles.TEST_ZONES for key in junior_testers(status, folder))
         measured = measurements(folder, status)
         rows = {name: at for name, at in measured.items() if name[0] == "V"}  # a junior's own U ids mean nothing here
         return (f"\n## You are the senior tester\n\n"
@@ -2665,7 +2731,7 @@ def role_notes_of(role: str, status: dict) -> str:
                      f"with the reason.\n" if (seen := junior_remarks(folder, status)) else "") +
                 f"- Run the project's commands from `{family_dir() / 'stack.md'}` once, for every part (read-only git "
                 f"too, never in a write mode). Prove the requirements no part cites and the scenarios that cross parts"
-                + (" (integration.md's Left for the tester)" if parts else "") + ".\n" +
+                + ".\n" + left_note(left_for_tester(folder), "Settle every one: a failure, or a remark with the reason why it is none.") +
                 f"- Write `test-report.md` from the template `{TEMPLATES / 'test-report.md'}`: every requirement of the "
                 f"plan gets a result. Take each junior's result with its proof. A junior's `conflict` is no failure: leave it "
                 f"out of Failures, the family tells the human. What a junior failed stays failed: a "
@@ -2743,7 +2809,7 @@ def role_notes_of(role: str, status: dict) -> str:
                f"- Values: every visual value the task adds or changes, with its source; `none — <why>` when there is none. A value "
                f"no source has is a `[value]` question, never a guess. An element that stands in several places names them: "
                f"`refusal reason (card; order page; mechanic list)`; the tester proves each one. Elements whose space the other rows already give (inside a "
-               f"row with its gap) take one row: `everything else | spacing | all | none beyond the rows above`.\n") +
+               f"row with its gap) take one row: `everything else | spacing | all | none beyond the rows above | the plan`; it needs no source.\n") +
             f"- Table cells are checked word for word. Reuse: Action is one of {', '.join(REUSE_ACTIONS)} and Shared is "
             f"`yes` or `no`, nothing else in the cell; what changes goes into Found. Files: the path in backticks.\n"
             f"- A stylesheet the design map names as a token file, edited without touching a token (class rules only): "
@@ -3061,13 +3127,18 @@ def round_note(role: str, status: dict) -> str:
     if pages := sorted(i for i, page in failed.items() if page):
         again += f" The page showed the fault of {', '.join(pages)}: measure it on the page again."
     if role == "tester":
+        stand, due = standing_rows(folder, status), [r[0] for r in task_values(folder)[1] if not values.stays(r[4])]
+        due = [v for v in due if v not in stand]
+        rows = (f" Rows of the Values table to prove and measure anew: {', '.join(due)}." if due else "") + (
+            f" The lines of {', '.join(sorted(stand, key=lambda v: int(v[1:])))} stay as they are, their measurements too, unless the "
+            f"fix can change what they say." if stand else "")
         return (f"- This is round {status.get('round', 0)}: since your check before it the coder changed {named}. `changes.md` is "
                 f"its record of this round only; what it changed and deviated from before stands in `changes-round-<n>.md` (and "
                 f"the parts' `changes-<n>.md`), and still holds. `test-report.md` still holds the report of that check. Run "
                 f"every command again, and measure the page again as this brief says: what was measured before the coder's "
                 f"change does not count. A line of the report stays as it is when none of these files is in its proof and the "
                 f"fix cannot change what it says; prove anew every requirement and row the fix touches, and everything that "
-                f"failed.{again}\n")
+                f"failed.{rows}{again}\n")
     before = kept_review(folder)
     if role != "reviewer" or not before:
         return ""
@@ -3438,7 +3509,8 @@ def check_test_report(folder: Path, status: str, task_status: dict) -> None:
         if lists_a_failure(parts["Failures"]):
             faults.append("the tester reported pass but lists failures")
     measured = measurements(folder, task_status)
-    every(lambda: reject(faults, Fail), lambda: check_value_results(folder, parts, status, measured, refused_names(task_status)),
+    every(lambda: reject(faults, Fail), lambda: check_value_results(folder, parts, status, measured, refused_names(task_status),
+                                                                                standing_rows(folder, task_status)),
           lambda: check_failed_before(folder, parts, task_status.get("failed_before") or {}, measured) if status == "done" else None)
 
 
@@ -3789,6 +3861,7 @@ def cmd_report(args) -> int:
         tests = status.setdefault("tests", {"done": {}})
         tests["conflicts"] = {**(tests.get("conflicts") or {} if senior_tester else {}), **own}
         note_left(folder, status)
+        keep_proved(folder, status, said.get("Values", ""))
     if role == "reviewer" and verdict == "changes":  # the next reviewer starts from it (module 35)
         shutil.copyfile(folder / "review.md", folder / f"review-round-{status.get('round', 0)}.md")
     if role in ("tester", "reviewer") and verdict in ("done", "fail", "changes") and status.get("delivered") is not None:
@@ -4935,8 +5008,11 @@ def cmd_change(args) -> int:
             ", then the run goes on without a second go: it came with the change" if go else
             ", then the human gives the go for the changed plan" + (
                 f": the go that came with {earlier[-1]} did not know this change" if earlier else ""))
-    print(f"{decision} is in brief.md." + ("" if now_due else f" The {next_role(status)} ends its step first; the change comes right "
-                                           f"after its report.") + (
+    at_work = next_role(status)
+    first = (f" The coder ends its step first, and the {route[status['step'] + 1]} checks it; the change comes right after that report."
+             if built and at_work == "coder" and status["step"] + 1 < len(route) else
+             f" The {at_work} ends its step first; the change comes right after its report.")
+    print(f"{decision} is in brief.md." + ("" if now_due else first) + (
         " A planner at work ends its step and reports as usual, and takes this next. The answer of a critic or an arbiter that "
         "still reads the old plan no longer counts." if now_due and not built else "")
         + f" What follows: {follows}.")

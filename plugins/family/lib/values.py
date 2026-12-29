@@ -30,6 +30,7 @@ ROW = re.compile(r"(?<![#\w.-])V\d+\b", re.I)  # another row named in a value: `
 PAGE_TEXT = re.compile(r'''"[^"]*"|\u201c[^\u201d]*\u201d|\u00ab[^\u00bb]*\u00bb''')  # a text the user reads is no value
 AMOUNT_SHOWN = re.compile(r"(#[0-9a-f]{3,8}\b)|(\d*\.?\d+)(px|rem|em|%|ms|vh|vw|deg|fr|pt)?", re.I)
 CAPITALS = re.compile(r"(?<![\w#-])[A-Z][A-Z0-9_]+(?![\w-])")  # a constant's name: `PRIMARY LARGE`
+SHORTENED = re.compile(r"…|\.{3}")
 DECLARATION = re.compile(r"[\w-]+\s*:\s+\S")  # `margin: 0`, `variant: CtaVariant.PRIMARY`
 # a quote that says a value, not only where it is: `{…}`, `calc(…)`, `mt-4`, `margin:1`, a declaration
 VALUED = re.compile(r"[{(]|-\[?\w*\d|:\s*-?\.?[\d#]|[\w-]+\s*:\s+\S")
@@ -39,6 +40,7 @@ LINES = r"(?::\d+(?:-\d+)?(?:,\s*:?\d+(?:-\d+)?)*)"  # `:12`, `:12-14`, `:166, 2
 FILE_NAME = re.compile(r"[\w@()\[\]./+-]+\.[A-Za-z]\w{0,5}")
 # D4: "a" and "b": two quotes of one source
 BETWEEN_QUOTES = re.compile(r"""["\u201d\u00bb]\s*(?:and|und|и|\+|,|&)\s*["\u201c\u00ab]""")
+BETWEEN_CODE = re.compile(BETWEEN_QUOTES.pattern + r"|`\s*(?:and|\+|,|&)\s*`")
 # `everything else`, or with the elements the row names before it: `field error and everything else`
 REST = re.compile(r"(.+(,|\band)\s+)?((everything|anything|all) else|(the )?rest|(all )?(the )?other elements)")
 RESULT = re.compile(r"^\s*[-*]\s*[*`]*(V\d+[a-z]?)[*`]*\s*[—–:-]+\s*[*_`]*(pass|fail|not checked)\b[*_`]*(.*)$", re.I | re.M)
@@ -56,10 +58,13 @@ def code(text: str) -> str:
 
 def stands(quote: str, text: str) -> bool:
     """Whether the file has the quoted code. A quote shortened with … stands when its pieces do, in their order and
-    in one block (module 32)."""
+    in one block (module 32); one piece is enough when it has a declaration: `.a { color: red; … }` (module 39)."""
     if code(quote) in code(text):
         return True
-    pieces = [re.escape(piece) for part in re.split(r"…|\.{3}", quote) if (piece := code(part))]
+    parts_ = SHORTENED.split(quote)
+    pieces = [re.escape(piece) for part in parts_ if (piece := code(part))]
+    if len(pieces) == 1 < len(parts_):
+        return DECLARATION.search(quote) is not None and code("".join(parts_)) in code(text)
     # code() drops the braces; here a closing one stays, so the pieces cannot come from two rules
     kept = flat(re.sub(r"[{;]", " ", text))
     return len(pieces) > 1 and re.search(r"[^}]{0,400}?".join(pieces), kept) is not None
@@ -152,6 +157,33 @@ def asked(value: str, rows=None) -> tuple:
     return amounts, list(dict.fromkeys(names + CAPITALS.findall(text)))
 
 
+TOKEN = re.compile(r"var\(\s*(--[\w-]+)\s*(?:,[^()]*)?\)|(?<![\w-])(--[\w-]+)")
+
+
+def tokens(top: Path) -> dict:
+    """{--space-6: 24px} of the project's stylesheets (module 39). One with two values, a theme's, is left out."""
+    found = {}
+    for name in project_files(top):
+        if name.lower().endswith((".css", ".scss", ".sass", ".less")) and (top / name).is_file():
+            text = re.sub(r"/\*.*?\*/", " ", (top / name).read_text(errors="replace"), flags=re.S)
+            for token, value in re.findall(r"(?<![\w-])(--[\w-]+)\s*:\s*([^;{}]+)", text):
+                found.setdefault(token, set()).add(" ".join(value.split()))
+    return {token: next(iter(said)) for token, said in found.items() if len(said) == 1}
+
+
+def resolved(value: str, known: dict) -> str:
+    """The value with its tokens as what they come to; as it is when one of them is not known."""
+    text = value
+    for _ in range(5):  # a token may name another
+        names = {a or b for a, b in TOKEN.findall(text)}
+        if not names:
+            return text
+        if not names <= set(known):
+            break
+        text = TOKEN.sub(lambda m: known[m.group(1) or m.group(2)], text)
+    return value
+
+
 def has_name(name: str, text: str) -> bool:
     return re.search(rf"(?<![a-z0-9]){re.escape(flat(name))}(?![a-z0-9])", flat(text)) is not None
 
@@ -173,6 +205,12 @@ def same(value: str, other: str) -> bool:
     """Whether two cells hold one value: `24px (V54)`, `24px to the button` and `24px` do."""
     amounts = [set(re.findall(r"#[0-9a-f]{3,8}\b|\d*\.?\d+(?:%|[a-z]+)?", alone(cell))) for cell in (value, other)]
     return alone(value) == alone(other) or bool(amounts[0]) and amounts[0] == amounts[1]
+
+
+def within(value: str, other: str) -> bool:
+    """Whether a cell has the value among others: `--space-3` of `--space-3 --space-4` (module 39)."""
+    (amounts, names), (more, others) = asked(value), asked(other)
+    return bool(amounts or names) and set(amounts.values()) <= set(more.values()) and set(names) <= set(others)
 
 
 def bare(value: str, quote: str) -> bool:
@@ -209,7 +247,8 @@ def a_source(text: str) -> bool:
 
 def without_remark(clause: str) -> str:
     """`D18: "below them 24px" (the row above gives the rest)` is its source: what follows one in brackets or behind a
-    dash is the planner's remark (module 38)."""
+    dash is the planner's remark (module 38). `brief (AC11: "…")` is `AC11: "…"`."""
+    clause = re.sub(r"^brief\s*\(((?:AC|D)\d+\s*:.+)\)$", r"\1", clause, flags=re.I)
     if a_source(clause):
         return clause
     heads = (clause[:cut.start()] for cut in re.finditer(r"\s+(?=\(|[—–-]\s)", clause))
@@ -244,17 +283,28 @@ def clause_fault(value: str, source: str, rows: dict, brief: str, decisions: set
         path = top / file.group(1)
         if not path.is_file():
             return f"cites {file.group(1)}, which does not exist"
-        words = next((q for q in file.groups()[1:] if q), "")
-        if words and not stands(words, path.read_text(errors="replace")):
-            return f"quotes '{words[:60]}', which is not in {file.group(1)}"
-        return "" if nothing(value) or tells(value, words) or says(value, path.read_text(errors="replace")) else f"says '{value}', which {file.group(1)} does not contain"
+        text, words = path.read_text(errors="replace"), next((q for q in file.groups()[1:] if q), "")
+        quotes = [words] if not words or stands(words, text) else BETWEEN_CODE.split(words)
+        if false := next((q for q in quotes if q and not stands(q, text)), ""):
+            return f"quotes '{false[:60]}', which is not in {file.group(1)}"
+        if nothing(value) or tells(value, words) or says(value, text):
+            return ""
+        # the project's own code says it in its own words: only the numbers, colours and names are looked for (module 39)
+        amounts, names = asked(value, rows)
+        there = {six(n) if n.startswith("#") else n for n in NUMBER.findall(flat(text))}
+        gone = [shown for key, shown in amounts.items() if key not in there]
+        gone += [name for name in names if not has_name(name, text) and PurePosixPath(name).name != path.name]
+        if gone or not (amounts or names or words):
+            return (f"says '{value}', which {file.group(1)} does not contain"
+                    + (f" ({', '.join(gone)})" if gone else ": quote the code that says it"))
+        return ""
     if re.fullmatch(r"D\d+", source):
         return "" if source in decisions else f"cites {source}, which brief.md's Decisions does not list"
     if re.fullmatch(r"V\d+", source):
         other = rows.get(source)
         if other is None or re.fullmatch(r"V\d+", other[5]):
             return f"cites {source}, which is no row with a source of its own"
-        return "" if same(value, other[4]) else f"cites {source}, whose value is '{other[4]}', not '{value}'"
+        return "" if same(value, other[4]) or within(value, other[4]) else f"cites {source}, whose value is '{other[4]}', not '{value}'"
     return (f"has no source the family can check ({SOURCES}). A value no source has is the human's: "
             f"report needs-human and ask, with your proposal")
 
@@ -270,7 +320,7 @@ def source_faults(table: list, brief: str, decisions: set, top: Path) -> list:
         else:
             rows[row[0]] = row
     for v, (_, _, _, _, value, source) in rows.items():
-        if stays(value):
+        if stays(value) or the_rest(rows[v]):  # the planner's own word that nothing is added: no source has it (module 39)
             continue
         for n, part in enumerate(CONFLICT.split(source)):
             # a conflict quotes another value: only the quote itself is checked there
@@ -306,12 +356,28 @@ def places(row: list) -> dict:
     return {f"{row[0]}{chr(ord('a') + n)}": name for n, name in enumerate(names[:26])} if len(names) > 1 else {}
 
 
+# words that many a line has and that name no place: `measured on the page`, `the left padding`
+NO_PLACE = {"page", "pages", "list", "row", "rows", "line", "lines", "text", "table", "block", "element", "side", "left", "right", "top",
+            "bottom", "out", "and", "the", "of", "in", "on", "at", "a", "an", "with", "for", "all", "same", "both"}
+
+
+def single_words(text: str) -> set:
+    return {part for word in WORD.findall(flat(text)) for part in (word, *word.split("-"))}
+
+
 def places_left(row: list, body: str, measured: dict) -> list:
-    """The places of a row that nothing speaks for: no line `V19b`, no measurement `V19b`, no word of it in a line of the row."""
-    lines = {v.upper(): rest for v, _, rest in RESULT.findall(body)}
-    said = flat(" ".join(rest for v, rest in lines.items() if row_of(v) == row[0].upper()))
-    seen = {name.upper() for name in (*lines, *by_place(measured, row[0]))}
-    return [f"{name} ({place})" for name, place in places(row).items() if name.upper() not in seen and flat(place) not in said]
+    """The places of a row that nothing speaks for: no line and no measurement `V19b`, and in the row's own lines neither
+    `V19b`, nor its name, nor a word that only this place has (module 39)."""
+    lines = [(v.upper(), rest) for v, _, rest in RESULT.findall(body)]
+    own = " ".join(rest for v, rest in lines if row_of(v) == row[0].upper())
+    seen = {v for v, _ in lines} | {name.upper() for name in (*by_place(measured, row[0]), *re.findall(r"\bV\d+[a-z]\b", own, re.I))}
+    said, words = flat(own), single_words(re.sub(r"`[^`]*`", " ", own))  # a file's name is no place
+    names, left = places(row), []
+    for name, place in names.items():
+        others = single_words(" ".join([PLACES.sub("", row[1]), *(p for n, p in names.items() if n != name)]))
+        if name.upper() not in seen and flat(place) not in said and not (single_words(place) - others - NO_PLACE) & words:
+            left.append(f"{name} ({place})")
+    return left
 
 
 def coverage_faults(table: list) -> list:
@@ -372,7 +438,7 @@ def measurable(value: str) -> bool:
 
 def page_agrees(value: str, got: str, what: str = ""):
     """Whether a measured value is the table's, `what` being the property measured; None when that says neither yes nor
-    no: a token's name, one part of a row with several values, a distance that has a border or a padding in it."""
+    no: a name, one part of a row with several values, a distance that has a border or a padding in it."""
     value, got = page_form(alone(value).removeprefix(f"{what}:").strip()), page_form(got)
     if nothing(value):
         value = "none"
@@ -399,15 +465,19 @@ def page_agrees(value: str, got: str, what: str = ""):
     return None if DISTANCE.fullmatch(what) and more > 0 and (value == "none" or more <= 2) else False
 
 
-def on_the_page(row: list, at: dict) -> tuple:
+def on_the_page(row: list, at: dict, known=None) -> tuple:
     """(confirmed, what contradicts it): a row against its measurements {width: {"value": …}}. Confirmed: the page
-    has the value at every width the row names, or at the one measured when it names none."""
+    has the value at every width the row names, or at the one measured when it names none. `known`: the
+    project's tokens. A token's value confirms a row and never contradicts it: what was measured may be another element, and
+    then the code has to show the token (module 39)."""
+    wanted = resolved(row[4], known or {})
     named = [int(w) for w in widths(row[3]) if w.isdigit()]
     agreed, against = set(), []
     for width, measured in sorted(at.items()):
         if named and width not in named:
             continue
-        agrees = page_agrees(row[4], measured.get("value") or "", (measured.get("of") or ["", ""])[1])
+        got, what = measured.get("value") or "", (measured.get("of") or ["", ""])[1]
+        agrees = page_agrees(wanted, got, what) or page_agrees(row[4], got, what)
         if agrees:
             agreed.add(width)
         elif agrees is False:
@@ -425,17 +495,18 @@ def by_place(measured: dict, row: str) -> dict:
     return {name: at for name, at in measured.items() if row_of(name) == row.upper() and any("value" in m for m in at.values())}
 
 
-def page_faults(table: list, given: dict, measured: dict) -> tuple:
+def page_faults(table: list, given: dict, measured: dict, known=None) -> tuple:
     """(faults, the rows the page confirms, the rows that only say so): a pass the page contradicts is a fault. A row with
-    several places is confirmed when each one measured is."""
+    several places is confirmed when each one measured is. `everything else` is no one element: the page may confirm it, never
+    contradict it (module 39)."""
     faults, confirmed, claimed = [], set(), set()
     for row in table:
         result, rest = given.get(row[0], ("", ""))
-        places = {name: on_the_page(row, at) for name, at in sorted(by_place(measured, row[0]).items())}
+        places = {name: on_the_page(row, at, known) for name, at in sorted(by_place(measured, row[0]).items())}
         unseen = [name for name in measured if name != row[0] and row_of(name) == row[0] and name not in places]  # only errors
         ok = bool(places) and not unseen and all(agrees for agrees, _ in places.values())
         against = ", ".join(wrong + (f" ({name})" if len(places) > 1 else "") for name, (_, wrong) in places.items() if wrong)
-        if result == "pass" and against:
+        if result == "pass" and against and not the_rest(row):
             faults.append(f"{row[0]} passes, but the page has {against} and the table says {row[4]}: a fail, unless you measured "
                           f"another element or a distance with a border or padding in it; then measure the property itself "
                           f"(`padding-top`, `margin-top`, `row-gap`) under the same id")
@@ -533,11 +604,11 @@ def in_the_code(name: str, files: dict, top: Path, known: list) -> bool:
     return any(f in files for f in there) or bool(there) and any(PurePosixPath(name).name in text for text in files.values())
 
 
-def proof_faults(table: list, given: dict, top: Path, claimed=(), rows=None, unnamed=None) -> list:
+def proof_faults(table: list, given: dict, top: Path, claimed=(), rows=None, unnamed=None, measured=None) -> list:
     """The passes that do not show where in the code the value is; one fault for all the rows with the same cause.
     `claimed`: the rows that say `measured` and that the page did not confirm whole. `rows`: the whole table by id, for
     a value that names another row. `unnamed`: gets {row: fault} of a proof that stands but for a name the family does not
-    find in the line; those are not returned (module 37)."""
+    find in the line; those are not returned (module 37). `measured`: what the page answered in this round."""
     faults, partly, unproved, known = [], [], [], []
     rows = rows or {row[0].upper(): row for row in table}
     for row in table:
@@ -563,8 +634,10 @@ def proof_faults(table: list, given: dict, top: Path, claimed=(), rows=None, unn
         if not files or not quotes:
             (partly if row[0] in claimed else unproved).append(row[0])
         elif not any(stands(q, text) for q in quotes for text in files.values()):
-            faults.append(f"{row[0]} quotes `{quotes[0][:60]}`, which is not in {', '.join(files)}: copy the code word for "
-                          f"word from the file you name")
+            short = next((q for q in quotes if SHORTENED.search(q)), "")
+            faults.append(f"{row[0]} quotes `{(short or quotes[0])[:60]}`, " + (
+                f"a quote shortened with `…`, and {', '.join(files)} does not have its parts together: copy the whole code, without `…`"
+                if short else f"which is not in {', '.join(files)}: copy the code word for word from the file you name"))
         elif nothing(row[4]):
             if not re.search(r"\b(no|none|without|0(px)?)\b", flat(rest)):
                 faults.append(f"{row[0]} passes, but its line does not say {row[4]}: write what the code comes to")
@@ -575,10 +648,14 @@ def proof_faults(table: list, given: dict, top: Path, claimed=(), rows=None, unn
                 unnamed[row[0]] = fault
             else:
                 faults.append(fault)
-    if partly:
-        faults.append(f"`measured` alone proves a row only when the page gave its whole value, at every width the row names. "
-                      f"Measure what is missing, or add the code: `measured`, `<file>:<line>` — `<the code there>` = <the "
-                      f"value>. This is missing for {', '.join(partly)}")
+    add = "add the code: `measured`, `<file>:<line>` — `<the code there>` = <the value>"
+    if old := [v for v in partly if measured is not None and not by_place(measured, v)]:
+        faults.append(f"`measured`, but the page did not answer since the coder's last change, and an older answer does not "
+                      f"count. Measure again under the row's id, or {add}. This is missing for {', '.join(old)}")
+    if partly := [v for v in partly if v not in old]:
+        faults.append(f"`measured` alone proves a row only when it is one value (a number, a colour, a token of the stylesheets, a "
+                      f"keyword) and the page gave it at every width the row names. Measure what is missing, or {add}. This is "
+                      f"missing for {', '.join(partly)}")
     if unproved:
         faults.append(f"a pass without its proof, `<file>:<line>` — `<the code there>` = <the value>: {', '.join(unproved)}")
     return faults
