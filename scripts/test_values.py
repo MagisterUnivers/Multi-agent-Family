@@ -395,6 +395,49 @@ class ValuesTest(unittest.TestCase):
                          {"V5": ("fail", " — x;  — y"), "V6": ("pass", " — z")})
         self.assertEqual(values.results("- V5a — pass — x\n- V5b — not checked — y")["V5"][0], "not checked")
 
+    # nothing open, nothing shared (module 38)
+    def test_words_behind_a_valid_source_are_a_remark(self):
+        for value, source in (("24px", 'AC1: "The heading is 24px" (the row above gives the rest)'),
+                              ("24px", 'AC1: "The heading is 24px" (above; the rest is below)'),
+                              ("24px", 'AC1: "The heading is 24px" — as the home page has it'),
+                              ("var(--space-4)", '`a.css:3` "gap: var(--space-4)" (as the card)'), ("16px", "D1 (for both)")):
+            with self.subTest(source=source):
+                self.assertEqual(self.faults((value, source)), [])
+        for value, source, why in (("24px", 'AC1: "The title is 24px" (a remark)', "is not in brief.md"),
+                                   ("20px", 'AC1: "The heading is 24px" (20px here)', "says '20px'"),
+                                   ("16px", "D9 (for both)", "does not list"), ("16px", "as usual (D1)", "has no source"),
+                                   ("16px", "`gone.css:1` (as the card)", "does not exist")):
+            with self.subTest(source=source):
+                self.assertIn(why, " ".join(self.faults((value, source))))
+
+    def test_a_name_on_the_cited_lines_is_said(self):
+        (self.top / "t.css").write_text(".scroll { overflow: auto }\n.table,\n.list {\n  color: red;\n  padding: 12px;\n}\n.last {\n  margin: 0;\n}\n")
+        for line, value in (("`t.css:1` — `overflow: auto`", "`.scroll` as today"),
+                            ("`t.css:5` — `padding: 12px` = 12px", "12px, `.table`"),  # the selector it stands under
+                            ("`t.css` — `overflow: auto`, `:1`", "`.scroll`")):
+            with self.subTest(line=line):
+                self.assertEqual(self.proofs(f"- V1 — pass — {line}", value), "")
+        for line, value, gone in (("`t.css:8` — `margin: 0`", "`.table`", "table"), ("`t.css` — `overflow: auto`", "`.scroll`", "scroll"),
+                                  ("`t.css:5` — `padding: 12px`", "`.scroll`", "scroll"), ("`t.css:90` — `padding: 12px`", "`.table`", "table"),
+                                  ("`t.css:5` — `color: red`", "12px", "12px")):  # a number is said, never looked up
+            with self.subTest(line=line, value=value):
+                self.assertIn(f"does not say {gone}", self.proofs(f"- V1 — pass — {line}", value))
+
+    def test_a_row_that_names_its_places_needs_each(self):
+        row = ["V5", "refusal reason (card; order page; mechanic list)", "space above", "all", "8px", "D1"]
+        self.assertEqual(values.places(row), {"V5a": "card", "V5b": "order page", "V5c": "mechanic list"})
+        self.assertEqual(values.places(["V5", "button (primary, large)", "x", "all", "8px", "D1"]), {})
+        for body, measured, left in (("- V5 — pass — the card and the order page", {}, ["V5c (mechanic list)"]),
+                                     ("- V5 — pass — card, Order page, mechanic list", {}, []),
+                                     ("- V5a — pass — x\n- V5b — pass — y\n- V5c — pass — z", {}, []),
+                                     ("- V5 — pass — measured", {"V5a": {375: {"value": "8px"}}, "V5b": {375: {"error": "no visible"}}},
+                                      ["V5b (order page)", "V5c (mechanic list)"])):
+            with self.subTest(body=body):
+                self.assertEqual(values.places_left(row, body, measured), left)
+        rows = [row, ["V6", "refusal reason", "space below", "all", "none", "D1"]]
+        self.assertEqual(values.coverage_faults(rows), [])  # one element, with its places or without
+
+
 
 if __name__ == "__main__":
     unittest.main()
