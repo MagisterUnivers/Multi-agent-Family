@@ -2,7 +2,7 @@
 
 ## Requirements
 <!-- One line per requirement your brief names: the id, then pass | fail | not checked, then how you proved it from
-     the plan's Checks and the part's code. -->
+     the plan's Checks and the part's code. What only the page shows: `not checked — <what to do and see there>`. -->
 - R1 — pass — <how it was proved>
 
 ## Remarks

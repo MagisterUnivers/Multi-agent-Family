@@ -5,7 +5,9 @@
      names, hook and component signatures, shared helpers). One line per file: what it declares. Parts use the
      contracts as they are and never change them. "none" when the parts share nothing.
      A file one part builds, whose exports the others need now: `- stub: `<path>` — <what it exports>`. You write the
-     exports with an empty body; the one part that names the file builds the body. -->
+     exports with an empty body; the one part that names the file builds the body.
+     A contract the plan's Files do not have: say in its line why more than one part needs it. A file you made and do not
+     need: `- delete: `<path>``; the family takes it back. -->
 - `<path>` — <what it declares>
 
 ## Shared
