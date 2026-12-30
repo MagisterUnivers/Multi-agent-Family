@@ -36,6 +36,7 @@
      `everything else | spacing | all | none beyond the rows above | the plan` (the one row that needs no source).
      Source, the first that has the value: the brief (AC1: "<its words>", brief: "<its words>"), Figma (figma <node-id>:
      "<the Inspect text>"), the code today (`<path>:<line>`, a quote of it may follow), the human's decision (D1), a row with the same value (V1).
+     A value of several parts may take a source for each, with `;` between: together they have to give the whole value.
      With a design or a style table the code today proves only what stays as it is: the space next to a new element, or to a
      new neighbour, is not there yet. Without one a new element takes the values of the nearest component the project has, or
      its global style: `<path>:<line>` "<the code>" (as <that component>). A remark in brackets may follow any source.

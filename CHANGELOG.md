@@ -4,6 +4,15 @@
 
 ## Unreleased
 
+- **A right report is taken, a blind test says so** (module 40). The biggest trial so far lost 5 of 48 reports, three of them wholly to the family's own reading, and one whole round to a tester that could not measure the page.
+  - A child in auto mode can send the family's measuring script itself: a copy with doubled backslashes is understood. A tester that uses the page runs on Sonnet.
+  - What could not be measured is `not checked — not measured: <why>`, never a guessed `fail`. Mom names the rows for you to look at.
+  - The sources of a value prove it together, a part each. A place counts by the file of its page or of a component that page uses. `` `HallPlan.tsx` and `.module.css` `` names two files.
+  - A part's rejected report goes back to its own coder first, not straight to you.
+  - The testers got four habits: press twice what writes; look at the whole page after a refusal; look for the answer on a phone's screen; try every button without a connection when the task speaks of one. What a tester did not see goes on to the senior tester by name.
+  - Spacing that no row names is a remark, unless there is a design.
+  - `--dirty-ok` is gone. Your yes to start on top of uncommitted files is a decision in brief.md that names them.
+  - Data files that git ignores are compared before and after a check: you hear which ones the tester left changed.
 - **A value is compared, not its spelling** (module 39). A trial task lost 5 of 46 reports, four of them wholly or partly to the family's own reading of the Values table.
   - `everything else: none` needs no source, and spacing that comes with a component of your project is no fault. A made-up source for that row had turned a right style into a failure and stopped the run with a question about 8px.
   - A source in your project's own code is looked up by its numbers, colours and names, not by the planner's words. Several quotes may stand side by side.

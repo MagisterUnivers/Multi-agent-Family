@@ -344,6 +344,11 @@ class WriteGuardTest(SignedPluginCase):
         script, self.updated = self.updated["text"], None
         self.assertIsNone(self.browse("family:tester", "javascript_tool", text=script))
         self.assertIsNone(self.updated)
+        self.assertIsNone(self.browse("family:tester", "javascript_tool", text=script + "\n"))
+        self.assertIsNone(self.updated)
+        # a copy escaped once too often never runs as it came (module 40)
+        self.assertIsNone(self.browse("family:tester", "javascript_tool", text=json.dumps(script)[1:-1]))
+        self.assertEqual(self.updated["text"], script)
 
     # who the guard ignores
     SECRET = "q7Zp" + "4Lm9Xw2Rt6Vb8Nc3"  # made up

@@ -7,6 +7,8 @@ The tester writes `measure({"V1": [".hero h1", "font-size"]}, 375)`. The write g
 script below in its place, or lets that same script through when auto mode asks for it; a hook records what the page
 answered; the CLI compares the record with the Values table.
 The tester's words never become code: they reach the script as JSON.
+In auto mode the tester has to send the script itself, and a model that copies code doubles its backslashes: the script has
+none, and a copy with one level of escaping too much is still read (module 40).
 """
 import datetime
 import json
@@ -30,8 +32,8 @@ FORM = ('measure({"V1": [".hero h1", "font-size"], "V2": [".hero h1", "gap below
         "selector, the space between the two: " + ", ".join(BETWEEN) + ", an inset for one inside the other); "
         "the number is the width, left out for the window as it is")
 
-SCRIPT = r"""await (async (rows, width) => {
-  if (!/^(localhost|127\.0\.0\.1|\[::1\]|.+\.localhost)$/.test(location.hostname)) return "family: not a page of this machine";
+SCRIPT = """await (async (rows, width) => {
+  if (!/^(localhost|127[.]0[.]0[.]1|[[]::1]|.+[.]localhost)$/.test(location.hostname)) return "family: not a page of this machine";
   let doc = document, frame;
   if (width && width !== innerWidth) {
     frame = Object.assign(document.createElement("iframe"), {src: location.href});
@@ -90,8 +92,8 @@ SCRIPT = r"""await (async (rows, width) => {
 })(ROWS, WIDTH)"""
 
 
-def parse(text: str) -> tuple:
-    """(rows, width or 0) of a measure(…) call, or of the script it became; ValueError says what is wrong with it."""
+def read(text: str) -> tuple:
+    """(rows, width or 0) of a measure(…) call, or of the script it became, unchecked."""
     before, after = SCRIPT.rsplit("ROWS, WIDTH", 1)
     if text.startswith(before) and text.endswith(after):
         text = f"measure({text[len(before):-len(after)]})"
@@ -99,9 +101,27 @@ def parse(text: str) -> tuple:
     if not call:
         raise ValueError(f"the only JavaScript is {FORM}")
     try:
-        rows = json.loads(call.group(1))
+        return json.loads(call.group(1)), int(call.group(2) or 0)
     except ValueError:
         raise ValueError(f"the rows are not JSON: {FORM}")
+
+
+def parse(text: str) -> tuple:
+    """(rows, width or 0) of a measure(…) call, or of the script it became; ValueError says what is wrong with it. A text
+    with one level of escaping too much is read without it, the whole text or its backslashes alone. Such a copy never runs
+    as it came: script() writes the family's own text with these rows."""
+    text = text.strip()
+    try:
+        rows, width = read(text)
+    except ValueError as wrong:
+        for copy in (lambda: text.replace("\\\\", "\\"), lambda: json.loads(f'"{text}"', strict=False).strip()):
+            try:
+                rows, width = read(copy())
+                break
+            except ValueError:
+                continue
+        else:
+            raise wrong
     if not rows or len(rows) > MAX_ROWS:
         raise ValueError(f"1 to {MAX_ROWS} rows in one call")
     for name, row in rows.items():
@@ -114,14 +134,14 @@ def parse(text: str) -> tuple:
             raise ValueError(f"{name}: {', '.join(BETWEEN)} take two selectors, everything else one")
         if row[1] not in BETWEEN + ALONE and not CSS_NAME.fullmatch(row[1]):
             raise ValueError(f"{name}: '{row[1][:40]}' is no CSS property: {FORM}")
-    return rows, int(call.group(2) or 0)
+    return rows, width
 
 
 def script(text: str) -> str:
     """The script that a measure(…) call stands for; the script itself comes back as it is."""
     rows, width = parse(text)
     before, after = SCRIPT.rsplit("ROWS, WIDTH", 1)
-    return f"{before}{json.dumps(rows)}, {width}{after}"
+    return f"{before}{json.dumps(rows, ensure_ascii=False)}, {width}{after}"
 
 
 def answer(response) -> dict:

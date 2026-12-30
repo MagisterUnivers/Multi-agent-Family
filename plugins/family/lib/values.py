@@ -4,6 +4,7 @@
 
 A row is [id, element, property, at, value, source]. The functions return faults as text; the CLI rejects.
 """
+import posixpath
 import re
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -227,17 +228,51 @@ def widths(at: str) -> list:
 
 
 def source_fault(value: str, source: str, rows: dict, brief: str, decisions: set, top: Path) -> str:
-    """Why the cell does not prove the value; '' when it does. One of its sources is enough, but none may be false, and
-    none may give another number: that is a conflict, and the row has to say so."""
+    """Why the cell does not prove the value; '' when it does. One of its sources is enough, or all of them together
+    (module 40), but none may be false, and none may give another number: that is a conflict, and the row has to say so."""
     clauses = [without_remark(c.strip()) for c in CLAUSE.findall(source) if c.strip()] or [""]
     found = [clause_fault(value, clause, rows, brief, decisions, top) for clause in clauses]
     false = [fault for fault in found if re.search(r"which is not in |does not exist|does not list|is no row", fault)]
     for clause, fault in zip(clauses, found):
         if "" in found and "but its quote" in fault and NUMBER.search(QUOTED.match(clause).group(3)):
             false.append(f"{fault}: when two sources differ, the first wins and the other follows `; conflict: `")
-    if false or "" in found:
-        return false[0] if false else ""
+    if false:
+        return false[0]
+    if "" in found or len(clauses) > 1 and together(value, clauses, rows, top):
+        return ""
     return next((fault for fault in found if not fault.startswith("has no source")), found[0])
+
+
+def together(value: str, clauses: list, rows: dict, top: Path) -> bool:
+    """Whether the sources of a row give its value between them, each one a part of it: `22px`, `600`, `tabular-nums` from
+    three lines of the project's code (module 40)."""
+    amounts, names = asked(value, rows)
+    left = {*amounts, *names}
+    for clause in clauses:
+        quoted, file = QUOTED.match(clause), FILE.match(clause) or FILE_QUOTED.match(clause)
+        if quoted:
+            text = quoted.group(3)
+        elif file:
+            text = next((q for q in file.groups()[1:] if q), "") or (top / file.group(1)).read_text(errors="replace")
+        elif clause in rows:
+            there = asked(rows[clause][4], rows)
+            text = " ".join([*there[0].values(), *there[1]])
+        else:
+            return False
+        numbers = {six(n) if n.startswith("#") else n for n in NUMBER.findall(flat(text))}
+        gives = {key for key in amounts if key in numbers} | {name for name in names if has_name(name, text)}
+        if not gives:
+            return False
+        left -= gives
+    return bool(amounts or names) and not left
+
+
+def grounded(v: str, rows: dict, seen=()) -> bool:
+    """Whether a row has a source that is no row, itself or at the end of the rows it cites."""
+    if v not in rows or v in seen:
+        return False
+    cited = [without_remark(c.strip()) for c in CLAUSE.findall(CONFLICT.split(rows[v][5])[0]) if c.strip()]
+    return any(grounded(c, rows, (*seen, v)) if re.fullmatch(r"V\d+", c) else True for c in cited)
 
 
 def a_source(text: str) -> bool:
@@ -302,8 +337,8 @@ def clause_fault(value: str, source: str, rows: dict, brief: str, decisions: set
         return "" if source in decisions else f"cites {source}, which brief.md's Decisions does not list"
     if re.fullmatch(r"V\d+", source):
         other = rows.get(source)
-        if other is None or re.fullmatch(r"V\d+", other[5]):
-            return f"cites {source}, which is no row with a source of its own"
+        if other is None or not grounded(source, rows):
+            return f"cites {source}, which is no row with a source of its own, nor one that leads to such a row"
         return "" if same(value, other[4]) or within(value, other[4]) else f"cites {source}, whose value is '{other[4]}', not '{value}'"
     return (f"has no source the family can check ({SOURCES}). A value no source has is the human's: "
             f"report needs-human and ask, with your proposal")
@@ -325,6 +360,8 @@ def source_faults(table: list, brief: str, decisions: set, top: Path) -> list:
         for n, part in enumerate(CONFLICT.split(source)):
             # a conflict quotes another value: only the quote itself is checked there
             fault = source_fault("none" if n else value, part.strip(), rows, brief, decisions, top)
+            if fault.startswith("has no source") and not n and nothing(value) and len(WORD.findall(part)) > 1:
+                continue  # nothing is there, and the planner says why in words (module 40)
             if fault:
                 faults.append(f"{v} {fault}")
     return faults
@@ -343,6 +380,25 @@ def properties_of(name: str) -> list:
 
 def parts(name: str) -> set:
     return set(re.split(r",\s*(?:and\s+)?|\s+and\s+", name))
+
+
+JOINED = re.compile(r"^(\s*[-*]\s*)((?:[*`]*V\d+[a-z]?[*`]*\s*(?:,|and|&|\+)\s*)+[*`]*V\d+[a-z]?[*`]*)\s*[—–:-]+\s*(.*)$", re.I)
+ONE_OF_THEM = r"\b{}\b\W{{0,4}}(pass|fail|not checked)\b(.*?)(?=\bV\d+[a-z]?\W{{0,4}}(?:pass|fail|not checked)\b|$)"
+
+
+def result_lines(body: str) -> list:
+    """[(id, result, the rest of the line)] of the test report's Values. A line for several rows is one for each: `- V19, V21
+    — pass — …`, or with each result in it: `- V19, V21 — as before: V19 pass (…); V21 pass (…)` (module 40)."""
+    lines = []
+    for line in body.splitlines():
+        joined = JOINED.match(line)
+        ids = re.findall(r"V\d+[a-z]?", joined.group(2), re.I) if joined else []
+        if ids and not re.match(r"[*_`]*(pass|fail|not checked)\b", joined.group(3), re.I):
+            own = {v: re.search(ONE_OF_THEM.format(v), joined.group(3), re.I) for v in ids}
+            lines += [f"- {v} — {said.group(1)}{said.group(2)}" for v, said in own.items() if said]
+        else:
+            lines += [f"- {v} — {joined.group(3)}" for v in ids] or [line]
+    return RESULT.findall("\n".join(lines))
 
 
 PLACES = re.compile(r"\s*\(([^()]*;[^()]*)\)\s*$")
@@ -365,19 +421,60 @@ def single_words(text: str) -> set:
     return {part for word in WORD.findall(flat(text)) for part in (word, *word.split("-"))}
 
 
-def places_left(row: list, body: str, measured: dict) -> list:
+# words of a component's kind, which many files have: `PinForm` is a place by `Pin`
+NO_PLACE_OF_A_FILE = NO_PLACE | {"form", "field", "card", "button", "dialog", "label", "title", "name", "component", "module", "index",
+                                 "src", "app", "lib", "ui", "styles", "global", "globals", "common", "shared"}
+CODE_FILES = (".tsx", ".jsx", ".ts", ".js", ".vue", ".svelte", ".astro")
+MODULE = re.compile(r"""(?:from|import|require\(|import\()\s*["']([^"']+)["']""")
+
+
+def path_words(name: str) -> set:
+    """The words of a file's path or of code, `src/app/shows/[id]/SeatPicker.tsx`: seat, picker, show, shows, …"""
+    words = {w.casefold() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", name)}
+    return words | {w[:-1] for w in words if w.endswith("s")}
+
+
+def users(cited: set, top: Path, known: list) -> set:
+    """The files cited and every file of the project that uses one of them, itself or through another (module 40)."""
+    if not known:
+        known.extend(project_files(top))
+    code = [f for f in known if f.endswith(CODE_FILES) and (top / f).is_file()]
+    uses = {}
+    for name in code:
+        for at in MODULE.findall((top / name).read_text(errors="replace")):
+            whole = posixpath.normpath(posixpath.join(posixpath.dirname(name), at)) if at.startswith(".") else re.sub(r"^[@~]?/", "", at)
+            uses.setdefault(name, []).append((at.startswith("."), whole))
+    found, new = set(cited), set(cited)
+    while new:
+        stems = {s for f in new for s in (f, f.rsplit(".", 1)[0], re.sub(r"/index\.\w+$", "", f))}
+        new = {name for name, all_ in uses.items() if name not in found and any(
+            whole in stems or not near and "/" in whole and any(s.endswith("/" + whole) for s in stems) for near, whole in all_)}
+        found |= new
+    return found
+
+
+def places_left(row: list, body: str, measured: dict, top=None, known=None) -> list:
     """The places of a row that nothing speaks for: no line and no measurement `V19b`, and in the row's own lines neither
-    `V19b`, nor its name, nor a word that only this place has (module 39)."""
-    lines = [(v.upper(), rest) for v, _, rest in RESULT.findall(body)]
+    `V19b`, nor its name, nor a word that only this place has (module 39). With `top` (module 40) a cited file speaks too: its path
+    has that word, or the path of a file that uses it; or a file that uses it names the place in its code (`ticket type`), which
+    says nothing of a page: the checkout's code speaks of the order as well."""
+    lines = [(v.upper(), rest) for v, _, rest in result_lines(body)]
     own = " ".join(rest for v, rest in lines if row_of(v) == row[0].upper())
     seen = {v for v, _ in lines} | {name.upper() for name in (*by_place(measured, row[0]), *re.findall(r"\bV\d+[a-z]\b", own, re.I))}
-    said, words = flat(own), single_words(re.sub(r"`[^`]*`", " ", own))  # a file's name is no place
-    names, left = places(row), []
+    said, words = flat(own), single_words(re.sub(r"`[^`]*`", " ", own))  # a file's name counts below, by its path
+    names, left, known = places(row), [], known if known is not None else []
     for name, place in names.items():
-        others = single_words(" ".join([PLACES.sub("", row[1]), *(p for n, p in names.items() if n != name)]))
-        if name.upper() not in seen and flat(place) not in said and not (single_words(place) - others - NO_PLACE) & words:
-            left.append(f"{name} ({place})")
-    return left
+        others = single_words(" ".join(p for n, p in names.items() if n != name))
+        own_words = single_words(place) - others - NO_PLACE
+        if name.upper() not in seen and flat(place) not in said and not (own_words - single_words(PLACES.sub("", row[1]))) & words:
+            left.append((name, place, own_words - NO_PLACE_OF_A_FILE))
+    if left and top and (cited := set(marks(own, top, known)[0])):
+        used = users(cited, top, known)
+        paths = {word for f in used for word in path_words(f)}
+        code_ = [path_words(re.sub(r"[./]", " ", (top / f).read_text(errors="replace"))) for f in used if f.endswith(CODE_FILES)]
+        left = [(name, place, own_words) for name, place, own_words in left if not own_words & paths and (
+            "page" in single_words(place) or not any(single_words(place) <= said_there for said_there in code_))]
+    return [f"{name} ({place})" for name, place, _ in left]
 
 
 def coverage_faults(table: list) -> list:
@@ -521,7 +618,7 @@ def results(body: str) -> dict:
     """{V1: (result, the rest of the line)} of the test report's Values; the first line of an id wins. The lines of a
     row's places (`V5a`, `V5b`) are one: it fails when one does, and passes when all do (module 37)."""
     lines = {}
-    for v, result, rest in RESULT.findall(body):
+    for v, result, rest in result_lines(body):
         lines.setdefault(v.upper(), (result.lower(), rest))
     found = {}
     for v, (result, rest) in lines.items():

@@ -66,7 +66,9 @@ class TraceTest(SignedPluginCase):
             self.family("debug", "on")
         task = self.family("new", "Add a button").strip()
         self.family("route", task, "coder")
-        self.family("brief", task, "coder", self.token, "--dirty-ok")
+        brief = self.root / ".family/tasks" / task / "brief.md"  # a test may have left a file git does not know
+        brief.write_text(brief.read_text().replace("## Decisions\n", "## Decisions\n\n- D1: start on top of `.env`\n", 1))
+        self.family("brief", task, "coder", self.token)
         return task
 
     def transcript(self, name, lines):

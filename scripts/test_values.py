@@ -462,10 +462,63 @@ class ValuesTest(unittest.TestCase):
         self.assertIn("V2 cites V1, whose value is", " ".join(self.faults(two, ("`--space-6`", "V1"))))
         self.assertIn("V2 cites V1, whose value is", " ".join(self.faults(two, ("none", "V1"))))
 
+    def test_the_sources_of_a_row_prove_it_together(self):
+        # lab-13: `22px`, `600`, `tabular-nums` with a source for each was refused twice (module 40)
+        (self.top / "p.css").write_text(".sum { font-size: 22px }\n")
+        (self.top / "q.css").write_text(".name { font-weight: 600 }\n.facts { font-variant-numeric: tabular-nums }\n")
+        value = "`22px`, `600`, `tabular-nums`"
+        size, weight, digits = '`p.css:1` "font-size: 22px"', '`q.css:1` "font-weight: 600"', '`q.css:2` "font-variant-numeric: tabular-nums"'
+        for source, fault in ((f"{size}; {weight}; {digits}", ""), (f"{size}; {weight}", "does not contain"),
+                              (f'{size}; {weight}; `q.css:2` "font-variant-numeric: normal"', "which is not in q.css"),
+                              (f"{size}; {weight}; {digits}; the plan", "does not contain")):
+            with self.subTest(source=source):
+                faults = self.faults((value, source))
+                self.assertEqual(faults, []) if not fault else self.assertIn(fault, " ".join(faults))
+        rows = ((value, f"V2; {weight}; {digits}"), ("`22px`", size))
+        self.assertEqual(self.faults(*rows), [])
+
+    def test_a_row_may_cite_a_row_that_cites_a_row(self):
+        end = ("24px", 'brief: "The heading is 24px"')
+        self.assertEqual(self.faults(("24px", "V2"), ("24px", "V3"), end), [])
+        for loop in ((("24px", "V2"), ("24px", "V1")), (("24px", "V1"),), (("24px", "V2"), ("24px", "V3"))):
+            with self.subTest(loop=loop):
+                self.assertIn("which is no row with a source of its own", " ".join(self.faults(*loop)))
+
+    def test_one_line_for_several_rows_counts_for_each(self):
+        found = values.results("- V1, V2 and `V3` — pass — `a.css:1` — `x: 1px`\n- V4 — fail — 2px\n"
+                               "- V5, V6, V7 — as in the last check: V5 pass (`a.css:2`); V6 fail (3px); V7 stays\n- V8, V9 are fine\n")
+        self.assertEqual({v: result for v, (result, _) in found.items()},
+                         {"V1": "pass", "V2": "pass", "V3": "pass", "V4": "fail", "V5": "pass", "V6": "fail"})
+        self.assertIn("a.css:2", found["V5"][1])
+        self.assertNotIn("3px", found["V5"][1])
+
+    def test_a_place_is_named_by_its_file_or_by_the_component_it_uses(self):
+        for name, text in (("src/app/orders/page.tsx", "import styles from './order.module.css'\nimport { Dialog } from '@/ui/Dialog'"),
+                           ("src/app/orders/order.module.css", ".a { margin: 0 }"),
+                           ("src/booking/CheckoutForm.tsx", "import { Field } from '../ui/Field'\nplaces an order, a ticket and its type"),
+                           ("src/booking/Checkout.module.css", ".a { margin: 0 }"),
+                           ("src/ui/Field.tsx", 'import styles from "./Field.module.css"'), ("src/ui/Field.module.css", ".f { margin: 0 }"),
+                           ("src/ui/Dialog.tsx", "export const Dialog = 1")):
+            (self.top / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.top / name).write_text(text)
+        row = ["V1", "refusal (checkout; order page; ticket type)", "space above", "all", "none", "D1"]
+        left = lambda proof: values.places_left(row, f"- V1 — pass — {proof}", {}, self.top, [])  # noqa: E731
+        order, kind = "V1b (order page)", "V1c (ticket type)"
+        for proof, gone in (("`src/ui/Field.module.css:1` — `margin: 0`", [order]),  # the checkout uses it, and names the ticket's type
+                            ("`src/ui/Field.module.css:1`, `src/app/orders/order.module.css:1` — `margin: 0`", []),
+                            ("`src/app/orders/order.module.css:1` — `margin: 0`", ["V1a (checkout)", kind]),
+                            ("`src/ui/Dialog.tsx:1` — `1`", ["V1a (checkout)", kind]),
+                            ("measured", ["V1a (checkout)", order, kind])):
+            with self.subTest(proof=proof):
+                self.assertEqual(left(proof), gone)
+
     def test_everything_else_needs_no_source_and_no_page(self):
         rest = ["V9", "everything else", "spacing", "all", "none beyond the rows above", "the plan"]
         self.assertEqual(values.source_faults([rest], BRIEF, set(), self.top), [])
-        self.assertIn("has no source", values.source_faults([["V9", "link", *rest[2:]]], BRIEF, set(), self.top)[0])
+        # nothing at one element needs a word why (module 40), a value of its own a source
+        self.assertEqual(values.source_faults([["V9", "link", *rest[2:]]], BRIEF, set(), self.top), [])
+        for value, source in (("none", "—"), ("none", "none"), ("8px", "the plan")):
+            self.assertIn("has no source", values.source_faults([["V9", "link", "spacing", "all", value, source]], BRIEF, set(), self.top)[0])
         given = values.results("- V9 — pass — measured")
         for got, confirmed in (("8px", set()), ("0px", {"V9"})):
             measured = {"V9": {1440: {"of": ["a", "padding-top"], "value": got}}}
