@@ -13,7 +13,8 @@
 
 ## Values
 <!-- Only when the brief names a Values table: every row but the `unchanged` ones. `measured` when the page gave the
-     row's whole value at every width it names, otherwise the code that says so, copied word for word from that file. A row with
+     row's whole value at every width it names, otherwise the code that says so, copied word for word from that file. The page
+     answered nothing at all, and the row failed there before: `not checked — not measured: <why>`. A row with
      several places measured as `V5a`, `V5b` is one line, `V5`, or one for each. Leave the section out without a table. -->
 - V1 — pass — measured
 - V2 — pass — `<path>:<line>` — `<the code there>` = <the value>
