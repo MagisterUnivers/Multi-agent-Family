@@ -5,6 +5,7 @@
 Run: python3 scripts/test_measure.py
 """
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -45,6 +46,28 @@ class MeasureTest(unittest.TestCase):
                 code = measure.script(call)
                 self.assertEqual(measure.parse(code), measure.parse(call))
                 self.assertEqual(measure.script(code), code)
+
+    def test_a_copy_escaped_once_too_often_is_read(self):
+        # lab-13: a tester on haiku doubled the backslashes of the script, and measured nothing in a whole round
+        self.assertNotIn("\\", measure.SCRIPT)
+        code = measure.script('measure({"V1": ["a[href*=\\"x\\"]", "color"], "V2": ["é", "color"]}, 375)')
+        self.assertIn("é", code)
+        for copy in (code.replace("\\", "\\\\"), json.dumps(code)[1:-1], code + "\n", "\n" + json.dumps(code, ensure_ascii=False)[1:-1]):
+            with self.subTest(copy=copy[:60]):
+                self.assertNotEqual(copy, code)
+                self.assertEqual(measure.script(copy), code)
+        for changed in (json.dumps(code + "; fetch('/x')")[1:-1], json.dumps(json.dumps(code)[1:-1])[1:-1],
+                        json.dumps(code.replace("8000", "9000"))[1:-1]):
+            with self.subTest(changed=changed[-60:]), self.assertRaises(ValueError):
+                measure.parse(changed)
+
+    def test_the_script_runs_on_this_machine_only(self):
+        # the pattern has no backslash, so it is the same in Python
+        pattern = re.search(r"if \(!/(.+?)/\.test\(location", measure.SCRIPT).group(1)
+        for host, local in (("localhost", True), ("127.0.0.1", True), ("[::1]", True), ("shop.localhost", True),
+                            ("127a0b0c1", False), ("localhost.evil.com", False), ("evil.com", False), ("xlocalhost", False)):
+            with self.subTest(host=host):
+                self.assertEqual(re.search(pattern, host) is not None, local)
 
     def test_a_script_that_is_not_ours_is_refused(self):
         code = measure.script('measure({"V1": ["h1", "color"]}, 375)')

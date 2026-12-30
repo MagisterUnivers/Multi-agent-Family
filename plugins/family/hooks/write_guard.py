@@ -153,8 +153,9 @@ def decide(event: dict):
                          note=f"{agent} used {tool}: {why}")
         if tool == roles.BROWSER_PREFIX + measure.TOOL:
             code = measure.script(str(tool_input.get("text")))
-            # auto mode reviews a call before this hook: one changed here is refused, and it asks for the script itself
-            return None if code == tool_input.get("text") else {**tool_input, "text": code}
+            # auto mode reviews a call before this hook: one changed here is refused, and it asks for the script itself.
+            # A line break around the script changes nothing in it; any other difference is put right here (module 40)
+            return None if code == str(tool_input.get("text")).strip() else {**tool_input, "text": code}
         return
     if event.get("tool_name") == "Bash":
         stack = roles.family_root(cwd) / roles.FAMILY / "stack.md"  # a worktree's commands are its project's
