@@ -1117,13 +1117,47 @@ class FamilyCliTest(SignedPluginCase):
         out = self.family("report", task, "coder", self.token, ok=False)
         self.assertIn(words, out)
 
+    def load_family(self):
+        """The CLI as a module, for a rule that needs no run."""
+        spec = importlib.util.spec_from_loader("family_cli", importlib.machinery.SourceFileLoader("family_cli", str(self.plugin / "bin/family")))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def decide(self, task, line):
+        """Mom writes a decision of the human into brief.md."""
+        brief = self.root / ".family/tasks" / task / "brief.md"
+        brief.write_text(brief.read_text().replace("## Decisions\n", f"## Decisions\n\n{line}\n", 1))
+
+    def start_on_top(self, task):
+        """The coder's brief after the human's yes to the uncommitted files, in the line the refusal prints."""
+        self.decide(task, self.family("brief", task, "coder", self.token, ok=False).split("run this again: ")[1].splitlines()[0])
+        return self.family("brief", task, "coder", self.token)
+
+    def test_only_a_yes_that_names_the_files_starts_on_top_of_them(self):
+        # lab-13: auto mode refused `--dirty-ok` after the human's yes, and nobody could read that yes later (module 40)
+        (self.root / "docs").mkdir()
+        for name in ("notes.txt", "docs/tickets.md", "docs/more.md"):
+            (self.root / name).write_text("work in progress")
+        task = self.task("coder")
+        for line, left in (("- D1: start on top of `notes.txt`", "(docs/more.md, docs/tickets.md)"),
+                           ("- D2: `docs/more.md` and `docs/tickets.md` are the shop's rules", "(docs/more.md, docs/tickets.md)"),
+                           ("- D3: do not start on top of `docs/`", "(docs/more.md, docs/tickets.md)"),
+                           ("- D4 (replaced by D5): start on top of `docs/`", "(docs/more.md, docs/tickets.md)"),
+                           ("- D5: start on top of `docs/tickets.md`", "(docs/more.md)")):
+            self.decide(task, line)
+            self.assertIn(f"uncommitted changes {left}", self.family("brief", task, "coder", self.token, ok=False))
+        self.decide(task, "- D6: start on top of `docs/`")
+        self.assertIn("# Family brief: coder", self.family("brief", task, "coder", self.token))
+        self.assertEqual(self.status(task)["baseline"], ["docs/more.md", "docs/tickets.md", "notes.txt"])
+
     def test_coder_brief_stops_on_uncommitted_changes(self):
         (self.root / "notes.txt").write_text("work in progress")
         task = self.task("coder")
         out = self.family("brief", task, "coder", self.token, ok=False)
         self.assertIn("uncommitted changes (notes.txt)", out)
-        self.assertIn("--dirty-ok", out)
-        self.assertIn("# Family brief: coder", self.family("brief", task, "coder", self.token, "--dirty-ok"))
+        self.assertIn("run this again: - D1: start on top of `notes.txt`", out)
+        self.assertIn("# Family brief: coder", self.start_on_top(task))
         self.assertEqual(self.status(task)["baseline"], ["notes.txt"])
         self.child(task, "coder")
         self.assertIn("accepted: coder done", self.family("report", task, "coder", self.token))
@@ -1772,7 +1806,7 @@ class FamilyCliTest(SignedPluginCase):
 
     def split(self, dirty=False):
         task, folder = self.split_task(dirty)
-        self.family("brief", task, "coder", self.token, *(["--dirty-ok"] if dirty else []))
+        self.start_on_top(task) if dirty else self.family("brief", task, "coder", self.token)
         self.senior(task, folder)
         return task, folder
 
@@ -1899,14 +1933,49 @@ class FamilyCliTest(SignedPluginCase):
 
     def test_a_part_that_leaves_its_files_stops_the_run_before_the_merge(self):
         task, folder = self.split()
-        self.family("brief", task, "coder", self.token, "--part", "1")
+        first = self.family("brief", task, "coder", self.token, "--part", "1")
         self.part(task, folder, 1, ["a.ts", "c.ts"], self.worktree(task, 1))
-        out = self.family("report", task, "coder", self.token, "--part", "1", ok=False)
+        report = lambda: self.family("report", task, "coder", self.token, "--part", "1", ok=False)  # noqa: E731
+        out = report()
         self.assertIn("part 1 changed src/c.ts, outside its part", out)
+        # back to its own coder, then a new one, then the human (module 40); the other part is as it was
+        self.assertEqual(self.status(task)["state"], "running")
+        self.assertIn("The report of part 1 was rejected once: send that same coder what family brief", out)
+        self.assertIn("coder in 2 parts, part 1 on sonnet, part 2 on haiku, in parallel", out)
+        again = self.family("brief", task, "coder", self.token, "--part", "1", "--again")
+        self.assertIn("part 1 changed src/c.ts, outside its part", again)
+        self.assertLess(len(again), len(first) / 3)
+        self.assertIn("nothing to send again", self.family("brief", task, "coder", self.token, "--part", "2", "--again", ok=False))
+        self.assertIn("part 1 on opus", report())
+        fresh = self.family("brief", task, "coder", self.token, "--part", "1")
+        self.assertIn("You build **Part 1**", fresh)
+        self.assertIn("## Your last report was rejected", fresh)
+        self.assertIn("The report of part 1's coder was rejected 3 times in a row", report())
         self.assertEqual(self.status(task)["state"], "waiting-human")
         self.assertFalse((self.root / "src" / "a.ts").exists())
-        self.family("resume", task)
-        self.assertIn("coder in 2 parts on sonnet", self.family("resume", task))  # the retried part moves up
+
+    def test_a_part_corrects_its_report_and_the_parts_merge(self):
+        # lab-13: "`HallPlan.tsx` and `.module.css` (new)" named both, and the human was asked about it
+        task, folder = self.split()
+        for n in (1, 2):
+            self.family("brief", task, "coder", self.token, "--part", str(n))
+        self.part(task, folder, 1, ["a.ts", "b.ts"], self.worktree(task, 1))
+        named = (folder / "changes-1.md").read_text()
+        (folder / "changes-1.md").write_text(named.replace("`src/b.ts`", "the other one"))
+        self.assertIn("changes-1.md does not name src/b.ts", self.family("report", task, "coder", self.token, "--part", "1", ok=False))
+        self.part(task, folder, 2, ["c.ts", "d.ts", "e.ts"], self.worktree(task, 2))
+        self.assertIn("accepted: coder part 2 done", self.family("report", task, "coder", self.token, "--part", "2"))
+        (folder / "changes-1.md").write_text(named)
+        self.assertIn("merged: 2 parts", self.family("report", task, "coder", self.token, "--part", "1"))
+
+    def test_an_ending_after_a_path_names_the_file_beside_it(self):
+        self.split_task()
+        family = self.load_family()
+        text = "- `src/ui/HallPlan.tsx` and `.module.css` (new); `src/ui/Seat.tsx`, `.module.css` and `.test.tsx`; `src/a.ts` uses `.b`"
+        for name, there in (("HallPlan.module.css", True), ("Seat.module.css", True), ("Seat.test.tsx", True),
+                            ("HallPlan.test.tsx", False), ("Plan.module.css", False)):
+            with self.subTest(name=name):
+                self.assertIs(family.mentions(text, f"src/ui/{name}"), there)
 
     def test_a_part_worktree_moved_off_its_base_is_refused(self):
         task, folder = self.split()
@@ -2223,7 +2292,7 @@ class FamilyCliTest(SignedPluginCase):
         task, folder, _ = self.token_free_task(dirty=":root { --brand: green; }\n")
         self.judge(task, "critic", "- none")
         self.family("resume", task)
-        self.family("brief", task, "coder", self.token, "--dirty-ok")
+        self.start_on_top(task)
         self.child(task, "coder")
         (folder / "changes.md").write_text(CHANGES)
         css = self.root / "src/tokens.css"
@@ -2233,10 +2302,7 @@ class FamilyCliTest(SignedPluginCase):
         self.assertIn("accepted: coder done", self.family("report", task, "coder", self.token))
 
     def test_css_tokens_sees_every_way_to_change_a_token(self):
-        path = str(self.plugin / "bin" / "family")
-        spec = importlib.util.spec_from_loader("family_cli", importlib.machinery.SourceFileLoader("family_cli", path))
-        cli = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cli)
+        cli = self.load_family()
         base = ('@import "a.css";\n:root { --a: 1px; --icon: url(data:x;y,z); --s: "a;b"; }\n.dark { --a: 2px }\n'
                 "$gap: #{$x}px;\n.a { color: red; }\n")
         same = (base + ".b--on:hover { color: var(--a); }", base.replace("red", "blue"), base.replace("1px", "1px /* why */"),
@@ -2688,7 +2754,7 @@ class FamilyCliTest(SignedPluginCase):
         secret = "q7Zp" + "4Lm9Xw2Rt6Vb8Nc3"  # made up
         (self.root / ".env").write_text(f"STRIPE_KEY={secret}\n")
         task = self.task("fix")
-        self.family("brief", task, "coder", self.token, "--dirty-ok")
+        self.start_on_top(task)
         self.child(task, "coder")
         report = self.root / ".family/tasks" / task / "coder/report.md"
         report.write_text(report.read_text() + f"the key is {secret}\n")
@@ -2702,7 +2768,7 @@ class FamilyCliTest(SignedPluginCase):
     def test_no_report_deletes_an_env_file(self):
         (self.root / ".env").write_text("A=1\n")
         task = self.task("fix")
-        self.family("brief", task, "coder", self.token, "--dirty-ok")
+        self.start_on_top(task)
         self.child(task, "coder")
         changes = self.root / ".family/tasks" / task / "changes.md"
         changes.write_text(changes.read_text() + "\n- delete: `.env`\n")
@@ -2948,7 +3014,7 @@ class FamilyCliTest(SignedPluginCase):
 
     def test_zones_start_only_when_they_apply(self):
         for kw, there, gone in (({"page": "none", "guide": False}, "next: tester on haiku", "junior"),
-                                ({"files": ("a.css", "b.css"), "guide": False}, "next: tester on haiku", "junior"),
+                                ({"files": ("a.css", "b.css"), "guide": False}, "next: tester on sonnet", "junior"),  # it uses the page
                                 ({"page": "https://staging.example.com/", "guide": False}, "next: tester on haiku", "junior"),
                                 ({"page": "none"}, "style on haiku", "ux on")):
             with self.subTest(kw=kw):
@@ -3130,7 +3196,7 @@ class FamilyCliTest(SignedPluginCase):
 
     def test_the_page_decides_a_value(self):
         self.current, folder, out = self.zoned(files=("a.css",), guide=False)
-        self.assertIn("next: tester on haiku", out)
+        self.assertIn("next: tester on sonnet", out)  # whoever uses the page (module 40)
         self.assertIn("The page is http://localhost:3000/;", self.family("brief", self.current, "tester", self.token))
         code = "- V1 — pass — `src/a.css:1` — `margin-bottom: 24px` = 24px"
         self.assertIn("no value was measured on it", self.one_tester(code))
@@ -3168,7 +3234,7 @@ class FamilyCliTest(SignedPluginCase):
         self.assertNotIn("## Read first", again)
         (folder / "changes.md").write_text(CHANGES.replace("## Deviations\n- none\n\n", ""))
         self.assertIn("next: coder again on opus", self.family("report", task, "coder", self.token, ok=False))  # a second time: a fresh one
-        self.assertIn("leave it out here", self.family("brief", task, "coder", self.token, "--part", "1", "--again", ok=False))
+        self.assertIn("no part of the coder to brief now", self.family("brief", task, "coder", self.token, "--part", "1", "--again", ok=False))
 
     def test_rejections_that_alternate_still_open_the_waiver(self):
         self.permit(scope="owner")
@@ -3539,6 +3605,19 @@ class FamilyCliTest(SignedPluginCase):
         self.assertIn("next: reviewer", self.family("report", task, "tester", self.token))
         self.assertIn("They are no findings", self.family("brief", task, "reviewer", self.token))
 
+    def test_an_old_failure_the_human_decided_about_is_not_told_again(self):
+        for decision, told in (("- D1: the red `src/phone.test.ts` stays as it is", False), ("- D1: the phone stays", True)):
+            task = self.task("coder", "tester")
+            self.decide(task, decision)
+            self.family("brief", task, "coder", self.token)
+            self.child(task, "coder")
+            (self.root / ".family/tasks" / task / "changes.md").write_text(
+                CHANGES + "\n## Old failures\n- `pnpm test` — `src/phone.test.ts` — wants brackets\n")
+            with self.subTest(decision=decision):
+                self.assertEqual("this failed before the task" in self.family("report", task, "coder", self.token), told)
+                self.assertIn("## Failed before the task", self.family("brief", task, "tester", self.token))  # the tester still hears it
+            self.commit()
+
     def test_the_senior_coder_finds_what_failed_before_a_big_plan(self):
         task, folder = self.split_task()
         self.assertIn("list it in `split.md` under `## Old failures`", self.family("brief", task, "coder", self.token))
@@ -3617,6 +3696,19 @@ class FamilyCliTest(SignedPluginCase):
         self.child(task, "tester")
         self.assertIn("does not fail Part 1, which a junior tester failed", self.family("report", task, "tester", self.token, ok=False))
         self.child(task, "tester", status="fail")
+        # by the junior's own file, or by the part's name (module 40)
+        (folder / "test-report.md").write_text(test_report("fail", failures="- V1: `src/other.ts:1` is wrong"))
+        self.assertIn("does not fail Part 1", self.family("report", task, "tester", self.token, ok=False))
+        family = self.load_family()
+        junior = folder / "test-report-1.md"
+        body = junior.read_text()
+        for failures, named, same in (("- `src/a.ts:3` lies\n- `src/b.ts` too", "`src/a.ts:1`, src/b.ts", True),
+                                      ("- `src/a.ts:3` lies\n- `src/b.ts` too", "`src/a.ts:1`", False),
+                                      ("- the page is slow", "the page is slow", False), ("- none", "`src/a.ts`", False)):
+            with self.subTest(failures=failures, named=named):
+                junior.write_text(re.sub(r"## Failures\n.*?(?=\n## )", f"## Failures\n{failures}\n", body, flags=re.S))
+                self.assertIs(family.same_faults(folder, "1", named), same)
+        junior.write_text(body)
         (folder / "test-report.md").write_text(test_report("fail", failures="- Part 1: `src/a.ts:1` the doc beside it lies"))
         self.assertIn("accepted: tester fail", self.family("report", task, "tester", self.token))
 
@@ -3876,7 +3968,7 @@ class FamilyCliTest(SignedPluginCase):
         (self.root / ".env.local").write_text(f"SMS_API_KEY={self.LAB_KEY}\n")
         (self.root / "service.md").write_text(f"curl -H 'key: {self.LAB_KEY}'\n")  # untracked
         (self.root / "setup.md").write_text(f"How to set up: {self.LAB_KEY}\n")  # tracked, changed
-        self.family("brief", task, "coder", self.token, "--dirty-ok")
+        self.start_on_top(task)
         self.senior(task, folder)
         brief = self.family("brief", task, "coder", self.token, "--part", "1")
         wt = self.worktree(task, 1)
@@ -3999,6 +4091,57 @@ class FamilyCliTest(SignedPluginCase):
         self.page_says(V1="24px", width=375)
         self.assertIn("accepted: tester done", self.one_tester("- V1 — pass — measured"))
         self.assertEqual(self.status(self.current)["failed_before"], {})
+
+    def test_data_that_git_ignores_is_the_projects_data(self):
+        (self.root / ".gitignore").write_text("data/holds.json\n.env.local\nbuild/\n")
+        for name in ("data/orders.json", "data/holds.json", "build/x.json"):
+            (self.root / name).parent.mkdir(exist_ok=True)
+            (self.root / name).write_text("[]")
+        self.current, folder, _ = self.zoned(files=("a.css",), guide=False)
+        (self.root / ".env.local").write_text("A=1\n")
+        self.assertIn("Git ignores `data/holds.json`, so", self.family("brief", self.current, "tester", self.token))
+        (self.root / "data/holds.json").write_text('[{"seat": "A3"}]')
+        for width in (375, 1440):
+            self.page_says(V1="24px", width=width)
+        out = self.one_tester("- V1 — pass — measured")
+        self.assertIn("accepted: tester done", out)
+        self.assertIn("tell the human, data/holds.json: git ignores it, and it is not as it was before this check", out)
+        self.assertNotIn("ignored_data", self.status(self.current))
+
+    def test_what_nobody_saw_goes_to_the_senior_tester(self):
+        task, folder, _ = self.zoned(guide=False)
+        ux = self.family("brief", task, "tester", self.token, "--part", "ux")
+        self.assertIn("**Four habits**", ux)
+        self.assertIn("not checked — <what to do and see>", ux)
+        checks = ("- U1 — pass — Tab reaches the link\n- U2 — not checked — the card on a phone\n- V1 — not checked — accepted (D1)\n\n"
+                  "Not checked:\n- a second window that sees the seats taken\n\nSeen as well:\n- the menu")
+        self.assertIn("accepted: tester part ux", self.zone_report(task, folder, "ux", checks=checks))
+        brief = self.family("brief", task, "tester", self.token)
+        self.assertIn("**What nobody saw is yours.**", brief)
+        self.assertIn("  - U2 — not checked — the card on a phone\n  - a second window that sees the seats taken\n", brief)
+        for gone in ("  - the menu", "  - V1 — not checked", "**Measure every row of the Values table**"):
+            self.assertNotIn(gone, brief)
+        self.assertIn("**Four habits**", brief)  # it goes on with the page itself
+
+    def test_spacing_no_row_names_is_a_remark_without_a_design(self):
+        self.current, folder, _ = self.zoned(files=("a.css",), guide=False)
+        self.assertIn("8px between a sample and its word", self.family("brief", self.current, "tester", self.token))
+        (folder / "design").mkdir()
+        self.assertIn("The design has no other spacing, so any more is a failure", self.family("brief", self.current, "tester", self.token))
+
+    def test_a_tester_that_could_not_measure_says_so_and_fails_nothing(self):
+        # lab-13: three rows were `fail` in a round whose tester measured nothing, though the code was right (module 40)
+        self.failed_on_the_page()
+        line = "- V1 — not checked — not measured: the call was refused; `src/a.css:1` says 24px"
+        out = self.one_tester(line, "not measured — the call was refused")
+        self.assertIn("accepted: tester done", out)
+        self.assertIn("tell the human, V1 failed on the page before, and this tester could not measure the page", out)
+
+    def test_a_page_that_answered_leaves_no_row_unmeasured(self):
+        self.failed_on_the_page()
+        self.page_says(U1="16px", width=1440)
+        out = self.one_tester("- V1 — not checked — not measured: I forgot it")
+        self.assertIn("V1 failed before, and a pass has to prove it now", out)
 
     def test_a_human_may_accept_what_failed_before(self):
         folder = self.failed_on_the_page()
@@ -4319,7 +4462,7 @@ class FamilyCliTest(SignedPluginCase):
     def test_a_senior_takes_back_a_file_it_made(self):
         (self.root / "old.ts").write_text("the project's\n")
         task, folder = self.split_task(dirty=True)
-        self.family("brief", task, "coder", self.token, "--dirty-ok")
+        self.start_on_top(task)
         self.senior(task, folder, contracts=self.CONTRACTS + "- `src/refusal.ts`\n", writes=("types.ts", "refusal.ts"), ok=False)
         for name in ("old.ts", "notes.txt"):  # git has the one, the human the other from before
             self.assertIn(f"split.md deletes {name}, which is not in the plan's Files",
@@ -4446,10 +4589,7 @@ class FamilyCliTest(SignedPluginCase):
         self.assertIn("The coder ends its step first, and the tester checks it; the change comes right after that report.", out)
 
     def test_a_page_that_answers_needs_no_restart(self):
-        path = str(self.plugin / "bin" / "family")
-        spec = importlib.util.spec_from_loader("family_cli", importlib.machinery.SourceFileLoader("family_cli", path))
-        cli = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cli)
+        cli = self.load_family()
         codes = []
 
         class Page(http.server.BaseHTTPRequestHandler):
